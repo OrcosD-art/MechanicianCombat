@@ -812,6 +812,13 @@ public final class SoulAnchorSkillService {
 			int targetEntityId, int action, int durationTicks, int color) {
 		SoulAnchorStatusPayload payload = new SoulAnchorStatusPayload(
 				player.getId(), targetEntityId, action, durationTicks, color);
+		// Ready/target-selection feedback is part of the caster's aiming UI.
+		// Target glow is a world effect and remains visible to nearby viewers.
+		if (action == SoulAnchorStatusPayload.READY_TARGET
+				|| action == SoulAnchorStatusPayload.CLEAR_READY_TARGET) {
+			ServerPlayNetworking.send(player, payload);
+			return;
+		}
 		for (ServerPlayerEntity viewer : player.getServerWorld().getPlayers()) {
 			if (viewer.squaredDistanceTo(player) <= 64.0D * 64.0D) {
 				ServerPlayNetworking.send(viewer, payload);

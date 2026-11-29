@@ -17,14 +17,19 @@ import software.bernie.geckolib.cache.object.BakedGeoModel;
 import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.renderer.GeoReplacedEntityRenderer;
 
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
 /** Draws the hunter spear from the authored deployment animation. */
 public final class HunterSpearHeldRenderer
 		extends GeoReplacedEntityRenderer<
 				AbstractClientPlayerEntity, MechanicianHunterSpearItem> {
 	private static EntityRendererFactory.Context context;
-	private static HunterSpearHeldRenderer instance;
-	private static AbstractClientPlayerEntity activePlayer;
-	private static double seconds;
+	private static final Map<UUID, HunterSpearHeldRenderer> INSTANCES =
+			new HashMap<>();
+	private AbstractClientPlayerEntity activePlayer;
+	private double seconds;
 
 	private HunterSpearHeldRenderer(EntityRendererFactory.Context context,
 			MechanicianHunterSpearItem item) {
@@ -33,6 +38,11 @@ public final class HunterSpearHeldRenderer
 
 	public static void setContext(EntityRendererFactory.Context context) {
 		HunterSpearHeldRenderer.context = context;
+		INSTANCES.clear();
+	}
+
+	public static void clearSession() {
+		INSTANCES.clear();
 	}
 
 	public static void renderIfActive(AbstractClientPlayerEntity player,
@@ -44,17 +54,19 @@ public final class HunterSpearHeldRenderer
 				instanceof MechanicianHunterSpearItem item)) {
 			return;
 		}
+		HunterSpearHeldRenderer instance = INSTANCES.get(player.getUuid());
 		if (instance == null) {
 			instance = new HunterSpearHeldRenderer(context, item);
+			INSTANCES.put(player.getUuid(), instance);
 		}
-		activePlayer = player;
-		seconds = HunterSpearSkillClientState.animationSeconds(
+		instance.activePlayer = player;
+		instance.seconds = HunterSpearSkillClientState.animationSeconds(
 				player.getId(), player.getWorld().getTime(), tickDelta);
 		try {
 			EntityRenderer<AbstractClientPlayerEntity> renderer = instance;
 			renderer.render(player, yaw, tickDelta, matrices, consumers, light);
 		} finally {
-			activePlayer = null;
+			instance.activePlayer = null;
 		}
 	}
 

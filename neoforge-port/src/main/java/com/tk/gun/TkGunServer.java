@@ -2121,9 +2121,7 @@ public class TkGunServer implements ModInitializer {
 				kineticSwordBoost, kineticSwordDraft,
 				kineticSwordAccelerationAttack, kineticSwordRunJump,
 				kineticSwordSpecial);
-		for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
-			ServerPlayNetworking.send(p, payload);
-		}
+		sendToNearbyViewers(actor, actor.getPos(), payload);
 	}
 
 	public static int activeMag(PState st) {
@@ -2306,9 +2304,7 @@ public class TkGunServer implements ModInitializer {
 				new com.tk.gun.net.WarBannerSkillPayload(
 						player.getId(), now, WAR_BANNER_SKILL_TICKS,
 						TkGun.holdingGun(player));
-		for (ServerPlayerEntity viewer : player.getServerWorld().getPlayers()) {
-			ServerPlayNetworking.send(viewer, payload);
-		}
+		sendToNearbyViewers(player, player.getPos(), payload);
 		syncBackpackStatus(player, state, now);
 	}
 
@@ -2339,10 +2335,7 @@ public class TkGunServer implements ModInitializer {
 		com.tk.gun.net.HunterSpearSkillPayload payload =
 				new com.tk.gun.net.HunterSpearSkillPayload(
 						player.getId(), now, HUNTER_SPEAR_SKILL_TICKS);
-		for (ServerPlayerEntity viewer :
-				player.getServerWorld().getPlayers()) {
-			ServerPlayNetworking.send(viewer, payload);
-		}
+		sendToNearbyViewers(player, player.getPos(), payload);
 		TkGun.LOGGER.info(
 				"[mechaniciancombat] hunter spear deployment started player={} yaw={}",
 				player.getName().getString(), player.getYaw());
@@ -3837,9 +3830,7 @@ public class TkGunServer implements ModInitializer {
 							default -> 0;
 				}, missilePhase, state.jumpEnergyPixels,
 				state.jumpEnergyLocked, missileTargetIds);
-		for (ServerPlayerEntity viewer : world.getPlayers()) {
-			ServerPlayNetworking.send(viewer, payload);
-		}
+		sendToNearbyViewers(owner, owner.getPos(), payload);
 		state.lastSyncAt = now;
 	}
 
@@ -5479,11 +5470,14 @@ public class TkGunServer implements ModInitializer {
 		while (st.kineticSwordHitIndex < damageTicks.length
 				&& elapsed >= Math.min(attackTicks,
 						damageTicks[st.kineticSwordHitIndex])) {
+			int hitIndex = st.kineticSwordHitIndex;
 			int hitStep = specialStep > 0
-					? Math.min(5, specialStep + st.kineticSwordHitIndex)
+					? Math.min(5, specialStep + hitIndex)
 					: st.meleeCombo;
+			boolean finisher = specialStep <= 0 && hitStep == 6
+					&& hitIndex == damageTicks.length - 1;
 			st.kineticSwordHitIndex++;
-			performKineticSwordHit(player, st, hitStep);
+			performKineticSwordHit(player, st, hitStep, finisher);
 		}
 
 		if (specialStep <= 0 && st.kineticSwordSpecialQueued > 0
@@ -5563,7 +5557,7 @@ public class TkGunServer implements ModInitializer {
 		if (!st.meleeHitDone
 				&& elapsed >= TkGun.KINETIC_SWORD_DAMAGE_TICKS[4][0]) {
 			st.meleeHitDone = true;
-			performKineticSwordHit(player, st, 5);
+			performKineticSwordHit(player, st, 5, false);
 		}
 		if (elapsed >= TkGun.KINETIC_SWORD_ACCEL_ATTACK_TICKS) {
 			if (st.meleeInputHeld || st.kineticSwordQueued) {
@@ -5637,7 +5631,7 @@ public class TkGunServer implements ModInitializer {
 	}
 
 	private static void performKineticSwordHit(ServerPlayerEntity player,
-			PState st, int step) {
+			PState st, int step, boolean finisher) {
 		AttackAxes axes = attackAxes(player.getPitch(), player.getYaw());
 		Vec3d forward = axes.forward();
 		Vec3d right = axes.right();
@@ -5645,10 +5639,14 @@ public class TkGunServer implements ModInitializer {
 		Vec3d knockbackForward = horizontalForward(player.getYaw());
 		Vec3d origin = player.getPos().add(0.0D, 1.0D, 0.0D);
 		int attackStep = Math.max(1, Math.min(6, step));
-		double attackRange = TkGun.kineticSwordAttackRange(attackStep);
+		double attackRange = finisher
+				? TkGun.KINETIC_SWORD_FINISHER_RANGE
+				: TkGun.kineticSwordAttackRange(attackStep);
 		Vec3d center = origin.add(forward.multiply(attackRange * 0.5D));
-		double halfWidth = 1.5D;
-		double halfHeight = 1.5D;
+		double halfWidth = finisher
+				? TkGun.KINETIC_SWORD_FINISHER_HALF_WIDTH
+				: TkGun.KINETIC_SWORD_ATTACK_HALF_WIDTH;
+		double halfHeight = TkGun.KINETIC_SWORD_ATTACK_HALF_HEIGHT;
 		double halfDepth = attackRange * 0.5D;
 		net.minecraft.util.math.Box search = player.getBoundingBox()
 				.expand(5.0D, 5.0D, 5.0D);
@@ -5664,7 +5662,7 @@ public class TkGunServer implements ModInitializer {
 			if (entity instanceof LivingEntity living) {
 				living.timeUntilRegen = 0;
 			}
-			if (entity.damage(player.getDamageSources().playerAttack(player),
+			if (entity.damage(meleeDamageSource(player),
 					TkGun.KINETIC_SWORD_DAMAGE)) {
 				hitTargets.add(entity);
 			}
@@ -5673,8 +5671,8 @@ public class TkGunServer implements ModInitializer {
 			MeleeImpactService.apply(player, hitTargets,
 					knockbackForward,
 					MeleeImpactService.ATK_2_TICKS, false, false);
-			TkGun.LOGGER.info("[mechaniciancombat] kinetic sword ATK_{} hit {} targets player={}",
-					st.meleeCombo, hitTargets.size(),
+			TkGun.LOGGER.info("[mechaniciancombat] kinetic sword ATK_{} hit {} targets finisher={} player={}",
+					st.meleeCombo, hitTargets.size(), finisher,
 					player.getName().getString());
 		}
 	}
@@ -6284,7 +6282,7 @@ public class TkGunServer implements ModInitializer {
 			if (st.meleeHoldOver && entity instanceof LivingEntity living) {
 				living.timeUntilRegen = 0;
 			}
-			if (entity.damage(player.getDamageSources().playerAttack(player), damage)) {
+			if (entity.damage(meleeDamageSource(player), damage)) {
 				hitTargets.add(entity);
 			}
 		}
@@ -6329,7 +6327,7 @@ public class TkGunServer implements ModInitializer {
 					right, up, forward, halfWidth, halfHeight, halfDepth)) {
 				continue;
 			}
-			if (entity.damage(player.getDamageSources().playerAttack(player),
+			if (entity.damage(meleeDamageSource(player),
 					TkGun.DIAMOND_AXE_DAMAGE)) {
 				hitTargets.add(entity);
 			}
@@ -6385,7 +6383,7 @@ public class TkGunServer implements ModInitializer {
 			if (entity instanceof LivingEntity living) {
 				living.timeUntilRegen = 0;
 			}
-			if (entity.damage(player.getDamageSources().playerAttack(player),
+			if (entity.damage(meleeDamageSource(player),
 					TkGun.DIAMOND_AXE_DAMAGE)) {
 				hitTargets.add(entity);
 			}
@@ -7398,6 +7396,32 @@ public class TkGunServer implements ModInitializer {
 			return player.getDamageSources().playerAttack(player);
 		}
 		return new net.minecraft.entity.damage.DamageSource(entry, player, player);
+	}
+
+	/**
+	 * Player-attributed melee damage without vanilla directional knockback.
+	 * MeleeImpactService applies the single attack-forward impulse instead.
+	 */
+	private static net.minecraft.entity.damage.DamageSource meleeDamageSource(
+			ServerPlayerEntity player) {
+		net.minecraft.registry.RegistryKey<net.minecraft.entity.damage.DamageType> key =
+				net.minecraft.registry.RegistryKey.of(
+						net.minecraft.registry.RegistryKeys.DAMAGE_TYPE,
+						TkGun.id("melee"));
+		RegistryEntry<net.minecraft.entity.damage.DamageType> entry =
+				player.getServerWorld().getRegistryManager()
+						.get(net.minecraft.registry.RegistryKeys.DAMAGE_TYPE)
+						.getEntry(key)
+						.map(e -> (RegistryEntry<
+								net.minecraft.entity.damage.DamageType>) e)
+						.orElse(null);
+		if (entry == null) {
+			TkGun.LOGGER.warn(
+					"[mechaniciancombat] Missing damage type mechaniciancombat:melee; using vanilla fallback");
+			return player.getDamageSources().playerAttack(player);
+		}
+		return new net.minecraft.entity.damage.DamageSource(
+				entry, player, player);
 	}
 
 	/**

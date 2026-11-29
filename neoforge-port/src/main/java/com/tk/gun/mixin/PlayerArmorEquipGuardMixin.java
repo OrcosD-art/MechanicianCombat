@@ -1,6 +1,7 @@
 package com.tk.gun.mixin;
 
 import com.tk.gun.ArmorEquipmentTransaction;
+import com.tk.gun.item.ArmorUpgradeData;
 import com.tk.gun.item.MechanicianArmorItem;
 import com.tk.gun.item.MechanicianUndersuitItem;
 import net.minecraft.entity.EquipmentSlot;
@@ -17,11 +18,26 @@ public abstract class PlayerArmorEquipGuardMixin {
 	private void mechaniciancombat$guardPlayerArmorEquip(EquipmentSlot slot,
 			ItemStack stack, CallbackInfo ci) {
 		PlayerEntity player = (PlayerEntity) (Object) this;
-		if (!isArmorSlot(slot)
-				|| ArmorEquipmentTransaction.authorized(player)
-				|| !isMechanicianEquipment(stack)
-						&& !isMechanicianEquipment(
-								player.getEquippedStack(slot))) {
+		// Client equipment packets must always be accepted. The transaction is
+		// server-owned, so evaluating it on the client would reject remote
+		// players' synchronized armor.
+		if (player.getWorld().isClient()) {
+			return;
+		}
+		if (!isArmorSlot(slot)) {
+			return;
+		}
+		if (ArmorEquipmentTransaction.authorized(player)) {
+			// Re-equipping always starts from the authored closed helmet pose.
+			if (slot == EquipmentSlot.CHEST
+					&& ArmorUpgradeData.isChestplate(stack)) {
+				ArmorUpgradeData.setHelmetClosed(stack);
+			}
+			return;
+		}
+		if (!isMechanicianEquipment(stack)
+				&& !isMechanicianEquipment(
+						player.getEquippedStack(slot))) {
 			return;
 		}
 		ci.cancel();

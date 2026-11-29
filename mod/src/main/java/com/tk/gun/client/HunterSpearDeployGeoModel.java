@@ -4,6 +4,7 @@ import com.tk.gun.TkGun;
 import com.tk.gun.item.MechanicianHunterSpearItem;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.util.Identifier;
+import software.bernie.geckolib.cache.object.BakedGeoModel;
 import software.bernie.geckolib.model.GeoModel;
 
 /** Player-rig geometry containing the hunter spear during deployment. */
@@ -15,6 +16,20 @@ public final class HunterSpearDeployGeoModel
 			TkGun.id("textures/entity/hunter_spear_deploy.png");
 	private static final Identifier ANIMATION =
 			TkGun.id("animations/entity/hunter_spear_deploy.animation.json");
+	private BakedGeoModel isolatedModel;
+	private BakedGeoModel isolatedSource;
+
+	@Override
+	public BakedGeoModel getBakedModel(Identifier location) {
+		BakedGeoModel source = super.getBakedModel(location);
+		if (isolatedModel == null || isolatedSource != source) {
+			isolatedSource = source;
+			isolatedModel = com.tk.gun.client.rig.GeoModelIsolation
+					.copy(source);
+		}
+		getAnimationProcessor().setActiveModel(isolatedModel);
+		return isolatedModel;
+	}
 
 	@Override
 	public Identifier getModelResource(MechanicianHunterSpearItem animatable) {

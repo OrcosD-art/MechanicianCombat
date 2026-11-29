@@ -95,6 +95,7 @@
     "item.mechaniciancombat.armor_piercing_bolt":  "Buckshot",
     "death.attack.bolt":  "%1$s was pierced by %2$s\u0027s ironfounder bolt",
     "death.attack.sonic":  "%1$s was shattered by %2$s\u0027s sonic boom",
+    "death.attack.melee":  "%1$s was struck down by %2$s\u0027s mechanician weapon",
     "tooltip.mechaniciancombat.bowgun.description":  "A weapon rebuilt from siege engines used against great fortresses. A trained wielder can use this powerful siege weapon with extreme mobility to traverse the battlefield.",
     "tooltip.mechaniciancombat.damage":  "Damage: %s",
     "tooltip.mechaniciancombat.effect":  "Effect: %s",

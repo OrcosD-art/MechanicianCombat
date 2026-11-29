@@ -1,6 +1,7 @@
 # Generated builds and archives
 build/
 build-r*/
+build-*/
 dist/
 release/
 archives/
@@ -8,6 +9,10 @@ backups/
 package/
 handoff/
 work/
+tmp/
+logs/
+.mixin.out/
+test-client/
 wind_charge_export/
 *.log
 launch_test.args
@@ -26,6 +31,7 @@ bbprof_*/
 tools/Blockbench5-portable/
 tools/downloads/
 tools/js/
+tools/ffmpeg.exe
 tools/gh_*_login.ps1
 
 # Large local remapping data; restore through documented build tooling

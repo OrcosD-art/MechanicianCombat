@@ -119,6 +119,13 @@ public final class GunClientState {
 	public static final int FIRE_HOLD_GRACE = 10;
 
 	public static void apply(GunStatePayload payload) {
+		net.minecraft.client.MinecraftClient client =
+				net.minecraft.client.MinecraftClient.getInstance();
+		if (client.world == null
+				|| !(client.world.getEntityById(payload.playerId())
+						instanceof net.minecraft.entity.player.PlayerEntity)) {
+			return;
+		}
 		Entry e = ENTRIES.computeIfAbsent(payload.playerId(), k -> new Entry());
 		TkGun.State newState = TkGun.State.byId(payload.state());
 		TkGun.State previousState = e.state;
@@ -454,6 +461,11 @@ public final class GunClientState {
 
 	public static void forget(int entityId) {
 		ENTRIES.remove(entityId);
+	}
+
+	public static void clearAll() {
+		ENTRIES.clear();
+		ticks = 0;
 	}
 
 	/**

@@ -128,6 +128,11 @@ public final class KineticSwordFirstPersonState {
 		return animationTick;
 	}
 
+	public static void reset() {
+		snapshot = new Snapshot("idle", 0L, 1.0D);
+		animationTick = 0.0D;
+	}
+
 	private KineticSwordFirstPersonState() {
 	}
 }

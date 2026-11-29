@@ -176,13 +176,15 @@ public final class ArmorStationCreateAnimationRuntime {
 				: initial.getScaleY();
 		float scaleZ = initial == null ? bone.getScaleZ()
 				: initial.getScaleZ();
+		// Scale is used by these clips as a visibility step, never as a shape
+		// interpolation channel. Blending 0 -> 1 makes hidden station pieces
+		// visibly grow during the dressing-to-active handoff.
+		double[] handoffScale = targetScale != null
+				? targetScale : sourceScale;
 		bone.updateScale(
-				(float) blendComponent(sourceScale, targetScale, 0,
-						scaleX, eased),
-				(float) blendComponent(sourceScale, targetScale, 1,
-						scaleY, eased),
-				(float) blendComponent(sourceScale, targetScale, 2,
-						scaleZ, eased));
+				(float) sampledComponent(handoffScale, 0, scaleX),
+				(float) sampledComponent(handoffScale, 1, scaleY),
+				(float) sampledComponent(handoffScale, 2, scaleZ));
 		for (GeoBone child : bone.getChildBones()) {
 			applyBlendedTree(sourceName, sourceBones, targetName, targetBones,
 					child, sourceTime, targetTime, progress);
@@ -194,6 +196,11 @@ public final class ArmorStationCreateAnimationRuntime {
 		double from = source == null ? fallback : source[component];
 		double to = target == null ? fallback : target[component];
 		return lerp(from, to, progress);
+	}
+
+	private static double sampledComponent(double[] value, int component,
+			double fallback) {
+		return value == null ? fallback : value[component];
 	}
 
 	private static BoneClip compileClip(JsonObject bones,

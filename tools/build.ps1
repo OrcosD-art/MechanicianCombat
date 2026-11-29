@@ -8,7 +8,8 @@ param(
     [string]$Deps = "D:\codex\mod\tkgun_handoff_20261016\04_deps",
     [string]$Out = "D:\codex\mod\rebuild\dist\MechanicianCombat-1.0.0.jar",
     [string]$JavaHome = "C:\Program Files\Java\jdk-21",
-    [string]$BuildDir = ""
+    [string]$BuildDir = "",
+    [switch]$CleanClasses
 )
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -34,6 +35,20 @@ function Check([string]$what) {
     Write-Output "   ok: $what"
 }
 
+function Ensure-Directory([string]$path) {
+    $lastError = $null
+    for ($attempt = 0; $attempt -lt 16; $attempt++) {
+        try {
+            [IO.Directory]::CreateDirectory($path) | Out-Null
+            return
+        } catch [IO.IOException], [UnauthorizedAccessException] {
+            $lastError = $_
+            Start-Sleep -Milliseconds 300
+        }
+    }
+    throw $lastError
+}
+
 # 1) named Minecraft jar (official -> intermediary -> named)
 if (-not (Test-Path $MC_SLIM)) { throw "client jar not found: $MC_SLIM" }
 if (-not (Test-Path $MC_NAMED)) {
@@ -57,11 +72,30 @@ Get-ChildItem -Path "$Deps\*.jar" -File | ForEach-Object { $cp.Add($_.FullName) 
 Write-Output ("   classpath entries: {0}" -f $cp.Count)
 
 # 3) javac
-if (Test-Path $CLASSES) { Remove-Item -LiteralPath $CLASSES -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $CLASSES | Out-Null
+if ($CleanClasses -and (Test-Path $CLASSES)) {
+    $classRoot = [IO.Path]::GetFullPath($CLASSES)
+    $buildRoot = [IO.Path]::GetFullPath($BUILD)
+    if (-not $classRoot.StartsWith(
+            $buildRoot + [IO.Path]::DirectorySeparatorChar,
+            [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Unexpected class output path: $classRoot"
+    }
+    [IO.Directory]::Delete($classRoot, $true)
+}
+Ensure-Directory $CLASSES
 $srcs = Get-ChildItem -Path "$SRC\java" -Recurse -File -Filter *.java | ForEach-Object { $_.FullName }
 Write-Output ("   java sources: {0}" -f $srcs.Count)
-$argFile = "$BUILD\javac.args"
+# Some managed Windows sessions deny javac's child process permission to
+# create nested output directories, even when the parent is writable.
+# Pre-create the package tree from the source mirror in this process.
+$javaRoot = [IO.Path]::GetFullPath("$SRC\java")
+foreach ($srcFile in $srcs) {
+    $relative = $srcFile.Substring($javaRoot.Length + 1)
+    $packageDir = [IO.Path]::GetDirectoryName(
+            [IO.Path]::Combine($CLASSES, $relative))
+    Ensure-Directory $packageDir
+}
+$argFile = Join-Path ([IO.Path]::GetTempPath()) "mechanician-javac-$PID.args"
 $lines = New-Object System.Collections.Generic.List[string]
 $lines.Add("-proc:none")
 $lines.Add("-encoding")
@@ -76,7 +110,21 @@ $lines.Add("-d")
 $lines.Add('"' + $CLASSES.Replace("\", "/") + '"')
 foreach ($s in $srcs) { $lines.Add('"' + $s.Replace("\", "/") + '"') }
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-[IO.File]::WriteAllLines($argFile, $lines, $utf8NoBom)
+$argWriteError = $null
+for ($attempt = 0; $attempt -lt 8; $attempt++) {
+    try {
+        [IO.File]::WriteAllText(
+            $argFile,
+            (($lines -join "`r`n") + "`r`n"),
+            $utf8NoBom)
+        $argWriteError = $null
+        break
+    } catch [IO.IOException], [UnauthorizedAccessException] {
+        $argWriteError = $_
+        Start-Sleep -Milliseconds 250
+    }
+}
+if ($null -ne $argWriteError) { throw $argWriteError }
 Write-Output "== javac"
 & $JAVAC "@$argFile"
 Check "javac"
@@ -96,7 +144,7 @@ Check "tkgun remap"
 # 5) final jar = remapped classes + resources
 $res = "$SRC\resources"
 if (Test-Path $Out) { Remove-Item -LiteralPath $Out -Force }
-New-Item -ItemType Directory -Force -Path (Split-Path $Out) | Out-Null
+Ensure-Directory (Split-Path $Out)
 $zip = [IO.Compression.ZipFile]::Open($Out, [IO.Compression.ZipArchiveMode]::Create)
 try {
     $in = [IO.Compression.ZipFile]::OpenRead($remapped)

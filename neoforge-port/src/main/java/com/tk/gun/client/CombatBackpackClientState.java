@@ -248,6 +248,12 @@ public final class CombatBackpackClientState {
 								   int missilePhase, int jumpEnergyPixels,
 								   boolean jumpEnergyLocked,
 								   int[] missileTargetIds) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		net.minecraft.entity.Entity owner = client.world == null ? null
+				: client.world.getEntityById(ownerEntityId);
+		if (!(owner instanceof net.minecraft.entity.player.PlayerEntity)) {
+			return;
+		}
 		Entry entry = ENTRIES.computeIfAbsent(ownerEntityId, ignored -> new Entry());
 		int previousPhase = entry.phase;
 		BackpackUpgradeData.LauncherType previousType = entry.launcherType;
@@ -395,6 +401,8 @@ public final class CombatBackpackClientState {
 
 	public static void resetAll() {
 		ENTRIES.clear();
+		ticks = 0;
+		nextViewSyncAt = 0;
 		CombatBackpackAnimation.clearAll();
 		com.tk.gun.client.rig.CombatBackpackRigLayer.clearAllCachedStacks();
 	}

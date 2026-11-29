@@ -96,6 +96,7 @@
     "item.mechaniciancombat.armor_piercing_bolt":  "霰弹",
     "death.attack.bolt":  "%1$s 被 %2$s 的熔铁弩矢打穿了",
     "death.attack.sonic":  "%1$s 被 %2$s 的音爆震碎了",
+    "death.attack.melee":  "%1$s 被 %2$s 的机械武器击倒了",
     "tooltip.mechaniciancombat.bowgun.description":  "以攻打大型堡垒的器械\n为原型改造的武器，经\n由训练后的人能够以极\n强的机动性使用这门威\n力强大的攻城武器穿梭\n战场",
     "tooltip.mechaniciancombat.damage":  "伤害：%s",
     "tooltip.mechaniciancombat.effect":  "效果：%s",

@@ -19,6 +19,14 @@ public final class SoulAnchorSkillClientState {
 	private static long revisions;
 
 	public static void apply(SoulAnchorSkillPayload payload) {
+		net.minecraft.client.MinecraftClient client =
+				net.minecraft.client.MinecraftClient.getInstance();
+		if (payload.phase() != SoulAnchorSkillPayload.END
+				&& (client.world == null
+				|| !(client.world.getEntityById(payload.playerEntityId())
+						instanceof net.minecraft.entity.player.PlayerEntity))) {
+			return;
+		}
 		Entry previous = ENTRIES.get(payload.playerEntityId());
 		if (payload.phase() == SoulAnchorSkillPayload.END) {
 			ENTRIES.remove(payload.playerEntityId());

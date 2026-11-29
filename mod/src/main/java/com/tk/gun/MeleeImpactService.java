@@ -72,6 +72,12 @@ public final class MeleeImpactService {
 		int[] targetIds = new int[targets.size()];
 		int[] effectIds = new int[targets.size()];
 		boolean impactSoundPlayed = false;
+		Vec3d attackBack = new Vec3d(forward.x, 0.0D, forward.z);
+		if (attackBack.lengthSquared() < 1.0E-6D) {
+			double yaw = Math.toRadians(attacker.getYaw());
+			attackBack = new Vec3d(Math.sin(yaw), 0.0D, -Math.cos(yaw));
+		}
+		attackBack = attackBack.normalize();
 		for (int index = 0; index < targets.size(); index++) {
 			Entity target = targets.get(index);
 			targetIds[index] = target.getId();
@@ -98,8 +104,10 @@ public final class MeleeImpactService {
 						SoundCategory.MASTER, 2.0F, 2.0F);
 			}
 			if (target instanceof LivingEntity living) {
+				// LivingEntity#takeKnockback subtracts this vector, so pass the
+				// negative attack direction to push the target forward once.
 				living.takeKnockback(KNOCKBACK_STRENGTH,
-						forward.x, forward.z);
+						-attackBack.x, -attackBack.z);
 			}
 		}
 
@@ -107,8 +115,11 @@ public final class MeleeImpactService {
 				attacker.getId(), targetIds, effectIds, feedbackTicks,
 				critical, cameraShake);
 		for (ServerPlayerEntity viewer :
-				attacker.getServer().getPlayerManager().getPlayerList()) {
-			ServerPlayNetworking.send(viewer, payload);
+				attacker.getServerWorld().getPlayers()) {
+			if (viewer == attacker
+					|| viewer.squaredDistanceTo(attacker) <= 96.0D * 96.0D) {
+				ServerPlayNetworking.send(viewer, payload);
+			}
 		}
 		TkGun.LOGGER.info(
 				"[mechaniciancombat] melee impact: feedbackTicks={} critical={} targets={} player={}",

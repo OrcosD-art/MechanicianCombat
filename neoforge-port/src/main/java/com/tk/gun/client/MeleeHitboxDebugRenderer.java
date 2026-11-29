@@ -133,13 +133,22 @@ public final class MeleeHitboxDebugRenderer {
 
 		if (TkGun.isKineticSword(player)) {
 			int step = kineticSwordStep(entry);
-			double attackRange = TkGun.kineticSwordAttackRange(step);
+			boolean finisher = entry.kineticSwordSpecial <= 0
+					&& step == 6 && entry.elapsed >=
+							TkGun.KINETIC_SWORD_DAMAGE_TICKS[5][1];
+			double attackRange = finisher
+					? TkGun.KINETIC_SWORD_FINISHER_RANGE
+					: TkGun.kineticSwordAttackRange(step);
 			Vec3d origin = feet.add(0.0D, 1.0D, 0.0D);
 			Vec3d center = origin.add(
 					forward.multiply(attackRange * 0.5D));
 			return new HitVolume(Shape.ORIENTED_BOX, center, right, up,
-					forward, 1.5D, 1.5D, attackRange * 0.5D,
-					kineticSwordLabel(entry, step));
+					forward,
+					finisher ? TkGun.KINETIC_SWORD_FINISHER_HALF_WIDTH
+							: TkGun.KINETIC_SWORD_ATTACK_HALF_WIDTH,
+					TkGun.KINETIC_SWORD_ATTACK_HALF_HEIGHT,
+					attackRange * 0.5D,
+					kineticSwordLabel(entry, step, finisher));
 		}
 
 		double range = TkGun.MELEE_RANGE;
@@ -220,7 +229,7 @@ public final class MeleeHitboxDebugRenderer {
 	}
 
 	private static String kineticSwordLabel(GunClientState.Entry entry,
-			int step) {
+			int step, boolean finisher) {
 		String suffix = entry.kineticSwordAccelerationAttack
 				? " sprint attack OBB"
 				: entry.kineticSwordSpecial > 0
@@ -228,7 +237,10 @@ public final class MeleeHitboxDebugRenderer {
 								+ "-5 OBB"
 						: " OBB";
 		return "Kinetic ATK_" + step + suffix
-				+ " reach=" + TkGun.kineticSwordAttackRange(step);
+				+ (finisher ? " finisher" : "")
+				+ " reach=" + (finisher
+						? TkGun.KINETIC_SWORD_FINISHER_RANGE
+						: TkGun.kineticSwordAttackRange(step));
 	}
 
 	private static List<Entity> intersectingTargets(PlayerEntity player,

@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.item.ItemStack;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -128,24 +129,52 @@ public final class ArmorHelmetController {
 		}
 	}
 
-	/** Always presents the authored fold clip at the station's 1.25s cue. */
-	public static boolean closeForDressingStation(
+	/**
+	 * Commits the closed pose authored by the dressing animation to the real
+	 * equipped chestplate. The station animation owns the visual transition;
+	 * this call only persists its completed final state.
+	 */
+	public static boolean finishClosedForDressingStation(
 			ServerPlayerEntity player) {
-		ItemStack chest = stationChestplate(player);
-		if (chest.isEmpty()) {
+		ItemStack equipped = player.getEquippedStack(EquipmentSlot.CHEST);
+		if (!ArmorUpgradeData.isChestplate(equipped)) {
+			TkGun.LOGGER.warn(
+					"[mechaniciancombat] Dressing finished without an equipped chestplate; "
+							+ "helmet state cannot be committed player={}",
+					player.getGameProfile().getName());
 			return false;
 		}
-		long now = player.getWorld().getTime();
-		ArmorUpgradeData.beginHelmetTransition(chest, false, now);
-		HelmetSound sound = new HelmetSound(now,
-				ArmorUpgradeData.HELMET_FOLD_TICKS, false);
-		HELMET_SOUNDS.put(player.getUuid(), sound);
-		playHelmetSound(player, FOLD_SOUNDS[0]);
-		sound.mask = 1;
+		boolean expandedBefore = ArmorUpgradeData.helmetExpanded(equipped);
+		ItemStack closed = equipped.copy();
+		ArmorUpgradeData.setHelmetClosed(closed);
+		ArmorEquipmentTransaction.begin(player);
+		try {
+			player.equipStack(EquipmentSlot.CHEST, closed);
+		} finally {
+			ArmorEquipmentTransaction.end(player);
+		}
+		player.currentScreenHandler.syncState();
+
+		ItemStack committed = player.getEquippedStack(EquipmentSlot.CHEST);
+		boolean expandedAfter = ArmorUpgradeData.helmetExpanded(committed);
+		if (expandedAfter) {
+			TkGun.LOGGER.error(
+					"[mechaniciancombat] Failed to commit closed helmet state "
+							+ "to equipped chestplate player={} before={} after={}",
+					player.getGameProfile().getName(),
+					expandedBefore, expandedAfter);
+			return false;
+		}
+		HELMET_SOUNDS.remove(player.getUuid());
 		for (ServerPlayerEntity viewer :
 				player.getServerWorld().getPlayers()) {
-			send(viewer, player, chest);
+			send(viewer, player, committed);
 		}
+		TkGun.LOGGER.info(
+				"[mechaniciancombat] Dressing helmet committed closed "
+						+ "player={} before={} after={}",
+				player.getGameProfile().getName(),
+				expandedBefore, expandedAfter);
 		return true;
 	}
 

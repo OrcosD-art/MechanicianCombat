@@ -4,6 +4,7 @@ import com.tk.gun.TkGun;
 import com.tk.gun.item.BackpackPartItem;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.util.Identifier;
+import software.bernie.geckolib.cache.object.BakedGeoModel;
 import software.bernie.geckolib.model.GeoModel;
 
 /** Player-rig model containing only the banner held during flag_skill. */
@@ -15,6 +16,20 @@ public final class WarBannerHeldGeoModel
 			TkGun.id("textures/entity/war_banner_held.png");
 	private static final Identifier ANIMATION =
 			TkGun.id("animations/entity/war_banner_held.animation.json");
+	private BakedGeoModel isolatedModel;
+	private BakedGeoModel isolatedSource;
+
+	@Override
+	public BakedGeoModel getBakedModel(Identifier location) {
+		BakedGeoModel source = super.getBakedModel(location);
+		if (isolatedModel == null || isolatedSource != source) {
+			isolatedSource = source;
+			isolatedModel = com.tk.gun.client.rig.GeoModelIsolation
+					.copy(source);
+		}
+		getAnimationProcessor().setActiveModel(isolatedModel);
+		return isolatedModel;
+	}
 
 	@Override
 	public Identifier getModelResource(BackpackPartItem animatable) {

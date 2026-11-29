@@ -221,6 +221,18 @@ public final class ArmorUpgradeData {
 		});
 	}
 
+	/** Pins the helmet at a stable open or closed pose without a transition. */
+	public static void setHelmetClosed(ItemStack chest) {
+		if (!isChestplate(chest)) {
+			return;
+		}
+		NbtComponent.set(DataComponentTypes.CUSTOM_DATA, chest, nbt -> {
+			nbt.putBoolean(HELMET_EXPANDED, false);
+			nbt.remove(HELMET_TRANSITION_STARTED);
+			nbt.remove(HELMET_TRANSITION_DURATION);
+		});
+	}
+
 	/** Clears the fold state when the chestplate leaves the equipped set. */
 	public static void clearHelmetTransition(ItemStack chest) {
 		if (!isChestplate(chest)) {

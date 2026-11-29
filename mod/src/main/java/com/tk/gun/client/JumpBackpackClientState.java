@@ -161,6 +161,12 @@ public final class JumpBackpackClientState {
 	}
 
 	public static void applyStatus(int playerId, int statusPhase, int remainingTicks) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client.world == null
+				|| !(client.world.getEntityById(playerId)
+						instanceof AbstractClientPlayerEntity)) {
+			return;
+		}
 		Entry entry = ENTRIES.computeIfAbsent(playerId, ignored -> new Entry());
 		Phase next = switch (statusPhase) {
 			case CombatBackpackStatusPayload.PHASE_READY_TO_FLY -> Phase.READY_TO_FLY;
@@ -174,9 +180,7 @@ public final class JumpBackpackClientState {
 			entry.phase = next;
 		}
 		entry.optimistic = false;
-		MinecraftClient client = MinecraftClient.getInstance();
-		if (client.world != null
-				&& client.world.getEntityById(playerId)
+		if (client.world.getEntityById(playerId)
 				instanceof AbstractClientPlayerEntity player) {
 			if (TkGun.holdingGun(player)) {
 				JumpBackpackPlayerAnimation.clear(player.getUuid());

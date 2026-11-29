@@ -52,6 +52,7 @@ public final class ArmorDressingStationRenderer
 			bone.setScaleY(scale);
 			bone.setScaleZ(scale);
 		}
+		ArmorStationHelmetPose.apply(animatable, bone, tickDelta);
 		super.renderRecursively(matrices, animatable, bone, renderType,
 				consumers, buffer, isReRender, tickDelta, packedLight,
 				packedOverlay, packedColor);

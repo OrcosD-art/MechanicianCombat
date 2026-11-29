@@ -4,6 +4,7 @@ import com.tk.gun.TkGun;
 import com.tk.gun.api.GunDefinition;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.util.Identifier;
+import software.bernie.geckolib.cache.object.BakedGeoModel;
 import software.bernie.geckolib.model.DefaultedEntityGeoModel;
 import software.bernie.geckolib.renderer.GeoRenderer;
 
@@ -16,6 +17,9 @@ import software.bernie.geckolib.renderer.GeoRenderer;
  * 枪那一份由 {@link BowgunGunLayer} 逐骨骼补画（另一张贴图）。
  */
 public class BowgunRigModel extends DefaultedEntityGeoModel<BowgunRig> {
+	private BakedGeoModel isolatedModel;
+	private BakedGeoModel isolatedSource;
+
 	public BowgunRigModel() {
 		super(Identifier.of("mechaniciancombat", "bowgun_rig"));
 	}
@@ -37,6 +41,17 @@ public class BowgunRigModel extends DefaultedEntityGeoModel<BowgunRig> {
 	@Override
 	public Identifier getAnimationResource(BowgunRig animatable) {
 		return currentDefinition(animatable).animationResource();
+	}
+
+	@Override
+	public BakedGeoModel getBakedModel(Identifier location) {
+		BakedGeoModel source = super.getBakedModel(location);
+		if (isolatedModel == null || isolatedSource != source) {
+			isolatedSource = source;
+			isolatedModel = GeoModelIsolation.copy(source);
+		}
+		getAnimationProcessor().setActiveModel(isolatedModel);
+		return isolatedModel;
 	}
 
 	@Override

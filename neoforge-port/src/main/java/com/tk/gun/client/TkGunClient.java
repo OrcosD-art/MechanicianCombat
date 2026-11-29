@@ -63,6 +63,7 @@ public class TkGunClient implements ClientModInitializer {
 	private static boolean helmetToggleKeyDown = false;
 	private static boolean armorStationUseDown = false;
 	private static boolean armorStationSneakDown = false;
+	private static boolean armorStationHelmetDown = false;
 	private static boolean armorStationInventoryUiDown = false;
 	private static boolean armorStationBackpackUiDown = false;
 	/** 左键已经连着按了多少 tick（用来区分"轻点"和"按住连发"）。 */
@@ -83,6 +84,7 @@ public class TkGunClient implements ClientModInitializer {
 	private static KeyBinding rollKey;
 	private static boolean rollKeyDown = false;
 	private static net.minecraft.resource.ResourceManager lastResourceManager;
+	private static net.minecraft.client.world.ClientWorld lastClientWorld;
 
 	/** 在 `options.allKeys` 里找 combat_roll 的翻滚键；找不到就返回 null（不影响别的功能）。 */
 	private static KeyBinding findCombatRollKey(MinecraftClient client) {
@@ -642,9 +644,14 @@ public class TkGunClient implements ClientModInitializer {
 	private static double muzzleDz = -1.0D;
 	private static boolean muzzleValid;
 
-	public static void captureMuzzle(net.minecraft.util.math.Vec3d aimPos,
+	public static void captureMuzzle(int playerId,
+									 net.minecraft.util.math.Vec3d aimPos,
 									 net.minecraft.util.math.Vec3d muzzlePos,
 									 net.minecraft.util.math.Vec3d dir) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client.player == null || client.player.getId() != playerId) {
+			return;
+		}
 		aimX = aimPos.x;
 		aimY = aimPos.y;
 		aimZ = aimPos.z;
@@ -1024,9 +1031,14 @@ public class TkGunClient implements ClientModInitializer {
 							SoulChainClientState.apply(
 									payload,
 									context.client().world.getTime());
-							if (context.client().player != null) {
-								context.client().player.playSound(
+							if (context.client().player != null
+									&& !payload.nodes().isEmpty()) {
+								var node = payload.nodes().get(0);
+								context.client().world.playSound(
+										context.client().player,
+										node.x(), node.y(), node.z(),
 										net.minecraft.sound.SoundEvents.BLOCK_CHAIN_PLACE,
+										net.minecraft.sound.SoundCategory.PLAYERS,
 										1.0F, 1.0F);
 							}
 						}
@@ -1122,10 +1134,75 @@ public class TkGunClient implements ClientModInitializer {
 		TkGun.LOGGER.info("[mechaniciancombat] 客户端就绪: GeckoLib 玩家动画 rig");
 	}
 
+	/**
+	 * Entity ids are reused between worlds and server sessions. Every mirror
+	 * keyed by entity id is cleared together so a new session cannot inherit
+	 * another player's animation, effect, camera or cooldown state.
+	 */
+	private static void clearSessionState(MinecraftClient client) {
+		thirdPersonForced = false;
+		CameraPerspectiveTransition.reset();
+		BackpackLockOnParticleRenderer.clear();
+		heldGunLastTick = false;
+		jumpKeyDown = false;
+		kineticSwordMoveInput = false;
+		kineticSwordBackwardInput = false;
+		kineticSwordSpecialPacketShotSeq = -1;
+		MOVES.clear();
+		backpackActionDown = false;
+		missileBoxHeld = false;
+		soulAnchorKeyDown = false;
+		soulAnchorSneakDown = false;
+		helmetToggleKeyDown = false;
+		armorStationUseDown = false;
+		armorStationSneakDown = false;
+		armorStationHelmetDown = false;
+		armorStationInventoryUiDown = false;
+		armorStationBackpackUiDown = false;
+		attackHeldTicks = 0;
+		attackWasDown = false;
+		meleeAttackDown = false;
+		focusKeyDown = false;
+		reloadKeyDown = false;
+		rollKeyDown = false;
+		GunClientState.clearAll();
+		CombatBackpackClientState.resetAll();
+		JumpBackpackClientState.resetAll();
+		ArmorAbilityClientState.reset();
+		HelmetClientState.reset();
+		WarBannerSkillClientState.reset();
+		HunterSpearSkillClientState.reset();
+		SoulChainClientState.clear();
+		SoulAnchorSkillClientState.clearAll();
+		SoulAnchorMarkClientState.clear();
+		SkillSparkClientState.clear();
+		KineticSwordSparkClientState.clear();
+		RoundAttackClientState.clear();
+		CycloneClientState.clear();
+		MeleeImpactClientState.clear();
+		LocatorShriekBurst.clearSession();
+		SoulAnchorRopeRenderer.clearSession();
+		CombatBackpackGeoRenderer.clearSessionCaches();
+		ArmorDressingClientState.clearAll();
+		PlayerLocomotionAnimation.clearAll();
+		com.tk.gun.client.rig.PlayerLocomotionRigClient.clear();
+		com.tk.gun.client.rig.PlayerLocomotionPoseBridge.clear();
+		com.tk.gun.client.rig.BowgunPlayerAnimatorPose.clear();
+		com.tk.gun.client.rig.BowgunRigClient.clear();
+		WarBannerHeldRenderer.clearSession();
+		HunterSpearHeldRenderer.clearSession();
+		KineticSwordFirstPersonState.reset();
+		FortressSkillCooldownClient.clear();
+	}
+
 	private static void tick(MinecraftClient client) {
 		boolean ammoRingAlreadyHandled = ammoRingHandledThisTick;
 		ammoRingHandledThisTick = false;
 		boolean ammoRingPressed = AMMO_RING_KEY.wasPressed();
+		if (client.world != lastClientWorld) {
+			lastClientWorld = client.world;
+			clearSessionState(client);
+		}
 		net.minecraft.resource.ResourceManager resourceManager =
 				client.getResourceManager();
 		if (resourceManager != lastResourceManager) {
@@ -1134,6 +1211,7 @@ public class TkGunClient implements ClientModInitializer {
 			WarBannerHeldPose.clearCache();
 			HunterSpearHeldPose.clearCache();
 			CombatPropHeldPose.clearCache();
+			com.tk.gun.client.rig.KineticSwordRotateEffect.clearCache();
 			PlayerLocomotionAnimation.clearAll();
 			com.tk.gun.client.rig.PlayerLocomotionRigClient.clear();
 			com.tk.gun.client.rig.PlayerLocomotionPoseBridge.clear();
@@ -1166,43 +1244,7 @@ public class TkGunClient implements ClientModInitializer {
 		}
 		GunDebugHarness.tick(client);
 		if (client.world == null || client.player == null) {
-			thirdPersonForced = false;
-			CameraPerspectiveTransition.reset();
-			BackpackLockOnParticleRenderer.clear();
-			heldGunLastTick = false;
-			jumpKeyDown = false;
-			kineticSwordMoveInput = false;
-			kineticSwordBackwardInput = false;
-			kineticSwordSpecialPacketShotSeq = -1;
-			MOVES.clear();
-			backpackActionDown = false;
-			soulAnchorKeyDown = false;
-			soulAnchorSneakDown = false;
-				missileBoxHeld = false;
-			helmetToggleKeyDown = false;
-			armorStationUseDown = false;
-			armorStationSneakDown = false;
-			armorStationInventoryUiDown = false;
-			armorStationBackpackUiDown = false;
-			CombatBackpackClientState.resetAll();
-			JumpBackpackClientState.resetAll();
-				ArmorAbilityClientState.reset();
-				HelmetClientState.reset();
-				WarBannerSkillClientState.reset();
-				HunterSpearSkillClientState.reset();
-				SoulChainClientState.clear();
-				SoulAnchorSkillClientState.clearAll();
-				SoulAnchorMarkClientState.clear();
-				SkillSparkClientState.clear();
-				KineticSwordSparkClientState.clear();
-				RoundAttackClientState.clear();
-				CycloneClientState.clear();
-				ArmorDressingClientState.clearAll();
-			PlayerLocomotionAnimation.clearAll();
-			com.tk.gun.client.rig.PlayerLocomotionRigClient.clear();
-			com.tk.gun.client.rig.PlayerLocomotionPoseBridge.clear();
-			com.tk.gun.client.rig.BowgunPlayerAnimatorPose.clear();
-			com.tk.gun.client.rig.BowgunRigClient.clear();
+			clearSessionState(client);
 			return;
 		}
 		ArmorDressingClientState.tick(client);
@@ -1776,6 +1818,7 @@ public class TkGunClient implements ClientModInitializer {
 				client.player == null ? -1 : client.player.getId());
 		if (stationPos == null) {
 			armorStationSneakDown = false;
+			armorStationHelmetDown = false;
 			armorStationInventoryUiDown = false;
 			armorStationBackpackUiDown = false;
 			return false;
@@ -1802,6 +1845,16 @@ public class TkGunClient implements ClientModInitializer {
 				&& stationKeyDown && !armorStationBackpackUiDown) {
 			toggleMountedStationPage(client, stationPos, 1);
 		}
+		InputUtil.Key helmetKey = bindingKey(
+				HELMET_TOGGLE_KEY, GLFW.GLFW_KEY_G);
+		boolean helmetKeyDown = isInputDown(client, helmetKey);
+		if (gameplayScreen && helmetKeyDown && !armorStationHelmetDown
+				&& com.tk.gun.item.MechanicianUndersuitItem
+						.isWearingOuterSet(client.player)) {
+			ClientPlayNetworking.send(
+					new com.tk.gun.net.HelmetTogglePayload());
+		}
+		armorStationHelmetDown = helmetKeyDown;
 		armorStationInventoryUiDown = inventoryKeyDown;
 		armorStationBackpackUiDown = stationKeyDown;
 		backpackActionDown = stationKeyDown;

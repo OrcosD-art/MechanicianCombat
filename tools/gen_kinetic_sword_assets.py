@@ -17,7 +17,7 @@ TOOLS = os.path.join(REBUILD, "tools")
 W = os.path.join(REBUILD, "mod")
 RES = os.path.join(W, "src", "main", "resources", "assets",
                    "mechaniciancombat")
-SOURCE_DIR = r"D:\Download\USER\work\AModel\机械师装备\剑"
+SOURCE_DIR = r"D:\Download\USER\work\AModel\机械师装备\动能剑"
 RIG_SOURCE = os.path.join(SOURCE_DIR, "剑.bbmodel")
 ITEM_SOURCE = os.path.join(SOURCE_DIR, "剑-物品.bbmodel")
 OUT_GEO = os.path.join(RES, "geo", "entity",

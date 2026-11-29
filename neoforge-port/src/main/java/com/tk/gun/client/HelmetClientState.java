@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class HelmetClientState {
 	private static final float EXPAND_HAIR_HIDE_SECONDS = 0.25F;
 	private static final float FOLD_HAIR_REVEAL_SECONDS = 0.38F;
+	private static final float HELMET_STABLE_SECONDS = 0.75F;
 
 	public record Pose(String animation, float seconds) {
 	}
@@ -39,16 +40,16 @@ public final class HelmetClientState {
 	public static Pose pose(LivingEntity entity) {
 		State state = STATES.get(entity.getUuid());
 		if (state == null) {
-			return new Pose("收起", 0.625F);
+			return new Pose("收起", HELMET_STABLE_SECONDS);
 		}
 		if (state.expanded()) {
 			return state.durationTicks() > 0
 					? new Pose("展开", elapsedSeconds(state))
-					: new Pose("展开", 0.625F);
+					: new Pose("展开", HELMET_STABLE_SECONDS);
 		}
 		return state.durationTicks() > 0
 				? new Pose("收起", elapsedSeconds(state))
-				: new Pose("收起", 0.625F);
+				: new Pose("收起", HELMET_STABLE_SECONDS);
 	}
 
 	public static boolean isClosedState(LivingEntity entity) {

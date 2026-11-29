@@ -17,14 +17,19 @@ import software.bernie.geckolib.renderer.GeoReplacedEntityRenderer;
 import org.joml.Vector3d;
 import net.minecraft.util.math.Vec3d;
 
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
 /** Draws the skill flag in the same entity-space basis as the player rig. */
 public final class WarBannerHeldRenderer
 		extends GeoReplacedEntityRenderer<
 				AbstractClientPlayerEntity, BackpackPartItem> {
 	private static EntityRendererFactory.Context context;
-	private static WarBannerHeldRenderer instance;
-	private static AbstractClientPlayerEntity activePlayer;
-	private static double seconds;
+	private static final Map<UUID, WarBannerHeldRenderer> INSTANCES =
+			new HashMap<>();
+	private AbstractClientPlayerEntity activePlayer;
+	private double seconds;
 
 	private WarBannerHeldRenderer(EntityRendererFactory.Context context,
 			BackpackPartItem item) {
@@ -33,6 +38,11 @@ public final class WarBannerHeldRenderer
 
 	public static void setContext(EntityRendererFactory.Context context) {
 		WarBannerHeldRenderer.context = context;
+		INSTANCES.clear();
+	}
+
+	public static void clearSession() {
+		INSTANCES.clear();
 	}
 
 	public static void renderIfActive(AbstractClientPlayerEntity player,
@@ -43,17 +53,19 @@ public final class WarBannerHeldRenderer
 				|| !(TkGunServer.WAR_BANNER instanceof BackpackPartItem item)) {
 			return;
 		}
+		WarBannerHeldRenderer instance = INSTANCES.get(player.getUuid());
 		if (instance == null) {
 			instance = new WarBannerHeldRenderer(context, item);
+			INSTANCES.put(player.getUuid(), instance);
 		}
-		activePlayer = player;
-		seconds = WarBannerSkillClientState.animationSeconds(
+		instance.activePlayer = player;
+		instance.seconds = WarBannerSkillClientState.animationSeconds(
 				player.getId(), player.getWorld().getTime(), tickDelta);
 		try {
 			EntityRenderer<AbstractClientPlayerEntity> renderer = instance;
 			renderer.render(player, yaw, tickDelta, matrices, consumers, light);
 		} finally {
-			activePlayer = null;
+			instance.activePlayer = null;
 		}
 	}
 

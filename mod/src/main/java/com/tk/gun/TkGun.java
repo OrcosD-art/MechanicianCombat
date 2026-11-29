@@ -228,8 +228,13 @@ public final class TkGun {
 	};
 	/** Final integer forward reach for ATK1-6, in blocks. */
 	public static final int[] KINETIC_SWORD_ATTACK_RANGES = {
-			3, 3, 4, 3, 3, 4
+			3, 3, 3, 3, 3, 3
 	};
+	/** Shared square hitbox dimensions; only the ATK6 finisher expands. */
+	public static final double KINETIC_SWORD_ATTACK_HALF_WIDTH = 1.5D;
+	public static final double KINETIC_SWORD_ATTACK_HALF_HEIGHT = 1.0D;
+	public static final int KINETIC_SWORD_FINISHER_RANGE = 4;
+	public static final double KINETIC_SWORD_FINISHER_HALF_WIDTH = 2.0D;
 	/** Indexed by special start step - 2: ATK2-5, ATK3-5, ATK4-5. */
 	public static final int[] KINETIC_SWORD_SPECIAL_ATTACK_TICKS = {
 			25, 20, 18

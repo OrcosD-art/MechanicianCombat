@@ -101,6 +101,11 @@ public final class SoulAnchorRopeRenderer {
 		});
 	}
 
+	public static void clearSession() {
+		HIT_STARTED_AT.clear();
+		STALL_TRANSITIONED_ANCHORS.clear();
+	}
+
 	private static Identifier textureFor(SoulAnchorEntity anchor,
 			int ownerId, long now) {
 		if (SoulAnchorSkillClientState.anchorStall(ownerId)) {

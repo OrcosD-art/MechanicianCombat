@@ -27,7 +27,6 @@ import net.minecraft.util.math.Vec3d;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -39,7 +38,6 @@ public final class ArmorDressingStationService {
 	/** 2.5 s authored clip plus a 3-tick hold on its final pose. */
 	public static final int DRESSING_TICKS = 53;
 	private static final int ACTIVE_ENTRY_TICKS = 23;
-	private static final int HELMET_CLOSE_TICKS = 25;
 	private static final String DRESSING_ANIMATION = "盔甲着装";
 	private static final String ACTIVE_DRESSING_ANIMATION = "盔甲着装2";
 	private static final String ACTIVE_ENTRY_ANIMATION = "盔甲着装3";
@@ -49,8 +47,6 @@ public final class ArmorDressingStationService {
 	private static final Map<UUID, MountedSession> MOUNTED = new HashMap<>();
 	private static final Map<UUID, Integer> DRESSING_SOUND_MASKS =
 			new HashMap<>();
-	private static final Set<UUID> HELMET_CLOSES_SENT =
-			new HashSet<>();
 	private static final int MOUNT_SETTLE_TICKS = 2;
 	private static final int[] DRESSING_SOUND_TICKS =
 			{0, 4, 8, 20, 21, 28, 40};
@@ -73,8 +69,7 @@ public final class ArmorDressingStationService {
 	private record Session(ServerWorld world, BlockPos stationPos,
 			Vec3d returnPosition, float returnYaw, float returnPitch,
 			Vec3d stationPosition, float stationYaw, long endTick,
-			long helmetCloseTick, boolean activeRefresh,
-			boolean alreadyArmored) {
+			boolean activeRefresh, boolean alreadyArmored) {
 	}
 
 	private static final class MountedSession {
@@ -145,8 +140,7 @@ public final class ArmorDressingStationService {
 		}
 		Session session = new Session(world, station.getPos(),
 				returnPosition, returnYaw, returnPitch,
-				destination, stationYaw, endTick,
-				startTick + HELMET_CLOSE_TICKS, false, false);
+				destination, stationYaw, endTick, false, false);
 		SESSIONS.put(player.getUuid(), session);
 		beginDressingSounds(player.getUuid(), session, false);
 		ArmorHelmetController.syncForDressingStation(player);
@@ -208,7 +202,6 @@ public final class ArmorDressingStationService {
 		Session session = new Session(world, station.getPos(),
 				returnPosition, returnYaw, returnPitch,
 				destination, stationYaw, endTick,
-				alreadyArmored ? 0L : startTick + HELMET_CLOSE_TICKS,
 				activeRefresh, alreadyArmored);
 		SESSIONS.put(player.getUuid(), session);
 		beginDressingSounds(player.getUuid(), session, alreadyArmored);
@@ -242,13 +235,6 @@ public final class ArmorDressingStationService {
 			player.velocityModified = true;
 			player.fallDistance = 0.0F;
 			tickDressingSounds(playerId, session);
-			if (session.helmetCloseTick > 0L
-					&& session.world.getTime()
-							>= session.helmetCloseTick
-					&& HELMET_CLOSES_SENT.add(playerId)) {
-				com.tk.gun.ArmorHelmetController
-						.closeForDressingStation(player);
-			}
 			if (session.world.getTime() < session.endTick) {
 				continue;
 			}
@@ -256,12 +242,10 @@ public final class ArmorDressingStationService {
 					|| (session.activeRefresh
 							? equipAvailableParts(player)
 							: equipCompleteSet(player));
-			// The authored close starts at 1.25 s. This second call is the
-			// completion guarantee, and is a no-op when the helmet is closed.
+			// The station clip has already completed the helmet shut. Persist
+			// that final state onto the real chestplate once it is equipped.
 			com.tk.gun.ArmorHelmetController
-					.closeForDressingStation(player);
-			com.tk.gun.ArmorHelmetController
-					.syncForDressingStation(player);
+					.finishClosedForDressingStation(player);
 			ArmorDressingStationBlockEntity station =
 					station(session.world, session.stationPos);
 			if (station == null) {
@@ -634,7 +618,6 @@ public final class ArmorDressingStationService {
 
 	private static Session removeSession(UUID playerUuid) {
 		DRESSING_SOUND_MASKS.remove(playerUuid);
-		HELMET_CLOSES_SENT.remove(playerUuid);
 		return SESSIONS.remove(playerUuid);
 	}
 

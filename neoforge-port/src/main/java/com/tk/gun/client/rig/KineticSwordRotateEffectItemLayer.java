@@ -14,11 +14,11 @@ import software.bernie.geckolib.cache.object.GeoVertex;
 import software.bernie.geckolib.renderer.GeoItemRenderer;
 import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
 
+
 /** First-person full-bright rendering for the Kinetic Sword rotate effect. */
 public final class KineticSwordRotateEffectItemLayer
 		extends GeoRenderLayer<KineticSwordFpaItem> {
-	private static final double U_SCALE = 64.0D / 144.0D;
-	private static final double V_SCALE = 64.0D / 96.0D;
+	private static final double ATLAS_SCALE = 64.0D / 288.0D;
 
 	public KineticSwordRotateEffectItemLayer(
 			GeoItemRenderer<KineticSwordFpaItem> renderer) {
@@ -33,13 +33,17 @@ public final class KineticSwordRotateEffectItemLayer
 		ClientPlayerEntity player = MinecraftClient.getInstance().player;
 		if (player == null || bone.getCubes().isEmpty()
 				|| bone.getName() == null
-				|| !bone.getName().startsWith("effect_step_")
+				|| !bone.getName().matches("ATK_[1-8](-2)?")
 				|| !visible(bone)) {
 			return;
 		}
+		net.minecraft.util.Identifier texture =
+				bone.getName().endsWith("-2")
+						? KineticSwordRotateEffectLayer.EFFECT_TEXTURE_2
+						: KineticSwordRotateEffectLayer.EFFECT_TEXTURE_1;
 		VertexConsumer effect = bufferSource.getBuffer(
 				RenderLayer.getEntityTranslucentEmissive(
-						KineticSwordRotateEffectLayer.TEXTURE, false));
+						texture, false));
 		for (GeoCube cube : bone.getCubes()) {
 			poseStack.push();
 			BowgunCloseCombatEffectLayer.renderUnshadedCube(
@@ -66,8 +70,10 @@ public final class KineticSwordRotateEffectItemLayer
 			GeoVertex[] updated = new GeoVertex[vertices.length];
 			for (int vertex = 0; vertex < vertices.length; vertex++) {
 				updated[vertex] = vertices[vertex].withUVs(
-						(float) (vertices[vertex].texU() * U_SCALE),
-						(float) (vertices[vertex].texV() * V_SCALE));
+						(float) (vertices[vertex].texU()
+								* ATLAS_SCALE),
+						(float) (vertices[vertex].texV()
+								* ATLAS_SCALE));
 			}
 			scaled[index] = new GeoQuad(updated, quad.normal(),
 					quad.direction());

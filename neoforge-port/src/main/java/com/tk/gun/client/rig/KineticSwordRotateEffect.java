@@ -23,8 +23,8 @@ public final class KineticSwordRotateEffect {
 	private static final Vec3 ONE = new Vec3(1.0F, 1.0F, 1.0F);
 
 	public static boolean isEffectBone(String name) {
-		return "rotate_effect".equals(name)
-				|| name != null && name.startsWith("effect_step_");
+		return name != null && ("EFFECT".equals(name)
+				|| name.matches("ATK_[1-8](-2)?"));
 	}
 
 	public static boolean isVisible(Entity entity, String animation,
@@ -37,9 +37,15 @@ public final class KineticSwordRotateEffect {
 		}
 		double seconds = (GunClientState.effectElapsed(entity.getId())
 				+ partialTick) / 20.0D;
-		for (int step = 1; step <= 5; step++) {
-			BoneChannels channels = channels(animation,
-					"effect_step_" + step);
+		Map<String, BoneChannels> bones = load().get(animation);
+		if (bones == null) {
+			return false;
+		}
+		for (String bone : bones.keySet()) {
+			if (!bone.startsWith("ATK_")) {
+				continue;
+			}
+			BoneChannels channels = channels(animation, bone);
 			Vec3 scale = sample(channels == null ? null
 					: channels.scale(), seconds);
 			if (scale != null && Math.abs(scale.x()) > 1.0E-4F
@@ -66,23 +72,25 @@ public final class KineticSwordRotateEffect {
 		BoneChannels channels = channels(animation, bone.getName());
 		double seconds = (GunClientState.effectElapsed(entity.getId())
 				+ partialTick) / 20.0D;
-		if ("rotate_effect".equals(bone.getName())) {
-			Vec3 rotation = sample(channels == null ? null
-					: channels.rotation(), seconds);
-			if (rotation == null) {
-				rotation = ZERO;
-			}
+		Vec3 rotation = sample(channels == null ? null
+				: channels.rotation(), seconds);
+		if (rotation != null) {
 			bone.setRotX((float) Math.toRadians(rotation.x()));
 			bone.setRotY((float) Math.toRadians(rotation.y()));
 			bone.setRotZ((float) Math.toRadians(rotation.z()));
-			Vec3 scale = sample(channels == null ? null
-					: channels.scale(), seconds);
-			setScale(bone, scale == null ? ONE : scale);
-			return;
+		}
+		Vec3 position = sample(channels == null ? null
+				: channels.position(), seconds);
+		if (position != null) {
+			bone.setPosX(position.x());
+			bone.setPosY(position.y());
+			bone.setPosZ(position.z());
 		}
 		Vec3 scale = sample(channels == null ? null
 				: channels.scale(), seconds);
-		setScale(bone, scale == null ? ZERO : scale);
+		setScale(bone, scale == null
+				? ("EFFECT".equals(bone.getName()) ? ONE : ZERO)
+				: scale);
 	}
 
 	private static void setScale(GeoBone bone, Vec3 scale) {
@@ -98,6 +106,10 @@ public final class KineticSwordRotateEffect {
 	private static BoneChannels channels(String animation, String bone) {
 		Map<String, BoneChannels> bones = load().get(animation);
 		return bones == null ? null : bones.get(bone);
+	}
+
+	public static void clearCache() {
+		CACHE.clear();
 	}
 
 	private static Map<String, Map<String, BoneChannels>> load() {
@@ -124,6 +136,7 @@ public final class KineticSwordRotateEffect {
 					var bone = bones.getAsJsonObject(boneName);
 					parsed.put(boneName, new BoneChannels(
 							channel(bone.get("rotation")),
+							channel(bone.get("position")),
 							channel(bone.get("scale"))));
 				}
 				CACHE.put(animationName, Map.copyOf(parsed));
@@ -153,17 +166,36 @@ public final class KineticSwordRotateEffect {
 		if (!source.isJsonObject()) {
 			return null;
 		}
-		for (var frame : source.getAsJsonObject().entrySet()) {
-			var value = frame.getValue();
-			if (value.isJsonObject() && value.getAsJsonObject().has("post")) {
-				value = value.getAsJsonObject().get("post");
+		var framesObject = source.getAsJsonObject();
+		if (framesObject.has("vector")) {
+			Vec3 constant = vector(framesObject.get("vector"));
+			if (constant != null) {
+				frames.put(0.0D, constant);
+				return frames;
 			}
-			Vec3 vector = vector(value);
+			return null;
+		}
+		for (var frame : framesObject.entrySet()) {
+			var value = frame.getValue();
+			Vec3 vector = vectorValue(value);
 			if (vector != null) {
 				frames.put(Double.parseDouble(frame.getKey()), vector);
 			}
 		}
 		return frames.isEmpty() ? null : frames;
+	}
+
+	private static Vec3 vectorValue(
+			com.google.gson.JsonElement value) {
+		if (value == null || !value.isJsonObject()) {
+			return vector(value);
+		}
+		var object = value.getAsJsonObject();
+		if (object.has("vector")) {
+			return vector(object.get("vector"));
+		}
+		return object.has("post")
+				? vectorValue(object.get("post")) : null;
 	}
 
 	private static Vec3 vector(com.google.gson.JsonElement value) {
@@ -186,6 +218,7 @@ public final class KineticSwordRotateEffect {
 	}
 
 	private record BoneChannels(TreeMap<Double, Vec3> rotation,
+			TreeMap<Double, Vec3> position,
 			TreeMap<Double, Vec3> scale) {
 	}
 

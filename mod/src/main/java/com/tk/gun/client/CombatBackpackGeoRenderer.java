@@ -112,6 +112,27 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 	}
 
 	/**
+	 * Entity ids are only unique inside one client world. Clear cached locator
+	 * samples when the world/session changes so a reused remote id cannot
+	 * inherit another player's launcher position or animation phase.
+	 */
+	public static void clearSessionCaches() {
+		FRONT_POSITIONS.clear();
+		FRONT_LOCAL_OFFSETS.clear();
+		FRONT_SAMPLE_TICKS.clear();
+		REAR_POSITIONS.clear();
+		REAR_LOCAL_OFFSETS.clear();
+		REAR_SAMPLE_TICKS.clear();
+		SUMMON_LOCATORS.clear();
+		SUMMON_LOCATOR_TICKS.clear();
+		MISSILE_PORT_POSITIONS.clear();
+		MISSILE_PORT_TICKS.clear();
+		CANONICAL_FRONT_OFFSETS.clear();
+		AIM_FILTERS.clear();
+		POSE_ISOLATION_DIAGNOSTICS.clear();
+	}
+
+	/**
 	 * Draws the selected backpack through GeckoLib's item renderer while forcing
 	 * the Maintenance animation. The caller supplies the GUI transform and scissor.
 	 */
@@ -166,10 +187,11 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 				== BackpackUpgradeData.LauncherType.JUMP_THRUSTER;
 		this.attachedCoreInstalled = BackpackUpgradeData.hasCore(stack);
 		this.attachedMissileBox = BackpackUpgradeData.canUseMissileBox(stack);
-		// Only the jump backpack drives a full hand-sampled pose. Ordinary
-		// launchers must keep using the authored GeckoLib controller, including
-		// the B flap channels and their exact interpolation.
-		CombatBackpackAnimation.setManualJumpRendering(attachedJumpThruster);
+		// The item controller is shared by every equipped copy of the same item.
+		// Sampling the authored channels against this renderer's entity keeps
+		// each player on its own phase clock and prevents two remote backpacks
+		// from restarting or borrowing each other's animation.
+		CombatBackpackAnimation.setManualJumpRendering(true);
 		this.renderPerspective = ModelTransformationMode.NONE;
 		try {
 			Identifier texture = getTextureLocation(item);
@@ -285,8 +307,8 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 		// residual queue/snapshots with that pose. isReRender=true is GeckoLib's
 		// contract for rendering without calling GeoModel.handleAnimations.
 		super.actuallyRender(matrices, animatable, model, renderType, consumers,
-				buffer, attachedJumpThruster || isReRender, tickDelta, packedLight,
-				packedOverlay, colour);
+				buffer, currentEntity != null || isReRender, tickDelta,
+				packedLight, packedOverlay, colour);
 		if (attachedJumpThruster && currentEntity != null) {
 			CombatBackpackAnimation.Phase phase =
 					CombatBackpackAnimation.phase(currentEntity.getId());
@@ -366,16 +388,19 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 		boolean battleBanner = attachedLauncherType
 				== BackpackUpgradeData.LauncherType.BATTLE_BANNER;
 		boolean jumpThruster = attachedJumpThruster;
-		if ((jumpThruster || attachedMissileBox) && currentEntity != null) {
+		if (currentEntity != null) {
 			double seconds = CombatBackpackClientState.animationAgeTicks(
 					currentEntity.getId(), tickDelta) / 20.0D;
 			CombatBackpackPoseAnimation.apply(bone,
 					CombatBackpackAnimation.phase(currentEntity.getId()), seconds,
 					jumpThruster);
-			CombatBackpackPoseAnimation.applyMissileOverlay(bone,
-					CombatBackpackAnimation.missilePhase(currentEntity.getId()),
-					CombatBackpackClientState.missileAnimationAgeTicks(
-							currentEntity.getId(), tickDelta) / 20.0D);
+			if (attachedMissileBox) {
+				CombatBackpackPoseAnimation.applyMissileOverlay(bone,
+						CombatBackpackAnimation.missilePhase(
+								currentEntity.getId()),
+						CombatBackpackClientState.missileAnimationAgeTicks(
+								currentEntity.getId(), tickDelta) / 20.0D);
+			}
 		}
 		Quaternionf aimRotation = null;
 		if (currentEntity != null && launcherInstalled && !summonLauncher

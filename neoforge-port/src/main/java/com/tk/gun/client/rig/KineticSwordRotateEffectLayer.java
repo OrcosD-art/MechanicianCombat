@@ -18,10 +18,11 @@ import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
 /** Third-person full-bright rendering for the Kinetic Sword rotate effect. */
 public final class KineticSwordRotateEffectLayer
 		extends GeoRenderLayer<BowgunRig> {
-	public static final Identifier TEXTURE =
-			TkGun.id("textures/entity/kinetic_sword_rotate_effect.png");
-	private static final float U_SCALE = 64.0F / 144.0F;
-	private static final float V_SCALE = 64.0F / 96.0F;
+	static final Identifier EFFECT_TEXTURE_1 =
+			TkGun.id("textures/entity/kinetic_sword_effect_1.png");
+	static final Identifier EFFECT_TEXTURE_2 =
+			TkGun.id("textures/entity/kinetic_sword_effect_2.png");
+	private static final float ATLAS_SCALE = 64.0F / 288.0F;
 
 	public KineticSwordRotateEffectLayer(
 			GeoRenderer<BowgunRig> renderer) {
@@ -42,18 +43,24 @@ public final class KineticSwordRotateEffectLayer
 		if (entity == null) {
 			return;
 		}
+		Identifier texture = textureFor(bone.getName());
 		VertexConsumer effect = bufferSource.getBuffer(
-				RenderLayer.getEntityTranslucentEmissive(TEXTURE, false));
+				RenderLayer.getEntityTranslucentEmissive(texture, false));
 		for (GeoCube cube : bone.getCubes()) {
 			poseStack.push();
 			BowgunCloseCombatEffectLayer.renderUnshadedCube(
-					poseStack, rescaleUv(cube), effect, packedOverlay);
+					poseStack, rescaleUv(cube, texture), effect, packedOverlay);
 			poseStack.pop();
 		}
 	}
 
 	private static boolean isStepBone(String name) {
-		return name != null && name.startsWith("effect_step_");
+		return name != null && name.matches("ATK_[1-8](-2)?");
+	}
+
+	private static Identifier textureFor(String bone) {
+		return bone.endsWith("-2")
+				? EFFECT_TEXTURE_2 : EFFECT_TEXTURE_1;
 	}
 
 	private static boolean visible(GeoBone bone) {
@@ -62,7 +69,7 @@ public final class KineticSwordRotateEffectLayer
 				&& Math.abs(bone.getScaleZ()) > 1.0E-4F;
 	}
 
-	private static GeoCube rescaleUv(GeoCube cube) {
+	private static GeoCube rescaleUv(GeoCube cube, Identifier texture) {
 		GeoQuad[] source = cube.quads();
 		GeoQuad[] scaled = new GeoQuad[source.length];
 		for (int index = 0; index < source.length; index++) {
@@ -74,8 +81,8 @@ public final class KineticSwordRotateEffectLayer
 			GeoVertex[] updated = new GeoVertex[vertices.length];
 			for (int vertex = 0; vertex < vertices.length; vertex++) {
 				updated[vertex] = vertices[vertex].withUVs(
-						vertices[vertex].texU() * U_SCALE,
-						vertices[vertex].texV() * V_SCALE);
+						vertices[vertex].texU() * ATLAS_SCALE,
+						vertices[vertex].texV() * ATLAS_SCALE);
 			}
 			scaled[index] = new GeoQuad(updated, quad.normal(),
 					quad.direction());

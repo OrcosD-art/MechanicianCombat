@@ -73,6 +73,11 @@ public final class LocatorShriekBurst {
 		}
 	}
 
+	public static void clearSession() {
+		BURSTS.clear();
+		LAST_STARTED.clear();
+	}
+
 	private static final class Burst {
 		private final Vec3d origin;
 		private final long startedAt;

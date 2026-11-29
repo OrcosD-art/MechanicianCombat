@@ -523,7 +523,8 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 					new LocatorSample(lastAimPos, renderedEntity.getWorld().getTime()));
 			Vec3d dir = lastMuzzlePos.subtract(lastAimPos);
 			if (local && dir.lengthSquared() > 1.0E-8D) {
-				TkGunClient.captureMuzzle(lastAimPos, lastMuzzlePos, dir.normalize());
+				TkGunClient.captureMuzzle(renderedEntity.getId(), lastAimPos,
+						lastMuzzlePos, dir.normalize());
 			}
 		}
 	}
