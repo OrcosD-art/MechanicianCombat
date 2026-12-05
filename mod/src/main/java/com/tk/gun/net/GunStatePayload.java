@@ -29,90 +29,120 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 	public static final CustomPayload.Id<GunStatePayload> ID =
 			new CustomPayload.Id<>(TkGun.id("state"));
 
+	private static final int FLAG_RELOADING = 1 << 0;
+	private static final int FLAG_FOCUS = 1 << 1;
+	private static final int FLAG_DASHING = 1 << 2;
+	private static final int FLAG_AIRBORNE_IDLE = 1 << 3;
+	private static final int FLAG_DASH_MELEE = 1 << 4;
+	private static final int FLAG_MELEE_RETURNING = 1 << 5;
+	private static final int FLAG_DASH_MELEE_RETURN = 1 << 6;
+	private static final int FLAG_DASH_MELEE_RETURN_RUN = 1 << 7;
+	private static final int FLAG_MELEE_HOLD_OVER = 1 << 8;
+	private static final int FLAG_FORTRESS_CROUCHED_LOAD = 1 << 9;
+	private static final int FLAG_FORTRESS_SLIDE_LOAD = 1 << 10;
+	private static final int FLAG_SKILL_JUMP_HOVERING = 1 << 11;
+	private static final int FLAG_FALL_ATTACK_TAIL_POSE = 1 << 12;
+	private static final int FLAG_KINETIC_SWORD_BOOST = 1 << 13;
+	private static final int FLAG_KINETIC_SWORD_DRAFT = 1 << 14;
+	private static final int FLAG_KINETIC_SWORD_ACCEL_ATTACK = 1 << 15;
+	private static final int FLAG_KINETIC_SWORD_RUN_JUMP = 1 << 16;
+	private static final int FLAG_KINETIC_SWORD_EX_LANDED = 1 << 17;
+	private static final int FLAG_THUNDER_HAMMER_EX_HOLDING = 1 << 18;
+	private static final int FLAG_THUNDER_HAMMER_EX_ATTACK = 1 << 19;
+	private static final int FLAG_THUNDER_HAMMER_EX_RETURNING = 1 << 20;
+
 	public static final PacketCodec<RegistryByteBuf, GunStatePayload> CODEC = PacketCodec.of(
 			(value, buf) -> {
+				int flags = 0;
+				if (value.reloading()) flags |= FLAG_RELOADING;
+				if (value.focus()) flags |= FLAG_FOCUS;
+				if (value.dashing()) flags |= FLAG_DASHING;
+				if (value.airborneIdle()) flags |= FLAG_AIRBORNE_IDLE;
+				if (value.dashMelee()) flags |= FLAG_DASH_MELEE;
+				if (value.meleeReturning()) flags |= FLAG_MELEE_RETURNING;
+				if (value.dashMeleeReturn()) flags |= FLAG_DASH_MELEE_RETURN;
+				if (value.dashMeleeReturnRun()) flags |= FLAG_DASH_MELEE_RETURN_RUN;
+				if (value.meleeHoldOver()) flags |= FLAG_MELEE_HOLD_OVER;
+				if (value.fortressCrouchedLoad()) flags |= FLAG_FORTRESS_CROUCHED_LOAD;
+				if (value.fortressSlideLoad()) flags |= FLAG_FORTRESS_SLIDE_LOAD;
+				if (value.skillJumpHovering()) flags |= FLAG_SKILL_JUMP_HOVERING;
+				if (value.fallAttackTailPose()) flags |= FLAG_FALL_ATTACK_TAIL_POSE;
+				if (value.kineticSwordBoost()) flags |= FLAG_KINETIC_SWORD_BOOST;
+				if (value.kineticSwordDraft()) flags |= FLAG_KINETIC_SWORD_DRAFT;
+				if (value.kineticSwordAccelerationAttack()) flags |= FLAG_KINETIC_SWORD_ACCEL_ATTACK;
+				if (value.kineticSwordRunJump()) flags |= FLAG_KINETIC_SWORD_RUN_JUMP;
+				if (value.kineticSwordExLanded()) flags |= FLAG_KINETIC_SWORD_EX_LANDED;
+				if (value.thunderHammerExHolding()) flags |= FLAG_THUNDER_HAMMER_EX_HOLDING;
+				if (value.thunderHammerExAttack()) flags |= FLAG_THUNDER_HAMMER_EX_ATTACK;
+				if (value.thunderHammerExReturning()) flags |= FLAG_THUNDER_HAMMER_EX_RETURNING;
+
 				buf.writeVarInt(value.playerId());
 				buf.writeByte(value.state());
 				buf.writeVarInt(value.ticks());
 				buf.writeVarInt(value.heat());
 				buf.writeVarInt(value.shotIndex());
 				buf.writeVarInt(value.mag());
-				buf.writeBoolean(value.reloading());
-				buf.writeBoolean(value.focus());
 				buf.writeVarInt(value.shotSeq());
-				// 2026-10-17：**翻滚后的加速冲刺窗口里**（`dashUntil` 未到）—— 客户端用它禁止右键瞄准。
-				buf.writeBoolean(value.dashing());
+				buf.writeVarInt(flags);
 				buf.writeVarInt(value.dashTicks());
-				// 2026-10-18：翻滚 / 滑铲及其结束后的右键瞄准锁剩余 tick。
 				buf.writeVarInt(value.aimLockTicks());
 				buf.writeVarInt(value.heatLockTicks());
 				buf.writeString(value.magAmmo());
-				// Keep legacy fields first so older clients can still decode newer packets.
 				buf.writeVarInt(value.rollCooldownTicks());
-				// Appended in r397. Dynamic per-gun magazine/animation metadata.
 				buf.writeVarInt(value.hipMagazineCapacity());
 				buf.writeVarInt(value.focusMagazineCapacity());
 				buf.writeVarInt(value.maxShotIndex());
-				buf.writeBoolean(value.airborneIdle());
-				buf.writeBoolean(value.dashMelee());
-				buf.writeBoolean(value.meleeReturning());
-				buf.writeBoolean(value.dashMeleeReturn());
-				buf.writeBoolean(value.dashMeleeReturnRun());
-				buf.writeBoolean(value.meleeHoldOver());
-				buf.writeBoolean(value.fortressCrouchedLoad());
-				buf.writeBoolean(value.fortressSlideLoad());
-				buf.writeBoolean(value.skillJumpHovering());
-				buf.writeBoolean(value.fallAttackTailPose());
-				buf.writeBoolean(value.kineticSwordBoost());
-				buf.writeBoolean(value.kineticSwordDraft());
-				buf.writeBoolean(value.kineticSwordAccelerationAttack());
-				buf.writeBoolean(value.kineticSwordRunJump());
 				buf.writeVarInt(value.kineticSwordSpecial());
-				buf.writeBoolean(value.kineticSwordExLanded());
-				buf.writeBoolean(value.thunderHammerExHolding());
-				buf.writeBoolean(value.thunderHammerExAttack());
-				buf.writeBoolean(value.thunderHammerExReturning());
 				buf.writeVarInt(value.thunderHammerExStage());
 			},
-			buf -> new GunStatePayload(buf.readVarInt(), buf.readByte(), buf.readVarInt(), buf.readVarInt(),
-					buf.readVarInt(), buf.readVarInt(),
-					// ⚠️ 宽一点读：新客户端 + **旧服务端**（还没重启，包里没这一位）时，
-					//    `readBoolean()` 会在包尾越界 → 客户端 "Failed to decode packet" 直接断线
-					//    （用户 2026-10-14 报的"右键直接崩溃"就是这个）。没有这一位就当 false。
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					// 射击序号（2026-10-17 加）：客户端靠"序号变了"来决定**重播射击动画** ——
-					// 比原来"看包到达时机（elapsed<=1）"稳得多，用户报的"点按过快动画丢失"就是那个时机漏掉的。
-					buf.readableBytes() > 0 ? buf.readVarInt() : 0,
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 ? buf.readVarInt() : 0,
-					buf.readableBytes() > 0 ? buf.readVarInt() : 0,
-					buf.readableBytes() > 0 ? buf.readVarInt() : 0,
-					buf.readableBytes() > 0 ? buf.readString() : "",
-					buf.readableBytes() > 0 ? buf.readVarInt() : 0,
-					buf.readableBytes() > 0 ? buf.readVarInt() : 6,
-					buf.readableBytes() > 0 ? buf.readVarInt() : 10,
-					buf.readableBytes() > 0 ? buf.readVarInt() : 10,
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 ? buf.readVarInt() : 0,
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 && buf.readBoolean(),
-					buf.readableBytes() > 0 ? buf.readVarInt() : 0));
+			buf -> {
+				int playerId = buf.readVarInt();
+				byte state = buf.readByte();
+				int ticks = buf.readVarInt();
+				int heat = buf.readVarInt();
+				int shotIndex = buf.readVarInt();
+				int mag = buf.readVarInt();
+				int shotSeq = buf.readableBytes() > 0 ? buf.readVarInt() : 0;
+				int flags = buf.readableBytes() > 0 ? buf.readVarInt() : 0;
+				int dashTicks = buf.readableBytes() > 0 ? buf.readVarInt() : 0;
+				int aimLockTicks = buf.readableBytes() > 0 ? buf.readVarInt() : 0;
+				int heatLockTicks = buf.readableBytes() > 0 ? buf.readVarInt() : 0;
+				String magAmmo = buf.readableBytes() > 0 ? buf.readString() : "";
+				int rollCooldownTicks = buf.readableBytes() > 0 ? buf.readVarInt() : 0;
+				int hipCapacity = buf.readableBytes() > 0 ? buf.readVarInt() : TkGun.MAG_CAPACITY_HIP;
+				int focusCapacity = buf.readableBytes() > 0 ? buf.readVarInt() : TkGun.MAG_CAPACITY_FOCUS;
+				int maxShotIndex = buf.readableBytes() > 0 ? buf.readVarInt() : TkGun.SHOT_ANIM_MAX;
+				int kineticSwordSpecial = buf.readableBytes() > 0 ? buf.readVarInt() : 0;
+				int thunderHammerExStage = buf.readableBytes() > 0 ? buf.readVarInt() : 0;
+				return new GunStatePayload(
+						playerId, state, ticks, heat, shotIndex, mag,
+						(flags & FLAG_RELOADING) != 0,
+						(flags & FLAG_FOCUS) != 0,
+						shotSeq,
+						(flags & FLAG_DASHING) != 0,
+						dashTicks, aimLockTicks, heatLockTicks, magAmmo,
+						rollCooldownTicks, hipCapacity, focusCapacity, maxShotIndex,
+						(flags & FLAG_AIRBORNE_IDLE) != 0,
+						(flags & FLAG_DASH_MELEE) != 0,
+						(flags & FLAG_MELEE_RETURNING) != 0,
+						(flags & FLAG_DASH_MELEE_RETURN) != 0,
+						(flags & FLAG_DASH_MELEE_RETURN_RUN) != 0,
+						(flags & FLAG_MELEE_HOLD_OVER) != 0,
+						(flags & FLAG_FORTRESS_CROUCHED_LOAD) != 0,
+						(flags & FLAG_FORTRESS_SLIDE_LOAD) != 0,
+						(flags & FLAG_SKILL_JUMP_HOVERING) != 0,
+						(flags & FLAG_FALL_ATTACK_TAIL_POSE) != 0,
+						(flags & FLAG_KINETIC_SWORD_BOOST) != 0,
+						(flags & FLAG_KINETIC_SWORD_DRAFT) != 0,
+						(flags & FLAG_KINETIC_SWORD_ACCEL_ATTACK) != 0,
+						(flags & FLAG_KINETIC_SWORD_RUN_JUMP) != 0,
+						kineticSwordSpecial,
+						(flags & FLAG_KINETIC_SWORD_EX_LANDED) != 0,
+						(flags & FLAG_THUNDER_HAMMER_EX_HOLDING) != 0,
+						(flags & FLAG_THUNDER_HAMMER_EX_ATTACK) != 0,
+						(flags & FLAG_THUNDER_HAMMER_EX_RETURNING) != 0,
+						thunderHammerExStage);
+			});
 
 	@Override
 	public CustomPayload.Id<? extends CustomPayload> getId() {

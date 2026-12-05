@@ -12,22 +12,12 @@
 必须遵守以下规则：
 
 1. **不要执行 `git reset --hard`、`git checkout --`、全仓清理或覆盖式合并。**
-2. 当前 Git HEAD 远落后于本地源码。`HEAD` 是 `2c9fc03`，本地构建和测试端已经到 `r1387`；不能把两者混为一谈。
+2. 当前构建与测试端版本为 `r1400`（与 Git `main` 同步）。
 3. Fabric 与 NeoForge 是两套源码。功能、资源、状态机、网络逻辑通常需要同步，但入口、Mixin 映射和少量平台事件不能机械复制。
 4. 修改源码使用补丁工具，避免格式化整个仓库。
 5. 非启动崩溃、视觉、手感和游戏内功能验证由用户手动测试。Agent 只可对构建、日志、Mixin 崩溃、资源引用等可机器验证事项下结论。
 6. 用户环境使用中文和 PowerShell。路径含中文或空格时要使用 `-LiteralPath` 或单引号。
 7. 未经用户明确要求，不要提交或推送 GitHub。
-
-当前 Git 状态量级：
-
-```text
-已修改条目：191
-未跟踪条目：190（包含本文）
-合计状态条目：381
-```
-
-这些改动属于当前项目进度，不应视为垃圾文件。
 
 ## 2. 当前版本与产物
 
@@ -39,22 +29,24 @@
 | Java 包 | `com.tk.gun` |
 | 分支 | `main` |
 | 远端 | `https://github.com/OrcosD-art/MechanicianCombat.git` |
-| Fabric 产物 | `D:\codex\mod\rebuild\dist\MechanicianCombat-r1387.jar` |
+| Fabric 产物 | `D:\codex\mod\rebuild\dist\MechanicianCombat-r1400.jar` |
 | NeoForge 产物 | `D:\codex\mod\rebuild\neoforge-port\dist\MechanicianCombat-1.21.1-neoforge-1.0.0.jar` |
 
 测试端已安装：
 
 ```text
 Fabric:
-D:\Game\mc\测试端\.minecraft\versions\1.21.1-Fabric 0.18.2\mods\MechanicianCombat-r1387.jar
+D:\Game\mc\测试端\.minecraft\versions\1.21.1-Fabric 0.18.2\mods\MechanicianCombat-r1400.jar
 
 NeoForge:
-D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods\MechanicianCombat-1.21.1-neoforge-r1387.jar
+D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods\MechanicianCombat-1.21.1-neoforge-r1400.jar
 ```
+
+旧版 `r1387` 备份位于 `D:\codex\mod\rebuild\backups\r1387-before-state-machine-refactor-20261205`（含双端源码与 jar）；测试端旧包分别保存在 `mods\.mod-backups\pre-r1388`～`pre-r1400`。
 
 注意：
 
-- `r1387` 是本地构建/迭代标识，不等于 Git 提交或正式 release。
+- `r1400` 是本地构建/迭代标识，不等于 Git 提交或正式 release。
 - Fabric 构建脚本仍把 `fabric.mod.json` 内的 `${version}` 写成 `1.0.0`。
 - NeoForge 的 `neoforge.mods.toml` 版本为 `1.0.0-neoforge`。
 - “测试端已安装”只表示文件已部署，不表示最新视觉、手感和多人表现已经由用户验收。
@@ -167,7 +159,7 @@ D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods
 |---|---|---|
 | 主入口 | `mod\src\main\java\com\tk\gun\TkGunServer.java` | `neoforge-port\src\main\java\com\tk\gun\TkGunServer.java` |
 | 客户端入口 | `mod\src\main\java\com\tk\gun\client\TkGunClient.java` | `neoforge-port\src\main\java\com\tk\gun\client\TkGunClient.java` |
-| NeoForge 平台启动辅助 | 无 | `client\neoforge\NeoForgeClientBootstrap.java` |
+| NeoForge 平台启动辅助 | 无 | `neoforge\NeoForgeClientBootstrap.java`（新增实体渲染器必须在此处 `entityRenderers()` 同步注册） |
 | 通用注册与物品常量 | `TkGun.java` | 同名文件 |
 | 粒子注册 | `TkGunParticles.java` | 同名文件 |
 
@@ -187,12 +179,14 @@ D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods
 
 关键文件：
 
-- `TkGun.State`：所有玩家持枪和近战主状态的枚举。
+- `TkGun.State`：所有玩家持枪和近战主状态的枚举，提供 `byId` O(1) 缓存表与统一状态语义谓词（`isAiming` / `isAimDeploy` / `isRolling` / `isSliding` / `isDodgeMotion` / `isFortressSkill` / `isSkillAirborne` / `isFullBodyClip` / `blocksFire` / `blocksReload` / `blocksAimInput` / `blocksDodgeUnconditionally` / `isInterruptibleByRoll`）。
+- `state\MeleeSubMode.java`：`State.MELEE` 内部显式子状态枚举，按单一优先级区分驱雷、逐岚与枢德近战分支。
+- `state\PlayerStateLifecycle.java`：`PState` 原子化子状态重置与活跃战斗状态判定，用于切枪、切空手、死亡、断线和停服清理。
 - `TkGunServer.java`：服务端玩家状态、网络包、攻击、技能、冷却和权威行为。
-- `GunStateMachine.java`：每个状态是否可开火、移动锁、过热、闪避、冲刺等规则。
-- `GunClientState.java`：客户端镜像动画与状态。
+- `GunStateMachine.java`：统一开火/装填/瞄准/专注/闪避门槛、移动锁、幂等属性修饰符管理与过热/冲刺规则。
+- `GunClientState.java`：客户端镜像动画与状态，含定期回收离线/卸载实体条目与统一瞬态重置。
 - `BowgunRig.java`：GeckoLib 玩家 rig、动画选择、上层/下层通道、弹壳控制器、锁链控制器。
-- `net\*.java`：状态、开火、跳跃和技能同步。
+- `net\*.java`：状态、开火、跳跃和技能同步（`GunStatePayload` 已将 21 个布尔字段压缩为单个 `VarInt` 位掩码，需两端同版本）。
 
 `TkGun.State` 同时服务枪械和近战。已包含：
 
@@ -432,7 +426,8 @@ textures\gui\helmet_screen\...
 - 生命/饱食度图标位于整合 HUD 指定黑色区域。
 - 黑色生命/饱食度空槽目前只作为位置参考，不再额外绘制；完全空槽不显示，满心/半心仍绘制原版容器和描边。
 - 创造模式不显示生命与饱食度。
-- 肩盾图标位置当前为 `303,321`，最多三枚，间距 `9px`。
+- 肩盾图标位置当前为 `218,327`，最多三枚，步进 `10px`（`218 / 228 / 238`，对齐 `HUD位置参照.png`）。
+- 饱食度图标两行起点为 `(338,319)` 与 `(346,327)`，步进 `8px`（对齐 `HUD位置参照.png` 与 `armor_integrated_hud.png` 空槽）。
 - 守护图腾位置当前为 `239,320`，尺寸 `7×7`。
 - 小键盘 `5` 用于 HUD 布局编辑/保存的调试入口。
 
@@ -706,6 +701,24 @@ client\ShoulderSurfBridge.java
 
 以下改动已有源码和构建产物，但仍应由用户在测试端确认：
 
+- **r1398 背包 A/B 组旋转/位移符号修复**：`CombatBackpackPoseAnimation` 对 Blockbench 原生导出的 Bedrock 动画（`ready` / `CD` / `aim` / `Maintenance`）按 GeckoLib 规则对 X/Y 旋转与 X 位移取反（保留已预取反的跳跃推进器片段不变），修复普通/召唤天线/自动/便携背包 A/B 舱盖反转与 B 组闭合翻转 180° 问题。
+- **r1397 召唤天线实时准星标记 + 战旗背包动画彻底隔离**：
+  - 召唤天线从展开阶段（`PHASE_SUMMON_READY` / `PHASE_SUMMON_ARMED`）起按钩锚逻辑实时标记准星附近 20 格内实体（不依赖头盔闭合）；二次按 X 锁定目标并直接施放召唤技能。
+  - 战旗背包（`war_banner_backpack`）渲染期彻底跳过 `combat_backpack.animation.json` 采样、跳过推进器火焰 pass、跳过旧背包开关音效，消除旧开合/CD 动画混入。
+- **r1391 破垒重炮遣迫胶囊与空降仓**：
+  - 新增物品 `fortress_dispatch_capsule`（与 `golem_dispatch_capsule` 共用召唤天线下方槽位，冷却 20 秒）与实体 `fortress_drop_pod`（`FortressDropPodEntity` + `FortressDropPodGeoModel` + `FortressDropPodEntityRenderer`）；
+  - 资源：`geo/entity/fortress_drop_pod.geo.json`、`animations/entity/fortress_drop_pod.animation.json`、`textures/entity/fortress_drop_pod.png`（128×64 合并贴图）、`textures/item/fortress_dispatch_capsule.png`、`sounds/drop_pod_drilling.ogg`；
+  - 新增 `FortressCapsuleBindingData` 与 `FortressCapsuleBindingState`：任意 GUI 容器内胶囊与破垒重炮互相右键绑定（附魔音效 + `<玩家ID>：A1～A10/B1～B10...` 按玩家独立递增编号 + Tooltip 辨识 + 胶囊与背包双向同步）；生存模式未绑定或背包/未取出仓内找不到已绑定炮时禁止空降；仅手持已绑定的那把破垒炮时禁用空降；取出不限归属。
+  - 需游戏内验收：容器内双向右键绑定与编号递增（A1..A10->B1）、手持未绑定 B 炮召唤已绑定 A 炮、手持已绑定 A 炮禁召唤、生存模式未绑定/缺枪禁止空降、每名玩家全维度仅同时存在 1 个空降仓、免疫剑 EX 拉取、0.125s 尘柱+5 格击退、任意玩家空手右键取出后 `gun` 隐藏且 2 秒淡出、天线 20 秒冷却。
+- **r1390 逐岚之罡 EX6 拉取范围修复**：确认 `GS_ATK_6_EX` 连续多次释放时，命中半径（9 格）内、内圈外的实体每次均能正常拉取。
+- **r1389 战甲整合 HUD 坐标修复**：确认肩盾 `(218/228/238, 327)` 与饱食度下排 `(346, 327)` 对齐 `HUD位置参照.png`。
+- **r1388 状态机深度重构回归验收**：
+  - 持枪/近战/蓄力/悬停中途切空手或切换武器，确认动作立即收尾、无失重或移动锁残留；
+  - 逐岚之罡 EX 与驱雷怒钢 GH-EX 连段、击飞、重复触发无异常；
+  - 单机切换存档（不重启游戏）后开火、瞄准、闪避、技能冷却正常，不被旧存档时间戳锁死；
+  - 翻滚↔滑铲循环、专注快速蹲射、过热/退专注翻滚打断、静谧风暴跃迁落地与下落攻击手感；
+  - 换弹/腰射停步瞬间上身动画不被全身 `idle` 覆盖；
+  - 客户端与服务端均升级至 `r1388`（`GunStatePayload` 协议已改为位掩码编码）。
 - 战甲整合 HUD 的创造/生存模式生命与饱食度显示。
 - 生存模式原版生命、饱食度、护甲值、等级是否完全隐藏。
 - 生命与饱食度满/半图与原版容器描边是否对齐。

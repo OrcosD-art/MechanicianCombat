@@ -263,10 +263,7 @@ public final class ShoulderCouplingState {
 	}
 
 	private static boolean isFortressCoupledSkillState(GunClientState.Entry state) {
-		return state != null
-				&& (state.state == TkGun.State.FORTRESS_SKILL_LOAD
-						|| state.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-						|| state.state == TkGun.State.FORTRESS_SKILL_GATHER);
+		return state != null && state.state.isFortressSkillCharging();
 	}
 
 	private static boolean isThunderHammerExAimLocked(

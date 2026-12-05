@@ -57,22 +57,51 @@ public final class GunStateMachine {
 	private static final Identifier NO_JUMP_MODIFIER = TkGun.id("overheat_no_jump");
 	private static final Identifier GUN_STEP_MODIFIER = TkGun.id("gun_step_height");
 
-	// ---------------------------------------------------------------- 状态表（问这里，别在调用点写 if）
+	// ---------------------------------------------------------------- 状态表（统一收口到 TkGun.State 语义谓词）
 
 	/**
 	 * 这个状态里**能不能扣扳机**。
-	 * 翻滚/滑铲（用户："翻滚途中肯定不能开枪"）、过热、以及摆姿势/换弹期间都不行。
+	 * 翻滚/滑铲、过热、装填、近战和技能动作期间均不允许开火。
 	 */
 	public static boolean canFire(TkGun.State state) {
-		return switch (state) {
-			case ROLL, ROLL_TO_IDLE, ROLL_TO_RUN, SLIDE, SLIDE_READY,
-					AIM_SLIDE, OVERHEAT, RELOAD, OVER,
-					MELEE, SKILL_JUMP, FALL_ATTACK, FALL_ATTACK_RECOVERY,
-					FORTRESS_SKILL_LOAD,
-					FORTRESS_SKILL_READY_GATHER, FORTRESS_SKILL_GATHER,
-					FORTRESS_SKILL_HIT -> false;
-			default -> true;          // IDLE / AIM* / FIRE / INSPECT
-		};
+		return state != null && !state.blocksFire();
+	}
+
+	/** 这个状态里能不能主动装填（不考虑过热/正在装填窗口）。 */
+	public static boolean canReload(TkGun.State state) {
+		return state != null && !state.blocksReload();
+	}
+
+	/** 这个状态本身是否锁定右键瞄准输入（不含时间锁 aimLockUntil/dashUntil/overheatUntil）。 */
+	public static boolean blocksAimInput(TkGun.State state) {
+		return state != null && state.blocksAimInput();
+	}
+
+	/** 这个状态是否阻止进入专注模式。 */
+	public static boolean blocksFocus(TkGun.State state) {
+		return state != null && (state == TkGun.State.MELEE || state.isSkillAirborne());
+	}
+
+	/**
+	 * 统一的闪避（Alt）动作状态门槛，服务端与客户端共用同一规则：
+	 * <ul>
+	 *   <li>{@code AIM*} 过门 / 翻滚 / 滑铲 / 空中技能 / 破垒蓄力：一律不允许；</li>
+	 *   <li>{@code FORTRESS_SKILL_HIT}：仅在 {@link TkGun#FORTRESS_SKILL_HIT_DODGE_TICK} 之后允许打断；</li>
+	 *   <li>{@code MELEE}：仅允许冲刺攻击收势阶段打断。</li>
+	 * </ul>
+	 */
+	public static boolean blocksDodge(TkGun.State state, boolean dashMeleeRecovery,
+									  long elapsedTicks) {
+		if (state == null) {
+			return false;
+		}
+		if (state.blocksDodgeUnconditionally()) {
+			return true;
+		}
+		if (state == TkGun.State.FORTRESS_SKILL_HIT) {
+			return elapsedTicks < TkGun.FORTRESS_SKILL_HIT_DODGE_TICK;
+		}
+		return state == TkGun.State.MELEE && !dashMeleeRecovery;
 	}
 
 	/** 返回需要由服务端主动压制移动的状态；专注移动锁由客户端输入 mixin 负责。 */
@@ -115,13 +144,8 @@ public final class GunStateMachine {
 		if (!movementLocked(st.state)) {
 			return;
 		}
-		// ⚠️ 2026-10-17 用户："翻滚打断相关功能未实现" —— 这条"过热不可移动"每 tick 把水平速度压到 12%，
-		//    而 combat_roll 的翻滚就是"给一下水平冲刺"→ 那一下被压掉，看着就是"按了翻滚没反应/没打断"。
-		//    所以：**玩家此刻在被高速推着（>0.35 格/tick，疾跑才 0.28）= 正在翻滚 → 不压速度**。
-		//    （`tickAll` 里那条"高速位移兜底"会同时把状态切成 ROLL 并打断过热/退门动画。）
-		// 冲刺加成还在（`dashUntil` 未到）也算"这是翻滚带来的速度"，同样不压。
-		if (st.state == TkGun.State.ROLL || st.state == TkGun.State.ROLL_TO_RUN
-				|| now < st.dashUntil
+		// 冲刺加成还在（`dashUntil` 未到）或水平速度达到翻滚检测阈值时，不压速度以免掐掉翻滚打断。
+		if (now < st.dashUntil
 				|| player.getVelocity().horizontalLength() > ROLL_DETECT_SPEED) {
 			return;
 		}
@@ -132,6 +156,22 @@ public final class GunStateMachine {
 			Vec3d damped = flat.multiply(0.12D);
 			player.setVelocity(damped.x, v.y, damped.z);
 			player.velocityModified = true;
+		}
+	}
+
+	/** Idempotent temporary attribute modifier helper; prevents duplicate-modifier crashes. */
+	public static void syncTemporaryModifier(EntityAttributeInstance attr, Identifier id,
+											 double value,
+											 EntityAttributeModifier.Operation op,
+											 boolean want) {
+		if (attr == null) {
+			return;
+		}
+		boolean has = attr.getModifier(id) != null;
+		if (want && !has) {
+			attr.addTemporaryModifier(new EntityAttributeModifier(id, value, op));
+		} else if (!want && has) {
+			attr.removeModifier(id);
 		}
 	}
 
@@ -149,17 +189,10 @@ public final class GunStateMachine {
 				|| now < st.armorDodgeBoostUntil || st.kineticSwordDodgeBoost;
 		boolean syncChanged = dashActive != st.dashSyncActive;
 		st.dashSyncActive = dashActive;
-		EntityAttributeInstance attr = player.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED);
-		if (attr == null) {
-			return syncChanged;
-		}
-		boolean has = attr.getModifier(DASH_MODIFIER) != null;
-		if (want && !has) {
-			attr.addTemporaryModifier(new EntityAttributeModifier(DASH_MODIFIER, DASH_SPEED_BONUS,
-					EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
-		} else if (!want && has) {
-			attr.removeModifier(DASH_MODIFIER);
-		}
+		syncTemporaryModifier(
+				player.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED),
+				DASH_MODIFIER, DASH_SPEED_BONUS,
+				EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, want);
 		return syncChanged;
 	}
 
@@ -184,56 +217,56 @@ public final class GunStateMachine {
 
 	/** 下线/收回枪时清干净（不然加速会留在身上）。 */
 	public static void clearDash(PlayerEntity player) {
-		EntityAttributeInstance attr = player.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED);
-		if (attr != null && attr.getModifier(DASH_MODIFIER) != null) {
-			attr.removeModifier(DASH_MODIFIER);
-		}
+		syncTemporaryModifier(
+				player.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED),
+				DASH_MODIFIER, DASH_SPEED_BONUS,
+				EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, false);
 	}
 
 	/**
-	 * **散热（过热）期间屏蔽跳跃**（用户 2026-10-17："在散热状态下屏蔽跳跃键"）。
+	 * **持武器期间屏蔽原版跳跃**（空格路由至武器技能或自定义战斗跳跃）。
 	 *
-	 * <p>做法：把<b>跳跃强度属性</b>按成 0（`ADD_MULTIPLIED_TOTAL` 加 -100%）—— 这是原版自己那套
-	 * 跳跃数值链，**客户端预测也跟着变**，所以玩家这边根本跳不起来，不需要服务端每 tick 拉位置回来
-	 * （那种"橡皮筋"做法会抖）。窗口 = {@code overheatUntil} 之前（过热动画 + 之后还在散热的那段）。
+	 * <p>做法：将 {@code GENERIC_JUMP_STRENGTH} 通过 {@code ADD_MULTIPLIED_TOTAL -1.0} 归零，
+	 * 客户端预测同步生效，无橡皮筋回拉。离线或死亡时由 {@link #clearNoJump} / {@link #clearAllModifiers} 清理。
 	 */
 	public static void tickNoJump(ServerPlayerEntity player, TkGunServer.PState st, long now) {
-		EntityAttributeInstance attr = player.getAttributeInstance(EntityAttributes.GENERIC_JUMP_STRENGTH);
-		if (attr == null) {
-			return;
-		}
-		boolean want = TkGun.holdingGun(player);
-		boolean has = attr.getModifier(NO_JUMP_MODIFIER) != null;
-		if (want && !has) {
-			attr.addTemporaryModifier(new EntityAttributeModifier(NO_JUMP_MODIFIER, -1.0D,
-					EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
-		} else if (!want && has) {
-			attr.removeModifier(NO_JUMP_MODIFIER);
-		}
+		syncTemporaryModifier(
+				player.getAttributeInstance(EntityAttributes.GENERIC_JUMP_STRENGTH),
+				NO_JUMP_MODIFIER, -1.0D,
+				EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL,
+				TkGun.holdingGun(player));
 	}
 
-	/** 下线/收回枪时清掉"跳不起来"（不然会留在身上）。 */
+	/** 下线/死亡时清掉“屏蔽跳跃”修饰符。 */
 	public static void clearNoJump(PlayerEntity player) {
-		EntityAttributeInstance attr = player.getAttributeInstance(EntityAttributes.GENERIC_JUMP_STRENGTH);
-		if (attr != null && attr.getModifier(NO_JUMP_MODIFIER) != null) {
-			attr.removeModifier(NO_JUMP_MODIFIER);
-		}
+		syncTemporaryModifier(
+				player.getAttributeInstance(EntityAttributes.GENERIC_JUMP_STRENGTH),
+				NO_JUMP_MODIFIER, -1.0D,
+				EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, false);
 	}
 
 	/** While carrying the gun and moving, raise step height from 0.6 to 1.0 block. */
 	public static void tickGunStepHeight(ServerPlayerEntity player) {
-		EntityAttributeInstance attr = player.getAttributeInstance(EntityAttributes.GENERIC_STEP_HEIGHT);
-		if (attr == null) {
-			return;
-		}
-		boolean want = TkGun.holdingGun(player);
-		boolean has = attr.getModifier(GUN_STEP_MODIFIER) != null;
-		if (want && !has) {
-			attr.addTemporaryModifier(new EntityAttributeModifier(GUN_STEP_MODIFIER, 0.5D,
-					EntityAttributeModifier.Operation.ADD_VALUE));
-		} else if (!want && has) {
-			attr.removeModifier(GUN_STEP_MODIFIER);
-		}
+		syncTemporaryModifier(
+				player.getAttributeInstance(EntityAttributes.GENERIC_STEP_HEIGHT),
+				GUN_STEP_MODIFIER, 0.5D,
+				EntityAttributeModifier.Operation.ADD_VALUE,
+				TkGun.holdingGun(player));
+	}
+
+	/** 下线/死亡时清掉持枪跨步修饰符。 */
+	public static void clearGunStepHeight(PlayerEntity player) {
+		syncTemporaryModifier(
+				player.getAttributeInstance(EntityAttributes.GENERIC_STEP_HEIGHT),
+				GUN_STEP_MODIFIER, 0.5D,
+				EntityAttributeModifier.Operation.ADD_VALUE, false);
+	}
+
+	/** 一次性清除所有由状态机管理的属性修饰符（断线/死亡清理用）。 */
+	public static void clearAllModifiers(PlayerEntity player) {
+		clearDash(player);
+		clearNoJump(player);
+		clearGunStepHeight(player);
 	}
 
 	/**

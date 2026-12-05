@@ -116,6 +116,51 @@ public final class GunClientState {
 		public boolean active() {
 			return total > 0 && elapsed < total;
 		}
+
+		/** Clears all transient action/camera/melee/dodge flags while keeping magazine & heat HUD data. */
+		public void resetTransient() {
+			state = TkGun.State.IDLE;
+			total = 0;
+			elapsed = 0;
+			effectElapsed = 0;
+			airborneIdle = false;
+			skillJumpHovering = false;
+			fallAttackTailPose = false;
+			focus = false;
+			dashing = false;
+			kineticSwordBoost = false;
+			kineticSwordDraft = false;
+			kineticSwordAccelerationAttack = false;
+			kineticSwordRunJump = false;
+			kineticSwordExCycloneSpawned = false;
+			thunderHammerExHolding = false;
+			thunderHammerExAttack = false;
+			thunderHammerExReturning = false;
+			thunderHammerExStage = 0;
+			kineticSwordSpecial = 0;
+			kineticSwordLandingIdleUntil = 0;
+			dashMeleeActive = false;
+			meleeReturning = false;
+			dashMeleeReturn = false;
+			dashMeleeReturnRun = false;
+			meleeHoldOver = false;
+			fortressCrouchedLoad = false;
+			fortressSlideLoad = false;
+			lastMeleeAnimation = null;
+			meleeGraceUntil = 0;
+			meleeAwaitUntil = 0;
+			fortressSkillAwaitUntil = 0;
+			reloading = false;
+			aimLockUntil = 0;
+			nativeRollReadyAt = 0;
+			predictedRoll = false;
+			predictedRollTicks = 0;
+			holdUntil = 0;
+			nextDodgeSlide = false;
+			localSlidePendingUntil = 0;
+			dashUntil = 0;
+			localDodgeLockUntil = 0;
+		}
 	}
 
 	private static final Map<Integer, Entry> ENTRIES = new HashMap<>();
@@ -310,24 +355,7 @@ public final class GunClientState {
 		if (SoulAnchorSkillClientState.chainSlideLocksDodge(entityId)) {
 			return false;
 		}
-		if (e.state == TkGun.State.AIM || e.state == TkGun.State.AIM_FAST
-				|| e.state == TkGun.State.AIM_ROLL || e.state == TkGun.State.AIM_SLIDE
-				|| e.state == TkGun.State.ROLL || e.state == TkGun.State.ROLL_TO_IDLE
-				|| e.state == TkGun.State.ROLL_TO_RUN
-				|| e.state == TkGun.State.SLIDE || e.state == TkGun.State.SLIDE_READY
-				|| e.state == TkGun.State.SKILL_JUMP
-				|| e.state == TkGun.State.FALL_ATTACK
-				|| e.state == TkGun.State.FALL_ATTACK_RECOVERY
-				|| e.state == TkGun.State.FORTRESS_SKILL_LOAD
-				|| e.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-				|| e.state == TkGun.State.FORTRESS_SKILL_GATHER) {
-			return false;
-		}
-		if (e.state == TkGun.State.FORTRESS_SKILL_HIT
-				&& e.elapsed < TkGun.FORTRESS_SKILL_HIT_DODGE_TICK) {
-			return false;
-		}
-		if (e.state == TkGun.State.MELEE && !dashMeleeRecovery(e)) {
+		if (GunStateMachine.blocksDodge(e.state, dashMeleeRecovery(e), e.elapsed)) {
 			return false;
 		}
 		if (ticks < e.localDodgeLockUntil) {
@@ -346,27 +374,8 @@ public final class GunClientState {
 	/** 本地按下翻滚键时先锁一帧 ROLL；服务端状态包到达后会覆盖这份预测。 */
 	public static void beginLocalRoll(int entityId) {
 		Entry e = ENTRIES.computeIfAbsent(entityId, k -> new Entry());
-		// 专注状态等待服务端权威 ROLL 包，避免被冷却拒绝时先播放一段假翻滚。
-		if (e.state == TkGun.State.AIM || e.state == TkGun.State.AIM_FAST
-				|| e.state == TkGun.State.AIM_ROLL || e.state == TkGun.State.AIM_SLIDE) {
-			return;
-		}
-		if (e.state == TkGun.State.ROLL || e.state == TkGun.State.ROLL_TO_IDLE
-				|| e.state == TkGun.State.ROLL_TO_RUN
-				|| e.state == TkGun.State.SLIDE || e.state == TkGun.State.SLIDE_READY
-				|| e.state == TkGun.State.SKILL_JUMP
-				|| e.state == TkGun.State.FALL_ATTACK
-				|| e.state == TkGun.State.FALL_ATTACK_RECOVERY
-				|| e.state == TkGun.State.FORTRESS_SKILL_LOAD
-				|| e.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-				|| e.state == TkGun.State.FORTRESS_SKILL_GATHER) {
-			return;
-		}
-		if (e.state == TkGun.State.FORTRESS_SKILL_HIT
-				&& e.elapsed < TkGun.FORTRESS_SKILL_HIT_DODGE_TICK) {
-			return;
-		}
-		if (e.state == TkGun.State.MELEE && !dashMeleeRecovery(e)) {
+		// 专注状态/技能/动作期间等待服务端权威包，避免被拒绝时播放假翻滚。
+		if (GunStateMachine.blocksDodge(e.state, dashMeleeRecovery(e), e.elapsed)) {
 			return;
 		}
 		// Alt enters slide only while the roll movement bonus is still active.
@@ -395,6 +404,7 @@ public final class GunClientState {
 		e.dashMeleeReturnRun = false;
 		e.meleeHoldOver = false;
 		e.fortressCrouchedLoad = false;
+		e.fortressSlideLoad = false;
 		e.dashUntil = 0;
 		e.state = TkGun.State.ROLL;
 		e.total = CombatRollHook.ROLL_STATE_TICKS;
@@ -405,6 +415,16 @@ public final class GunClientState {
 
 	public static void tickAll() {
 		ticks++;
+		// Periodically evict stale remote-player entries after entities unload or disconnect.
+		if ((ticks & 31) == 0 && !ENTRIES.isEmpty()) {
+			net.minecraft.client.MinecraftClient client =
+					net.minecraft.client.MinecraftClient.getInstance();
+			if (client.world == null) {
+				ENTRIES.clear();
+				return;
+			}
+			ENTRIES.keySet().removeIf(id -> client.world.getEntityById(id) == null);
+		}
 		ENTRIES.forEach((entityId, e) -> {
 			if (e.active()) {
 				if (e.state == TkGun.State.MELEE) {
@@ -514,41 +534,7 @@ public final class GunClientState {
 		if (e == null) {
 			return;
 		}
-		e.state = TkGun.State.IDLE;
-		e.total = 0;
-		e.elapsed = 0;
-		e.effectElapsed = 0;
-		e.focus = false;
-		e.dashing = false;
-		e.kineticSwordBoost = false;
-		e.kineticSwordDraft = false;
-		e.kineticSwordAccelerationAttack = false;
-		e.kineticSwordRunJump = false;
-		e.kineticSwordExCycloneSpawned = false;
-		e.thunderHammerExHolding = false;
-		e.thunderHammerExAttack = false;
-		e.thunderHammerExReturning = false;
-		e.thunderHammerExStage = 0;
-		e.kineticSwordSpecial = 0;
-		e.kineticSwordLandingIdleUntil = 0;
-		e.dashMeleeActive = false;
-		e.meleeReturning = false;
-		e.dashMeleeReturn = false;
-		e.dashMeleeReturnRun = false;
-		e.meleeHoldOver = false;
-		e.fortressCrouchedLoad = false;
-		e.lastMeleeAnimation = null;
-		e.meleeGraceUntil = 0;
-		e.meleeAwaitUntil = 0;
-		e.fortressSkillAwaitUntil = 0;
-		e.reloading = false;
-		e.aimLockUntil = 0;
-		e.nativeRollReadyAt = 0;
-		e.predictedRoll = false;
-		e.predictedRollTicks = 0;
-		e.holdUntil = 0;
-		e.nextDodgeSlide = false;
-		e.localDodgeLockUntil = 0;
+		e.resetTransient();
 	}
 
 	/** 状态 -> 要播的动画名（null = 这一帧交给别的 mod 的层 / 别的逻辑）。 */
@@ -735,44 +721,20 @@ public final class GunClientState {
 			return false;
 		}
 		return dashing(entityId) || ticks < e.heatLockUntil || e.heat >= TkGun.HEAT_MAX
-				|| e.state == TkGun.State.ROLL || e.state == TkGun.State.ROLL_TO_IDLE
-				|| e.state == TkGun.State.ROLL_TO_RUN
-				|| e.state == TkGun.State.SLIDE || e.state == TkGun.State.SLIDE_READY
-				|| e.state == TkGun.State.OVERHEAT || e.state == TkGun.State.OVER
-				|| e.state == TkGun.State.INSPECT || e.state == TkGun.State.MELEE
-				|| e.state == TkGun.State.SKILL_JUMP
-				|| e.state == TkGun.State.FALL_ATTACK
-				|| e.state == TkGun.State.FALL_ATTACK_RECOVERY
-				|| e.state == TkGun.State.FORTRESS_SKILL_LOAD
-				|| e.state == TkGun.State.FORTRESS_SKILL_HIT
+				|| GunStateMachine.blocksAimInput(e.state)
 				|| ticks < e.aimLockUntil;
 	}
 
 	/**
 	 * **"算在专注里"**：focus 位为真，**或者**状态本身就是专注那几个
 	 * （`AIM`/`AIM_FAST`/`AIM_SLIDE`/`AIM_HOLD`）。
-	 *
-	 * <p>⚠️ 2026-10-17：**`OVER`（退出过门 `Focus_over`）不算**。日志里看到过它被算进来的后果：
-	 * 退出动画期间状态条目一过期，`pick()` 就掉到兜底分支 → 播成 `Focus` 循环（而不是待机），
-	 * 看着像"松手了还架着枪"。退出动画该由 `case OVER -> Focus_over` 负责，兜底应当是 idle。
-	 *
-	 * <p>为什么要这个"或"（2026-10-17 用户报"按下 z 进入专注后动画会被站立所覆盖"）：
-	 * 模型挑动画看的是客户端这份镜像。只要 focus 位因为任何原因（跨版本、丢包、刚进还没收到包）
-	 * 还是 false，`upperAnimationFor` 就会把**端枪静姿 `stand_shooting_hold`** 叠上去 ——
-	 * 那正是"站立姿势盖住了专注动画"。状态码是同一包里更"硬"的信息：状态在 AIM* 里就说明
-	 * 服务端确实在专注，用它兜底比只看单个布尔稳。
 	 */
 	public static boolean focusish(int entityId) {
 		Entry e = ENTRIES.get(entityId);
 		if (e == null) {
 			return false;
 		}
-		if (e.focus) {
-			return true;
-		}
-		return e.state == TkGun.State.AIM || e.state == TkGun.State.AIM_FAST
-				|| e.state == TkGun.State.AIM_ROLL
-				|| e.state == TkGun.State.AIM_SLIDE || e.state == TkGun.State.AIM_HOLD;
+		return e.focus || TkGun.State.isAiming(e.state);
 	}
 
 	/**
@@ -817,8 +779,7 @@ public final class GunClientState {
 
 	public static boolean slideMovementLocked(int entityId) {
 		Entry entry = ENTRIES.get(entityId);
-		return entry != null && (entry.state == TkGun.State.SLIDE
-				|| entry.state == TkGun.State.SLIDE_READY
+		return entry != null && (entry.state.isSliding()
 				|| ticks < entry.localSlidePendingUntil);
 	}
 
@@ -828,27 +789,10 @@ public final class GunClientState {
 		if (e == null) {
 			return false;
 		}
-		if (ticks < e.localDodgeLockUntil) {
+		if (ticks < e.localDodgeLockUntil || e.kineticSwordBoost) {
 			return true;
 		}
-		if (e.kineticSwordBoost) {
-			return true;
-		}
-		if (e.state == TkGun.State.FORTRESS_SKILL_LOAD
-				|| e.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-				|| e.state == TkGun.State.FORTRESS_SKILL_GATHER) {
-			return true;
-		}
-		if (e.state == TkGun.State.FORTRESS_SKILL_HIT) {
-			return e.elapsed < TkGun.FORTRESS_SKILL_HIT_DODGE_TICK;
-		}
-		return switch (e.state) {
-			case ROLL, ROLL_TO_IDLE, ROLL_TO_RUN, SLIDE, SLIDE_READY,
-					AIM, AIM_FAST, AIM_ROLL, AIM_SLIDE, SKILL_JUMP,
-					FALL_ATTACK, FALL_ATTACK_RECOVERY -> true;
-			case MELEE -> !dashMeleeRecovery(e);
-			default -> false;
-		};
+		return GunStateMachine.blocksDodge(e.state, dashMeleeRecovery(e), e.elapsed);
 	}
 
 	/** Dash attack is rollable after its authored recovery has ended. */

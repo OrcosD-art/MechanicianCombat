@@ -140,11 +140,7 @@ public final class FallbackShoulderCamera {
 					client.player.getId());
 			GunClientState.Entry state =
 					GunClientState.get(client.player.getId());
-			boolean action = state != null
-					&& (state.state == TkGun.State.ROLL
-							|| state.state == TkGun.State.ROLL_TO_IDLE
-							|| state.state == TkGun.State.SLIDE
-							|| state.state == TkGun.State.SLIDE_READY);
+			boolean action = state != null && state.state.isDodgeMotion();
 			if (action) {
 				targetDistance = ACTION_DISTANCE;
 				targetSide = ACTION_SIDE;

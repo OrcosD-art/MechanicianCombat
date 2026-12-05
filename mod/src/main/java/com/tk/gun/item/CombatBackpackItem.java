@@ -62,6 +62,14 @@ public final class CombatBackpackItem extends AccessoryItem implements GeoItem {
 					if (CombatBackpackAnimation.manualJumpRendering()) {
 						return PlayState.STOP;
 					}
+					ItemStack stack = state.getData(
+							software.bernie.geckolib.constant.DataTickets.ITEMSTACK);
+					if (stack != null
+							&& BackpackUpgradeData.canUseLauncher(stack)
+							&& BackpackUpgradeData.launcherType(stack)
+									== BackpackUpgradeData.LauncherType.BATTLE_BANNER) {
+						return PlayState.STOP;
+					}
 					CombatBackpackAnimation.Phase phase =
 							CombatBackpackAnimation.renderingPhase();
 					if (phase == CombatBackpackAnimation.Phase.BANNER_READY

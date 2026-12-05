@@ -21,7 +21,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r828-2026-11-14";
+	public static final String BUILD = "r1400-2026-12-05";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -73,9 +73,105 @@ public final class TkGun {
 		/** Focus-state roll resolved into movement: play the authored focus-roll-run clip. */
 		ROLL_TO_RUN(24);
 
+		private static final State[] BY_ID;
+
+		static {
+			int maxId = 0;
+			for (State s : values()) {
+				if (s.id > maxId) {
+					maxId = s.id;
+				}
+			}
+			BY_ID = new State[maxId + 1];
+			for (State s : values()) {
+				BY_ID[s.id] = s;
+			}
+		}
+
 		public static boolean isAiming(State s) {
-			return s == AIM || s == AIM_FAST || s == AIM_ROLL || s == AIM_SLIDE
-					|| s == AIM_HOLD;
+			return s != null && s.isAiming();
+		}
+
+		public boolean isAiming() {
+			return this == AIM || this == AIM_FAST || this == AIM_ROLL
+					|| this == AIM_SLIDE || this == AIM_HOLD;
+		}
+
+		/** Focus deployment transition animations (excludes AIM_HOLD). */
+		public boolean isAimDeploy() {
+			return this == AIM || this == AIM_FAST || this == AIM_ROLL
+					|| this == AIM_SLIDE;
+		}
+
+		public boolean isRolling() {
+			return this == ROLL || this == ROLL_TO_IDLE || this == ROLL_TO_RUN;
+		}
+
+		public boolean isSliding() {
+			return this == SLIDE || this == SLIDE_READY;
+		}
+
+		public boolean isDodgeMotion() {
+			return isRolling() || isSliding();
+		}
+
+		public boolean isFortressSkill() {
+			return this == FORTRESS_SKILL_LOAD
+					|| this == FORTRESS_SKILL_READY_GATHER
+					|| this == FORTRESS_SKILL_GATHER
+					|| this == FORTRESS_SKILL_HIT;
+		}
+
+		public boolean isFortressSkillCharging() {
+			return this == FORTRESS_SKILL_LOAD
+					|| this == FORTRESS_SKILL_READY_GATHER
+					|| this == FORTRESS_SKILL_GATHER;
+		}
+
+		public boolean isFallAttack() {
+			return this == FALL_ATTACK || this == FALL_ATTACK_RECOVERY;
+		}
+
+		public boolean isSkillAirborne() {
+			return this == SKILL_JUMP || isFallAttack();
+		}
+
+		public boolean isInterruptibleByRoll() {
+			return this == OVERHEAT || this == OVER;
+		}
+
+		/** Authored complete full-body clips that must not receive hip-aim upper overlays. */
+		public boolean isFullBodyClip() {
+			return isDodgeMotion() || isSkillAirborne() || isFortressSkill()
+					|| this == OVERHEAT || this == OVER || this == INSPECT;
+		}
+
+		public boolean blocksFire() {
+			return isDodgeMotion() || isSkillAirborne() || isFortressSkill()
+					|| this == OVERHEAT || this == RELOAD || this == OVER
+					|| this == MELEE;
+		}
+
+		public boolean blocksReload() {
+			return isDodgeMotion() || isSkillAirborne() || isFortressSkill()
+					|| this == MELEE;
+		}
+
+		/**
+		 * States that lock right-click hip-aim input.
+		 * Note: FORTRESS_SKILL_READY_GATHER and FORTRESS_SKILL_GATHER are intentionally
+		 * excluded so right-click can aim the camera during charge.
+		 */
+		public boolean blocksAimInput() {
+			return isDodgeMotion() || isSkillAirborne()
+					|| this == OVERHEAT || this == OVER || this == INSPECT
+					|| this == MELEE || this == FORTRESS_SKILL_LOAD
+					|| this == FORTRESS_SKILL_HIT;
+		}
+
+		public boolean blocksDodgeUnconditionally() {
+			return isAimDeploy() || isDodgeMotion() || isSkillAirborne()
+					|| isFortressSkillCharging();
 		}
 
 		public final byte id;
@@ -85,9 +181,10 @@ public final class TkGun {
 		}
 
 		public static State byId(int id) {
-			for (State s : values()) {
-				if (s.id == id) {
-					return s;
+			if (id >= 0 && id < BY_ID.length) {
+				State found = BY_ID[id];
+				if (found != null) {
+					return found;
 				}
 			}
 			return IDLE;

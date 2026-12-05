@@ -138,13 +138,7 @@ public final class GunReticle {
 	}
 
 	private static boolean isDeploying(GunClientState.Entry state) {
-		if (state == null) {
-			return false;
-		}
-		return state.state == TkGun.State.AIM
-				|| state.state == TkGun.State.AIM_FAST
-				|| state.state == TkGun.State.AIM_ROLL
-				|| state.state == TkGun.State.AIM_SLIDE;
+		return state != null && state.state.isAimDeploy();
 	}
 
 	private static void resetInterpolation() {

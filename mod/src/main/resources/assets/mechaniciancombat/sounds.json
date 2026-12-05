@@ -511,5 +511,13 @@
                                      "stream":  false
                                  }
                              ]
-              }
+              },
+    "drop_pod_drilling":  {
+                              "sounds":  [
+                                             {
+                                                 "name":  "mechaniciancombat:drop_pod_drilling",
+                                                 "stream":  false
+                                             }
+                                         ]
+                          }
 }

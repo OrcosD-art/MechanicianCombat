@@ -198,5 +198,16 @@
     "message.mechaniciancombat.requires_armor_inventory":  "背包中需要底衣及全套盔甲",
     "message.mechaniciancombat.requires_undersuit_slot":  "无法准备机械师底衣",
     "message.mechaniciancombat.requires_full_armor_set":  "需要先穿戴完整战斗盔甲",
-    "message.mechaniciancombat.armor_equip_failed":  "着装动画结束时装备检查失败"
+    "message.mechaniciancombat.armor_equip_failed":  "着装动画结束时装备检查失败",
+    "entity.mechaniciancombat.fortress_drop_pod":  "破垒重炮空降仓",
+    "item.mechaniciancombat.fortress_dispatch_capsule":  "破垒重炮遣迫胶囊",
+    "tooltip.mechaniciancombat.fortress_capsule.install":  "安装在召唤天线下方槽位（与傀儡迫遣胶囊同槽位），天线冷却固定为 20 秒。",
+    "tooltip.mechaniciancombat.fortress_capsule.summon":  "触发召唤后空投破垒重炮空降仓并引发着陆冲击；若背包中已有破垒重炮则将其瞬移重新投放并保留原有数据。",
+    "tooltip.mechaniciancombat.fortress_capsule.pickup":  "空降动画结束后，空手右键空降仓可在当前空手栏位取出破垒重炮。",
+    "tooltip.mechaniciancombat.fortress_capsule.bound":  "已绑定破垒重炮：%s",
+    "tooltip.mechaniciancombat.fortress_capsule.unbound":  "未绑定（在背包或容器内与破垒重炮互相右键绑定）",
+    "tooltip.mechaniciancombat.bowgun.drop_pod_code":  "空降编号：%s",
+    "message.mechaniciancombat.fortress_capsule.bound":  "遣迫胶囊已绑定破垒重炮 [%s]",
+    "message.mechaniciancombat.fortress_capsule.not_bound":  "破垒重炮遣迫胶囊尚未绑定破垒重炮",
+    "message.mechaniciancombat.fortress_capsule.gun_missing":  "未在背包中找到已绑定的破垒重炮 [%s]"
 }

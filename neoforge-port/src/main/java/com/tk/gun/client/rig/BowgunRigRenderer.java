@@ -720,20 +720,7 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 
 	private static boolean isFullBodyState(com.tk.gun.client.GunClientState.Entry e) {
 		return e != null && (e.state == TkGun.State.RELOAD
-				|| e.state == TkGun.State.ROLL
-				|| e.state == TkGun.State.ROLL_TO_IDLE
-				|| e.state == TkGun.State.ROLL_TO_RUN
-				|| e.state == TkGun.State.SLIDE
-				|| e.state == TkGun.State.SLIDE_READY
-				|| e.state == TkGun.State.OVERHEAT
-				|| e.state == TkGun.State.OVER
-				|| e.state == TkGun.State.SKILL_JUMP
-				|| e.state == TkGun.State.FALL_ATTACK
-				|| e.state == TkGun.State.FALL_ATTACK_RECOVERY
-				|| e.state == TkGun.State.FORTRESS_SKILL_LOAD
-				|| e.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-				|| e.state == TkGun.State.FORTRESS_SKILL_GATHER
-				|| e.state == TkGun.State.FORTRESS_SKILL_HIT);
+				|| (e.state.isFullBodyClip() && e.state != TkGun.State.INSPECT));
 	}
 
 	private static boolean animationOwnsBodyChannel(

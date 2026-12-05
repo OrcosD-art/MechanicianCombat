@@ -268,6 +268,16 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 					BackpackWorkstationStorage.PART_SLOT_START
 							+ GOLEM_CAPSULE_PART_SLOT,
 					newPart(BackpackPartItem.Kind.GOLEM_CAPSULE));
+		} else if (BackpackUpgradeData.hasFortressCapsule(backpack)) {
+			ItemStack capsule = newPart(BackpackPartItem.Kind.FORTRESS_CAPSULE);
+			com.tk.gun.item.FortressCapsuleBindingData.setCapsuleBinding(
+					capsule,
+					BackpackUpgradeData.fortressCapsuleGunUuid(backpack),
+					BackpackUpgradeData.fortressCapsuleCode(backpack));
+			tableInventory.setStack(
+					BackpackWorkstationStorage.PART_SLOT_START
+							+ GOLEM_CAPSULE_PART_SLOT,
+					capsule);
 		}
 	}
 
@@ -289,6 +299,7 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 					stowInstalledLauncher(lastBackpack);
 					stowInstalledMissileBox(lastBackpack);
 					stowInstalledGolemCapsule(lastBackpack);
+					stowInstalledFortressCapsule(lastBackpack);
 				tableInventory.markDirty();
 				sendContentUpdates();
 			}
@@ -302,6 +313,7 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 			boolean preserveLauncher = false;
 				boolean preserveMissileBox = false;
 				boolean preserveGolemCapsule = false;
+				boolean preserveFortressCapsule = false;
 			if (replaced) {
 				if (BackpackUpgradeData.hasCore(backpack)
 						&& !hasPart(BackpackPartItem.Kind.CORE)) {
@@ -337,6 +349,19 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 							preserveGolemCapsule = true;
 						}
 					}
+					if (BackpackUpgradeData.hasFortressCapsule(backpack)
+							&& !hasFortressCapsulePart()) {
+						if (insertPart(BackpackPartItem.Kind.FORTRESS_CAPSULE)) {
+							ItemStack restored = fortressCapsulePartStack();
+							com.tk.gun.item.FortressCapsuleBindingData.setCapsuleBinding(
+									restored,
+									BackpackUpgradeData.fortressCapsuleGunUuid(backpack),
+									BackpackUpgradeData.fortressCapsuleCode(backpack));
+							preserveFortressCapsule = false;
+						} else {
+							preserveFortressCapsule = true;
+						}
+					}
 			}
 			int coreSlot = partSlot(BackpackPartItem.Kind.CORE);
 			ItemStack launcherPart = launcherPartStack();
@@ -354,6 +379,11 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 						&& launcherType == BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
 						&& (!golemCapsulePartStack().isEmpty()
 								|| preserveGolemCapsule);
+				boolean fortressCapsule = launcher
+						&& launcherType == BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
+						&& !golemCapsule
+						&& (!fortressCapsulePartStack().isEmpty()
+								|| preserveFortressCapsule);
 			BackpackUpgradeData.setCore(backpack, core);
 			BackpackUpgradeData.setLauncherType(backpack,
 					launcher ? launcherType : BackpackUpgradeData.LauncherType.NONE);
@@ -371,6 +401,20 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 				BackpackUpgradeData.setGolemCapsule(backpack, golemCapsule);
 				BackpackUpgradeData.setGolemCapsuleSlot(
 						backpack, golemCapsule ? GOLEM_CAPSULE_PART_SLOT : -1);
+				BackpackUpgradeData.setFortressCapsule(backpack, fortressCapsule);
+				BackpackUpgradeData.setFortressCapsuleSlot(
+						backpack, fortressCapsule ? GOLEM_CAPSULE_PART_SLOT : -1);
+				if (fortressCapsule) {
+					ItemStack capsuleStack = fortressCapsulePartStack();
+					if (!capsuleStack.isEmpty()) {
+						BackpackUpgradeData.setFortressCapsuleBinding(
+								backpack,
+								com.tk.gun.item.FortressCapsuleBindingData
+										.capsuleGunUuid(capsuleStack),
+								com.tk.gun.item.FortressCapsuleBindingData
+										.capsuleCode(capsuleStack));
+					}
+				}
 			boolean backpackChanged = !ItemStack.areEqual(
 					backpack, lastBackpack);
 			if (backpackChanged) {
@@ -553,6 +597,21 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 		}
 	}
 
+	private void stowInstalledFortressCapsule(ItemStack backpack) {
+		if (!BackpackUpgradeData.hasFortressCapsule(backpack)) {
+			return;
+		}
+		for (int slot = BackpackWorkstationStorage.PART_SLOT_START;
+				slot < BackpackWorkstationStorage.SIZE; slot++) {
+			ItemStack stack = tableInventory.getStack(slot);
+			if (stack.getItem() instanceof BackpackPartItem part
+					&& part.kind() == BackpackPartItem.Kind.FORTRESS_CAPSULE) {
+				removeOne(tableInventory, slot, stack);
+				return;
+			}
+		}
+	}
+
 	private void stowInstalledPart(ItemStack backpack, BackpackPartItem.Kind kind) {
 		boolean installed = kind == BackpackPartItem.Kind.CORE
 				? BackpackUpgradeData.hasCore(backpack)
@@ -612,12 +671,25 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 				? stack : ItemStack.EMPTY;
 	}
 
+	private ItemStack fortressCapsulePartStack() {
+		ItemStack stack = tableInventory.getStack(
+				BackpackWorkstationStorage.PART_SLOT_START
+						+ GOLEM_CAPSULE_PART_SLOT);
+		return stack.getItem() instanceof BackpackPartItem part
+				&& part.kind() == BackpackPartItem.Kind.FORTRESS_CAPSULE
+				? stack : ItemStack.EMPTY;
+	}
+
 	private boolean hasMissileBoxPart() {
 		return !missileBoxPartStack().isEmpty();
 	}
 
 	private boolean hasGolemCapsulePart() {
 		return !golemCapsulePartStack().isEmpty();
+	}
+
+	private boolean hasFortressCapsulePart() {
+		return !fortressCapsulePartStack().isEmpty();
 	}
 
 	private boolean hasJumpThrusterInstalled() {
@@ -636,7 +708,7 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 		}
 		return switch (kind) {
 			case MISSILE_BOX -> hasJumpThrusterInstalled();
-			case GOLEM_CAPSULE -> hasSummonAntennaInstalled();
+			case GOLEM_CAPSULE, FORTRESS_CAPSULE -> hasSummonAntennaInstalled();
 			default -> false;
 		};
 	}
@@ -701,7 +773,8 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 					} else if (kind == BackpackPartItem.Kind.MISSILE_BOX
 							&& missileBox.isEmpty()) {
 						missileBox = stack.copy();
-					} else if (kind == BackpackPartItem.Kind.GOLEM_CAPSULE
+					} else if ((kind == BackpackPartItem.Kind.GOLEM_CAPSULE
+							|| kind == BackpackPartItem.Kind.FORTRESS_CAPSULE)
 							&& golemCapsule.isEmpty()) {
 						golemCapsule = stack.copy();
 				} else {
@@ -730,7 +803,7 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 		return switch (kind) {
 			case CORE -> CORE_PART_SLOT;
 			case MISSILE_BOX -> MISSILE_BOX_PART_SLOT;
-			case GOLEM_CAPSULE -> GOLEM_CAPSULE_PART_SLOT;
+			case GOLEM_CAPSULE, FORTRESS_CAPSULE -> GOLEM_CAPSULE_PART_SLOT;
 			default -> LAUNCHER_PART_SLOT;
 		};
 	}
@@ -746,7 +819,8 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 							|| kind == BackpackPartItem.Kind.BATTLE_BANNER;
 			case MISSILE_BOX_PART_SLOT ->
 					kind == BackpackPartItem.Kind.MISSILE_BOX
-							|| kind == BackpackPartItem.Kind.GOLEM_CAPSULE;
+							|| kind == BackpackPartItem.Kind.GOLEM_CAPSULE
+							|| kind == BackpackPartItem.Kind.FORTRESS_CAPSULE;
 			default -> false;
 		};
 	}
@@ -776,6 +850,8 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 			case BATTLE_BANNER -> new ItemStack(TkGunServer.WAR_BANNER);
 			case GOLEM_CAPSULE ->
 					new ItemStack(TkGunServer.GOLEM_DISPATCH_CAPSULE);
+			case FORTRESS_CAPSULE ->
+					new ItemStack(TkGunServer.FORTRESS_DISPATCH_CAPSULE);
 		};
 	}
 

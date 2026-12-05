@@ -41,8 +41,8 @@ public final class ArmorIntegratedHud {
 	private static final int[] HEART_ROW_X = {253, 248};
 	private static final int[] HEART_ROW_Y = {319, 327};
 	private static final int[] HEART_ROW_WIDTH = {9, 9};
-	private static final int[] HEART_ROW_HEIGHT = {8, 9};
-	private static final int[] FOOD_ROW_X = {338, 344};
+	private static final int[] HEART_ROW_HEIGHT = {9, 9};
+	private static final int[] FOOD_ROW_X = {338, 346};
 	private static final int[] FOOD_ROW_Y = {319, 327};
 	private static final int[] FOOD_ROW_WIDTH = {9, 9};
 	private static final int[] FOOD_ROW_HEIGHT = {9, 9};

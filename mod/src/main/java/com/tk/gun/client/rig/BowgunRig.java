@@ -1500,17 +1500,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 		// 只要按住右键，这里就会叠 `stand_shooting_hold`（端枪**站姿**），把过热动画的
 		// 抬枪排汽整段盖掉 —— 表现正是"散热状态下按住右键，人就站起来了"。
 		// 名单与 {@code pick()} 里那些"全身状态"一致；上半身叠层只对"走路 / 待机 / 腰射"这几种情况生效。
-		if (e.active()) {
-			switch (e.state) {
-				case OVERHEAT, ROLL, ROLL_TO_IDLE, ROLL_TO_RUN,
-						SLIDE, SLIDE_READY, OVER, INSPECT, SKILL_JUMP,
-						FALL_ATTACK, FALL_ATTACK_RECOVERY,
-						FORTRESS_SKILL_LOAD, FORTRESS_SKILL_READY_GATHER,
-						FORTRESS_SKILL_GATHER, FORTRESS_SKILL_HIT -> {
-					return null;
-				}
-				default -> { }
-			}
+		if (e.active() && e.state.isFullBodyClip()) {
+			return null;
 		}
 		// **换弹：用哪一套在"装填开始那一刻"定死，之后不再切换。**
 		//
@@ -1554,10 +1545,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 
 	/** 上半身叠层出场了吗（`pick` 那条只管腿；渲染器也用它决定特效骨显隐）。 */
 	private static boolean isFortressUpperLayeredSkillState(TkGun.State state) {
-		return state == TkGun.State.FORTRESS_SKILL_LOAD
-				|| state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-				|| state == TkGun.State.FORTRESS_SKILL_GATHER
-				|| state == TkGun.State.FORTRESS_SKILL_HIT;
+		return state != null && state.isFortressSkill();
 	}
 
 	private static String fortressSkillUpperAnimation(GunClientState.Entry entry) {
@@ -1733,17 +1721,10 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (currentAnimationName == null || !WALK_ANIMS.contains(currentAnimationName)) {
 			return false;
 		}
-		if (e != null && e.active()) {
-			switch (e.state) {
-				case ROLL, ROLL_TO_IDLE, ROLL_TO_RUN, SLIDE, SLIDE_READY, OVERHEAT, RELOAD, OVER,
-						AIM, AIM_FAST, AIM_ROLL, AIM_SLIDE,
-						SKILL_JUMP, FALL_ATTACK, FALL_ATTACK_RECOVERY,
-						FORTRESS_SKILL_LOAD, FORTRESS_SKILL_READY_GATHER,
-						FORTRESS_SKILL_GATHER, FORTRESS_SKILL_HIT -> {
-					return false;       // 一次性全身动作 / 过门动画：不插手
-				}
-				default -> { }
-			}
+		if (e != null && e.active()
+				&& (e.state.isFullBodyClip() || e.state == TkGun.State.RELOAD
+						|| e.state.isAimDeploy())) {
+			return false;       // 一次性全身动作 / 过门动画：不插手
 		}
 		return true;
 	}
@@ -1862,10 +1843,9 @@ public final class BowgunRig implements GeoReplacedEntity {
 					|| GunClientState.meleeGraceActive(entity.getId()))) {
 				return play(state, meleeLowerAnimation(e));
 			}
-			// **静止时 idle 必须盖掉走路段**（用户 2026-10-16："静止时 idle 动画未能覆盖 walk 系列动画"）：
-			// 走路那几段是**循环**动画，只要哪条路径继续让它播着，人一停下就会原地踏步。
+			// **静止时 idle 必须盖掉走路段**（叠层模式下只用下半身 `idle_lower`，避免全身 `idle` 覆盖上身控制器）。
 			if (stillAndWasWalking(entity, e)) {
-				return play(state, walkOrIdle(entity));
+				return play(state, walkOrIdleLower(entity));
 			}
 			String fortressLower = fortressSkillLowerAnimation(entity, e);
 			if (fortressLower != null) {

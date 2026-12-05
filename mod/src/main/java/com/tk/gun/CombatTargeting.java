@@ -39,6 +39,7 @@ public final class CombatTargeting {
 
 	public static boolean isTargetable(Entity entity) {
 		return entity != null && !isGolem(entity)
+				&& !(entity instanceof com.tk.gun.entity.FortressDropPodEntity)
 				&& !(PLAYERS_FRIENDLY_BY_DEFAULT
 						&& entity instanceof PlayerEntity);
 	}

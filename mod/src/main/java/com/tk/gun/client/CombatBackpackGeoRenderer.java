@@ -247,17 +247,19 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 			RenderLayer layer = getRenderType(item, texture, consumers, tickDelta);
 			VertexConsumer buffer = consumers.getBuffer(layer);
 			defaultRender(matrices, item, consumers, layer, buffer, tickDelta, tickDelta, light);
-			// GeoItemRenderer clears these after a completed render pass. Restore
-			// the attached stack before drawing the separate animated flame pass.
-			this.animatable = item;
-			this.currentItemStack = stack;
-			this.currentEntity = entity;
-			this.renderPerspective = ModelTransformationMode.NONE;
-			this.flamePass = true;
-			RenderLayer flameLayer = RenderLayer.getEntityCutoutNoCull(FLAME_TEXTURE);
-			VertexConsumer flameBuffer = consumers.getBuffer(flameLayer);
-			defaultRender(matrices, item, consumers, flameLayer, flameBuffer,
-					tickDelta, tickDelta, light);
+			if (!usesBannerBackpack(stack)) {
+				// GeoItemRenderer clears these after a completed render pass. Restore
+				// the attached stack before drawing the separate animated flame pass.
+				this.animatable = item;
+				this.currentItemStack = stack;
+				this.currentEntity = entity;
+				this.renderPerspective = ModelTransformationMode.NONE;
+				this.flamePass = true;
+				RenderLayer flameLayer = RenderLayer.getEntityCutoutNoCull(FLAME_TEXTURE);
+				VertexConsumer flameBuffer = consumers.getBuffer(flameLayer);
+				defaultRender(matrices, item, consumers, flameLayer, flameBuffer,
+						tickDelta, tickDelta, light);
+			}
 		} finally {
 			CombatBackpackAnimation.clearRenderingPlayer();
 			this.currentEntity = null;
@@ -438,35 +440,38 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 				== BackpackUpgradeData.LauncherType.BATTLE_BANNER;
 		boolean jumpThruster = attachedJumpThruster;
 		if (currentEntity != null) {
-			double seconds = CombatBackpackClientState.animationAgeTicks(
-					currentEntity.getId(), tickDelta) / 20.0D;
-			CombatBackpackAnimation.Phase posePhase =
-					CombatBackpackAnimation.phase(currentEntity.getId());
-			if (!battleBanner && isBannerPhase(posePhase)) {
-				// A stale war-banner phase must never hide the base backpack flap
-				// on another launcher or on a backpack with no launcher.
-				posePhase = CombatBackpackAnimation.Phase.READY;
-			}
-			CombatBackpackPoseAnimation.apply(bone,
-					posePhase, seconds,
-					jumpThruster);
-			if ("B".equals(bone.getName())) {
-				// Do not carry the banner's scale-0 flap pose into another state.
-				// Active banner visibility is represented by hidden, not scale.
-				boolean hideBannerFlap = battleBanner
-						&& CombatBackpackAnimation.phase(currentEntity.getId())
-								== CombatBackpackAnimation.Phase.BANNER_AIM;
-				bone.setScaleX(1.0F);
-				bone.setScaleY(1.0F);
-				bone.setScaleZ(1.0F);
-				bone.setHidden(hideBannerFlap);
-			}
-			if (attachedMissileBox) {
-				CombatBackpackPoseAnimation.applyMissileOverlay(bone,
-						CombatBackpackAnimation.missilePhase(
-								currentEntity.getId()),
-						CombatBackpackClientState.missileAnimationAgeTicks(
-								currentEntity.getId(), tickDelta) / 20.0D);
+			if (battleBanner) {
+				// War Banner uses a dedicated static replacement model; never sample
+				// combat_backpack.animation.json (ready/CD/aim) onto its bones.
+				CombatBackpackPoseAnimation.apply(bone,
+						CombatBackpackAnimation.Phase.BANNER_CD, 0.0D, false);
+				bone.setHidden(false);
+			} else {
+				double seconds = CombatBackpackClientState.animationAgeTicks(
+						currentEntity.getId(), tickDelta) / 20.0D;
+				CombatBackpackAnimation.Phase posePhase =
+						CombatBackpackAnimation.phase(currentEntity.getId());
+				if (isBannerPhase(posePhase)) {
+					// A stale war-banner phase must never hide the base backpack flap
+					// on another launcher or on a backpack with no launcher.
+					posePhase = CombatBackpackAnimation.Phase.READY;
+				}
+				CombatBackpackPoseAnimation.apply(bone,
+						posePhase, seconds,
+						jumpThruster);
+				if ("B".equals(bone.getName())) {
+					bone.setScaleX(1.0F);
+					bone.setScaleY(1.0F);
+					bone.setScaleZ(1.0F);
+					bone.setHidden(false);
+				}
+				if (attachedMissileBox) {
+					CombatBackpackPoseAnimation.applyMissileOverlay(bone,
+							CombatBackpackAnimation.missilePhase(
+									currentEntity.getId()),
+							CombatBackpackClientState.missileAnimationAgeTicks(
+									currentEntity.getId(), tickDelta) / 20.0D);
+				}
 			}
 		}
 		Quaternionf aimRotation = null;

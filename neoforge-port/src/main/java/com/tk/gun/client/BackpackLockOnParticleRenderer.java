@@ -43,13 +43,13 @@ public final class BackpackLockOnParticleRenderer {
 	public static void register() {
 		WorldRenderEvents.AFTER_ENTITIES.register(context -> {
 			MinecraftClient client = MinecraftClient.getInstance();
-			if (context.world() == null || client.player == null
-					|| !HelmetClientState.isVisorOccluded(client.player)) {
+			if (context.world() == null || client.player == null) {
 				STARTED_AT.clear();
 				return;
 			}
-			List<Integer> targetIds =
-					CombatBackpackClientState.lockOnTargetEntityIds();
+			List<Integer> targetIds = HelmetClientState.isVisorOccluded(client.player)
+					? CombatBackpackClientState.lockOnTargetEntityIds()
+					: CombatBackpackClientState.summonAntennaTargetEntityIds();
 			long now = context.world().getTime();
 			Set<Integer> live = new HashSet<>(targetIds);
 			STARTED_AT.keySet().removeIf(id -> !live.contains(id));

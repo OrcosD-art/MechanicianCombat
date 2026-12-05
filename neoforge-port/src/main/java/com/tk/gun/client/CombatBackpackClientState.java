@@ -139,10 +139,12 @@ public final class CombatBackpackClientState {
 				state.openSoundAt = -1;
 				state.closeSoundAt = -1;
 			}
-			boolean suppressMechanismSounds = client.player != null
-					&& TkGun.holdingGun(client.player)
-					&& state.launcherType
-							== BackpackUpgradeData.LauncherType.JUMP_THRUSTER;
+			boolean suppressMechanismSounds =
+					state.launcherType == BackpackUpgradeData.LauncherType.BATTLE_BANNER
+					|| (client.player != null
+							&& TkGun.holdingGun(client.player)
+							&& state.launcherType
+									== BackpackUpgradeData.LauncherType.JUMP_THRUSTER);
 			if (suppressMechanismSounds) {
 				state.openSoundAt = -1;
 				state.closeSoundAt = -1;
@@ -169,10 +171,17 @@ public final class CombatBackpackClientState {
 			reset(player.getId());
 			return;
 		}
+		BackpackUpgradeData.LauncherType equippedLauncher =
+				BackpackUpgradeData.launcherType(
+						CombatBackpackItem.equippedStack(player));
+		boolean summonPreviewActive =
+				equippedLauncher == BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
+				&& (entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_READY
+						|| entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_ARMED
+						|| entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_MARKED);
 		if (ticks >= nextViewSyncAt
-				&& (BackpackUpgradeData.launcherType(
-						CombatBackpackItem.equippedStack(player))
-						== BackpackUpgradeData.LauncherType.AUTO
+				&& (equippedLauncher == BackpackUpgradeData.LauncherType.AUTO
+						|| summonPreviewActive
 						|| ticks < entry.bannerCastUntil)) {
 			sendView(player);
 			nextViewSyncAt = ticks + 2;
@@ -555,7 +564,31 @@ public final class CombatBackpackClientState {
 		return entry.targetEntityId;
 	}
 
-	/** Unique active portable/auto backpack lock targets for foreground markers. */
+	/** Active Summon Antenna preview/locked targets (shown like Soul Anchor marks). */
+	public static List<Integer> summonAntennaTargetEntityIds() {
+		List<Integer> targets = new ArrayList<>();
+		for (Integer ownerId : List.copyOf(ENTRIES.keySet())) {
+			Entry entry = ENTRIES.get(ownerId);
+			if (entry == null) {
+				continue;
+			}
+			boolean summonTargetPhase =
+					entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_READY
+							|| entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_ARMED
+							|| entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_MARKED
+							|| entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_CAST
+							|| (entry.launcherType
+									== BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
+									&& entry.phase == CombatBackpackStatusPayload.PHASE_COOLDOWN);
+			if (summonTargetPhase && entry.targetEntityId >= 0
+					&& !targets.contains(entry.targetEntityId)) {
+				targets.add(entry.targetEntityId);
+			}
+		}
+		return targets;
+	}
+
+	/** Unique active portable/auto/summon backpack lock targets for foreground markers. */
 	public static List<Integer> lockOnTargetEntityIds() {
 		List<Integer> targets = new ArrayList<>();
 		for (Integer ownerId : List.copyOf(ENTRIES.keySet())) {
@@ -563,13 +596,19 @@ public final class CombatBackpackClientState {
 			if (entry == null) {
 				continue;
 			}
-			boolean targetPhase =
-					entry.phase == CombatBackpackStatusPayload.PHASE_MARKED
-							|| entry.phase == CombatBackpackStatusPayload.PHASE_AUTO_ACTIVE
+			boolean summonTargetPhase =
+					entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_READY
+							|| entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_ARMED
 							|| entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_MARKED
-							|| entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_CAST;
-			if (targetPhase && entry.targetEntityId >= 0
-					&& entry.remainingTicks > 0
+							|| entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_CAST
+							|| (entry.launcherType
+									== BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
+									&& entry.phase == CombatBackpackStatusPayload.PHASE_COOLDOWN);
+			boolean timedTargetPhase =
+					entry.phase == CombatBackpackStatusPayload.PHASE_MARKED
+							|| entry.phase == CombatBackpackStatusPayload.PHASE_AUTO_ACTIVE;
+			if (entry.targetEntityId >= 0
+					&& (summonTargetPhase || (timedTargetPhase && entry.remainingTicks > 0))
 					&& !targets.contains(entry.targetEntityId)) {
 				targets.add(entry.targetEntityId);
 			}

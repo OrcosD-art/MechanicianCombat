@@ -19,8 +19,9 @@ public final class ArmorAbilityIconHud {
 	private static final int TOTEM_U = 16;
 	private static final int TOTEM_V = 1;
 	private static final int TOTEM_SIZE = 7;
-	private static final int INTEGRATED_SHIELD_X = 303;
-	private static final int INTEGRATED_SHIELD_Y = 321;
+	private static final int INTEGRATED_SHIELD_X = 218;
+	private static final int INTEGRATED_SHIELD_Y = 327;
+	private static final int INTEGRATED_SHIELD_STEP = 10;
 	private static final int INTEGRATED_TOTEM_X = 239;
 	private static final int INTEGRATED_TOTEM_Y = 320;
 	private static final int EFFECT_TICKS = 12;
@@ -34,17 +35,18 @@ public final class ArmorAbilityIconHud {
 		int left = context.getScaledWindowWidth() / 2 - 91;
 		int healthY = context.getScaledWindowHeight() - 39;
 		int armorY = healthY - 10;
-		drawIcons(context, left, armorY, left + 1, healthY + 1);
+		drawIcons(context, left, armorY, SHIELD_SIZE, left + 1, healthY + 1);
 	}
 
 	/** Drawn after the integrated armor HUD's heart layers. */
 	public static void renderIntegrated(DrawContext context) {
 		drawIcons(context, INTEGRATED_SHIELD_X, INTEGRATED_SHIELD_Y,
-				INTEGRATED_TOTEM_X, INTEGRATED_TOTEM_Y);
+				INTEGRATED_SHIELD_STEP, INTEGRATED_TOTEM_X,
+				INTEGRATED_TOTEM_Y);
 	}
 
 	private static void drawIcons(DrawContext context, int shieldX,
-			int shieldY, int totemX, int totemY) {
+			int shieldY, int shieldStep, int totemX, int totemY) {
 		if (ArmorAbilityClientState.shieldInstalled()) {
 			int charges = Math.max(0, Math.min(
 					ArmorUpgradeData.MAX_SHIELD_CHARGES,
@@ -54,7 +56,7 @@ public final class ArmorAbilityIconHud {
 					ArmorAbilityClientState.shieldEffectCharges());
 			for (int index = 0; index < Math.max(charges, effectCharges);
 					index++) {
-				int x = shieldX + index * SHIELD_SIZE
+				int x = shieldX + index * shieldStep
 						+ shakeX(effectTicks, index);
 				int y = shieldY + shakeY(effectTicks, index);
 				if (index < charges) {

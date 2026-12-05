@@ -71,6 +71,12 @@ public class BowgunItem extends Item {
 	@Override
 	public void appendTooltip(ItemStack stack, TooltipContext context, List<Text> tooltip, TooltipType type) {
 		super.appendTooltip(stack, context, tooltip, type);
+		if (FortressCapsuleBindingData.hasGunBinding(stack)) {
+			tooltip.add(Text.translatable(
+					"tooltip.mechaniciancombat.bowgun.drop_pod_code",
+					FortressCapsuleBindingData.gunCode(stack))
+					.formatted(Formatting.AQUA));
+		}
 		String description = Text.translatable(definition().descriptionTranslationKey()).getString();
 		for (String part : description.split("\\r?\\n|；|;")) {
 			String line = part.trim();

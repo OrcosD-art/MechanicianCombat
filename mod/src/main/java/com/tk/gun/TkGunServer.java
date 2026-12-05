@@ -101,6 +101,7 @@ public class TkGunServer implements ModInitializer {
 	public static Item AUTO_PORTABLE_LAUNCHER;
 	public static Item SUMMON_ANTENNA;
 	public static Item GOLEM_DISPATCH_CAPSULE;
+	public static Item FORTRESS_DISPATCH_CAPSULE;
 	public static Item JUMP_BACKPACK_THRUSTER;
 	public static Item MISSILE_BOX;
 	public static Item WAR_BANNER;
@@ -178,6 +179,7 @@ public class TkGunServer implements ModInitializer {
 	private static final int SUMMON_ANTENNA_CAST_TICKS = 60;
 	private static final int SUMMON_ANTENNA_COOLDOWN_TICKS = 1200;
 	private static final int SUMMON_ANTENNA_ALIVE_COOLDOWN_TICKS = 300;
+	private static final int SUMMON_ANTENNA_FORTRESS_COOLDOWN_TICKS = 400;
 	private static final double SUMMON_ANTENNA_TARGET_RADIUS = 20.0D;
 	private static final double SUMMON_ANTENNA_FALLBACK_RANGE = 8.0D;
 	private static final int MISSILE_BOX_MAX_TARGETS = 6;
@@ -294,6 +296,8 @@ public class TkGunServer implements ModInitializer {
 		long aimUpdatedAt = -1L;
 		long summonReadyUntil;
 		long summonCastUntil;
+		long summonPreviewGraceUntil;
+		long summonMarkHoldUntil;
 		double summonX;
 		double summonY;
 		double summonZ;
@@ -893,16 +897,7 @@ public class TkGunServer implements ModInitializer {
 	public static boolean aimInputLocked(ServerPlayerEntity player) {
 		PState st = state(player);
 		long now = player.getWorld().getTime();
-		return st.state == TkGun.State.ROLL || st.state == TkGun.State.ROLL_TO_IDLE
-				|| st.state == TkGun.State.ROLL_TO_RUN
-				|| st.state == TkGun.State.SLIDE || st.state == TkGun.State.SLIDE_READY
-				|| st.state == TkGun.State.OVERHEAT || st.state == TkGun.State.OVER
-				|| st.state == TkGun.State.INSPECT || st.state == TkGun.State.MELEE
-				|| st.state == TkGun.State.SKILL_JUMP
-				|| st.state == TkGun.State.FALL_ATTACK
-				|| st.state == TkGun.State.FALL_ATTACK_RECOVERY
-				|| st.state == TkGun.State.FORTRESS_SKILL_LOAD
-				|| st.state == TkGun.State.FORTRESS_SKILL_HIT
+		return GunStateMachine.blocksAimInput(st.state)
 				|| now < st.aimLockUntil || now < st.dashUntil
 				|| now < st.overheatUntil;
 	}
@@ -943,6 +938,7 @@ public class TkGunServer implements ModInitializer {
 	public static EntityType<com.tk.gun.entity.ArmorDressingPerformerEntity>
 			ARMOR_DRESSING_PERFORMER_ENTITY;
 	public static EntityType<com.tk.gun.entity.MoltenGolemEntity> MOLTEN_GOLEM;
+	public static EntityType<com.tk.gun.entity.FortressDropPodEntity> FORTRESS_DROP_POD;
 	public static EntityType<com.tk.gun.entity.WarBannerEntity> WAR_BANNER_ENTITY;
 	public static EntityType<com.tk.gun.entity.SoulAnchorEntity>
 			SOUL_ANCHOR_ENTITY;
@@ -1233,18 +1229,19 @@ public class TkGunServer implements ModInitializer {
 		ServerLifecycleEvents.SERVER_STARTED.register(
 				com.tk.gun.item.MechanicianBrewingRecipes::reload);
 		ServerLifecycleEvents.SERVER_STOPPING.register(
-				server -> removeAllWarBannerLights());
+				server -> cleanupAllServerStateOnStop());
 		ServerPlayConnectionEvents.DISCONNECT.register(
 				(handler, server) -> {
-					cleanupWarBannerForPlayer(handler.getPlayer());
-					cleanupHunterSpearForPlayer(handler.getPlayer());
-					clearThunderHammerLaunches(
-							state(handler.getPlayer()));
+					ServerPlayerEntity disconnected = handler.getPlayer();
+					cleanupWarBannerForPlayer(disconnected);
+					cleanupHunterSpearForPlayer(disconnected);
+					clearBackpackState(disconnected);
+					cleanupPlayerStateOnDisconnect(disconnected);
 					com.tk.gun.item.BackpackAmmoData
 							.discardPendingAmmoReturns(
-									handler.getPlayer().getUuid());
+									disconnected.getUuid());
 					com.tk.gun.block.ArmorDressingStationService
-							.cancelForPlayer(handler.getPlayer());
+							.cancelForPlayer(disconnected);
 				});
 		// 持枪左键只用来开火，不进入方块破坏流程（类似拿着剑时原版不会挖方块）。
 		PlayerBlockBreakEvents.BEFORE.register((world, player, pos, state, blockEntity) ->
@@ -1333,6 +1330,12 @@ public class TkGunServer implements ModInitializer {
 				new com.tk.gun.item.BackpackPartItem(
 						com.tk.gun.item.BackpackPartItem.Kind.GOLEM_CAPSULE,
 						new Item.Settings().maxCount(1)));
+		FORTRESS_DISPATCH_CAPSULE = Registry.register(
+				Registries.ITEM,
+				TkGun.id("fortress_dispatch_capsule"),
+				new com.tk.gun.item.BackpackPartItem(
+						com.tk.gun.item.BackpackPartItem.Kind.FORTRESS_CAPSULE,
+						new Item.Settings().maxCount(1)));
 		JUMP_BACKPACK_THRUSTER = Registry.register(
 				Registries.ITEM,
 				TkGun.id("jump_backpack_thruster"),
@@ -1418,6 +1421,12 @@ public class TkGunServer implements ModInitializer {
 						.dimensions(1.4F, 2.7F)
 						.eyeHeight(2.35F)
 						.build("molten_golem"));
+		FORTRESS_DROP_POD = Registry.register(Registries.ENTITY_TYPE,
+				TkGun.id("fortress_drop_pod"),
+				EntityType.Builder.<com.tk.gun.entity.FortressDropPodEntity>create(
+								com.tk.gun.entity.FortressDropPodEntity::new, SpawnGroup.MISC)
+						.dimensions(1.8F, 2.2F)
+						.build("fortress_drop_pod"));
 		net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry
 				.register(MOLTEN_GOLEM,
 						net.minecraft.entity.passive.IronGolemEntity
@@ -1503,6 +1512,7 @@ public class TkGunServer implements ModInitializer {
 							entries.add(AUTO_PORTABLE_LAUNCHER);
 							entries.add(SUMMON_ANTENNA);
 							entries.add(GOLEM_DISPATCH_CAPSULE);
+							entries.add(FORTRESS_DISPATCH_CAPSULE);
 							entries.add(JUMP_BACKPACK_THRUSTER);
 								entries.add(MISSILE_BOX);
 								entries.add(WAR_BANNER);
@@ -1838,17 +1848,7 @@ public class TkGunServer implements ModInitializer {
 					}
 					PState st = state(p);
 					long now = p.getWorld().getTime();
-					if (st.state == TkGun.State.ROLL || st.state == TkGun.State.ROLL_TO_IDLE
-							|| st.state == TkGun.State.ROLL_TO_RUN
-							|| st.state == TkGun.State.SLIDE || st.state == TkGun.State.SLIDE_READY
-							|| st.state == TkGun.State.MELEE
-							|| st.state == TkGun.State.SKILL_JUMP
-							|| st.state == TkGun.State.FALL_ATTACK
-							|| st.state == TkGun.State.FALL_ATTACK_RECOVERY
-							|| st.state == TkGun.State.FORTRESS_SKILL_LOAD
-							|| st.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-							|| st.state == TkGun.State.FORTRESS_SKILL_GATHER
-							|| st.state == TkGun.State.FORTRESS_SKILL_HIT) {
+					if (!GunStateMachine.canReload(st.state)) {
 						return;
 					}
 					if (now < st.reloadUntil) {
@@ -1910,25 +1910,12 @@ public class TkGunServer implements ModInitializer {
 						st.rollRequestZ = 0.0D;
 						return;
 					}
-					if (st.state == TkGun.State.SKILL_JUMP) {
-						TkGun.LOGGER.info("[mechaniciancombat] skill jump active, this Alt press ignored player={}",
-								p.getName().getString());
-						return;
-					}
-					if (st.state == TkGun.State.FALL_ATTACK
-							|| st.state == TkGun.State.FALL_ATTACK_RECOVERY) {
-						TkGun.LOGGER.info("[mechaniciancombat] fall attack active, this Alt press ignored player={}",
-								p.getName().getString());
-						return;
-					}
-					if (st.state == TkGun.State.FORTRESS_SKILL_LOAD
-							|| st.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-							|| st.state == TkGun.State.FORTRESS_SKILL_GATHER) {
-						return;
-					}
-					if (st.state == TkGun.State.FORTRESS_SKILL_HIT
-							&& rollNow - st.stateStarted
-									< TkGun.FORTRESS_SKILL_HIT_DODGE_TICK) {
+					boolean dashMeleeRecovery = st.state == TkGun.State.MELEE
+							&& st.meleeReturning && st.meleeDashReturn;
+					if (GunStateMachine.blocksDodge(st.state, dashMeleeRecovery,
+							rollNow - st.stateStarted)) {
+						TkGun.LOGGER.info("[mechaniciancombat] 当前状态 {} 不允许翻滚/滑铲，忽略 Alt 玩家={}",
+								st.state, p.getName().getString());
 						return;
 					}
 					if (st.state == TkGun.State.FORTRESS_SKILL_HIT) {
@@ -1940,53 +1927,15 @@ public class TkGunServer implements ModInitializer {
 						st.dodgeFocusQueued = false;
 						st.dodgeFocusQueuedAt = 0;
 					}
-					// 滑铲/收势期间 Alt 不参与翻滚；等这一段结束后由状态机决定。
-					if (st.state == TkGun.State.SLIDE || st.state == TkGun.State.SLIDE_READY) {
-						TkGun.LOGGER.info("[mechaniciancombat] 滑铲/收势中，这次 Alt 忽略 玩家={}", p.getName().getString());
-						return;
-					}
-					// 任何仍在翻滚/翻滚过渡中的 Alt 都不能再次启动翻滚。
-					if (st.state == TkGun.State.ROLL || st.state == TkGun.State.ROLL_TO_IDLE
-							|| st.state == TkGun.State.ROLL_TO_RUN) {
-						TkGun.LOGGER.info("[mechaniciancombat] 翻滚/过渡中，这次 Alt 忽略 玩家={}", p.getName().getString());
-						return;
-					}
-					boolean dashMeleeRecovery = st.state == TkGun.State.MELEE
-							&& st.meleeReturning && st.meleeDashReturn;
-					if (st.state == TkGun.State.MELEE && !dashMeleeRecovery) {
-						TkGun.LOGGER.info("[mechaniciancombat] 近战动画尚未完成硬直，这次 Alt 忽略 玩家={}",
-								p.getName().getString());
-						return;
-					}
-					// **蹲射准备期间（AIM/AIM_FAST/AIM_SLIDE 过门）屏蔽闪避键**（用户 2026-10-17）；
-					// **蹲射保持（AIM_HOLD）里闪避一定是翻滚**（把 kind 归 0，跳过下面的滑铲分支）。
-					if (st.state == TkGun.State.AIM || st.state == TkGun.State.AIM_FAST
-							|| st.state == TkGun.State.AIM_ROLL
-							|| st.state == TkGun.State.AIM_SLIDE) {
-						TkGun.LOGGER.info("[mechaniciancombat] 翻滚键：蹲射准备中，忽略 玩家={}", p.getName().getString());
-						return;
-					}
 					if (!conditionDrivenDodge
 							&& st.state == TkGun.State.AIM_HOLD) {
 						st.lastDodgeKind = 0;
-					}
-					// **蹲射准备期间不能翻滚**（用户 2026-10-17）：AIM / AIM_FAST / AIM_SLIDE 是"架枪过门"，
-					// 这段里按 Alt 一律忽略（不翻滚、不滑铲，动画不被打断）。
-					if (st.state == TkGun.State.AIM || st.state == TkGun.State.AIM_FAST
-							|| st.state == TkGun.State.AIM_ROLL
-							|| st.state == TkGun.State.AIM_SLIDE) {
-						TkGun.LOGGER.info("[mechaniciancombat] 蹲射准备中（{}），这次 Alt 忽略 玩家={}",
-								st.state, p.getName().getString());
-						return;
 					}
 					// **蹲射时闪避必定是翻滚**（用户 2026-10-17）：`deployed`（架枪/蹲射）里不走滑铲分支，
 					// 一律交给下面的翻滚流程。
 					boolean forceRoll = st.deployed;
 					// **2026-10-17 用户**："翻滚后下一次翻滚再按 Alt 设为滑铲，翻滚与滑铲循环进行，
 					// 循环一次后屏蔽 1 秒，翻滚与滑铲皆不可进行"。
-					//   lastDodgeKind = 1（刚翻滚）→ 这次 Alt = **强制位移滑铲**（`sliding` 动画）；
-					//                      滑完把 kind 归 0，并屏蔽 20 tick（1 秒，两个都不能用）；
-					//   lastDodgeKind = 0/2     → 这次 Alt 走**翻滚**（下面原来的流程，含 combat_roll 的物理翻滚）。
 					if (!conditionDrivenDodge
 							&& rollNow < st.dodgeBlockUntil) {
 						return;
@@ -1994,13 +1943,6 @@ public class TkGunServer implements ModInitializer {
 					if (!conditionDrivenDodge
 							&& st.lastDodgeKind == 1
 							&& !forceRoll && rollNow < st.dashUntil) {
-						// **只有翻滚播完才能滑铲**（用户 2026-10-17）：翻滚途中按 Alt 直接忽略（不打断动画）。
-						if (st.state == TkGun.State.ROLL || st.state == TkGun.State.ROLL_TO_IDLE
-								|| st.state == TkGun.State.ROLL_TO_RUN) {
-							TkGun.LOGGER.info("[mechaniciancombat] 翻滚还没播完（剩 {} tick），这次 Alt 不滑铲 玩家={}",
-									st.stateUntil - rollNow, p.getName().getString());
-							return;
-						}
 						startModSlide(p, st, rollNow);
 						st.lastDodgeKind = 0;
 						return;
@@ -2025,7 +1967,7 @@ public class TkGunServer implements ModInitializer {
 					// 只有"过热 / 退出过门（Focus_over）"这两段需要我们插手：
 					// **回到 idle 并立刻让翻滚接管** = 打断动画 + 清掉缓慢（缓慢会把移速属性压小，
 					// combat_roll 判定 `GENERIC_MOVEMENT_SPEED > 0` 才允许翻滚）+ 状态切成 ROLL。
-					if (st.state == TkGun.State.OVERHEAT || st.state == TkGun.State.OVER) {
+					if (st.state.isInterruptibleByRoll()) {
 						st.rollStartedFromFocus = startingFromFocus;
 						interruptForRoll(p, st, "翻滚按键");
 					}
@@ -3609,38 +3551,157 @@ public class TkGunServer implements ModInitializer {
 	private static void handleSummonAntennaAction(ServerPlayerEntity player,
 			BackpackCharge state, com.tk.gun.net.CombatBackpackFirePayload payload,
 			long now) {
+		updateBackpackAim(player, state, payload.cameraX(), payload.cameraY(),
+				payload.cameraZ(), payload.cameraYaw(), payload.cameraPitch(), now);
 		int phase = summonAntennaPhase(state, now);
-		boolean canSummon = com.tk.gun.item.BackpackUpgradeData.canSummonGolems(
-				com.tk.gun.item.CombatBackpackItem.equippedStack(player));
+		ItemStack equippedBackpack =
+				com.tk.gun.item.CombatBackpackItem.equippedStack(player);
+		boolean canSummonGolem = com.tk.gun.item.BackpackUpgradeData.canSummonGolems(
+				equippedBackpack);
 		if (phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_DORMANT) {
 			clearBackpackTarget(state, now);
+			state.summonPreviewGraceUntil = 0;
+			state.summonMarkHoldUntil = 0;
 			state.summonReadyUntil = now + SUMMON_ANTENNA_READY_TICKS;
 			state.summonCastUntil = 0;
-		} else if (phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_ARMED) {
-			LivingEntity target = findSummonAntennaTarget(player, payload);
-			if (target == null) {
-				if (canSummon) {
-					beginSummonAntennaCast(player, state, payload, now, null);
-				}
-			} else {
-				markSummonAntennaTarget(player, state, target, now);
+			updateSummonAntennaPreviewTarget(player, state, now);
+		} else if (phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_READY
+				|| phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_ARMED
+				|| phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_MARKED) {
+			if (phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_READY
+					&& now < state.summonReadyUntil - SUMMON_ANTENNA_READY_TICKS + 4) {
+				syncBackpackStatus(player, state, now);
+				sendBackpackFireResult(player);
+				return;
 			}
-		} else if (phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_MARKED) {
-			LivingEntity target = activeBackpackTarget(player, state, now);
-			if (canSummon) {
-				beginSummonAntennaCast(player, state, payload, now, target);
-			} else {
-				LivingEntity refreshed = findSummonAntennaTarget(player, payload);
-				if (refreshed == null) {
-					clearBackpackTarget(state, now);
-					state.summonReadyUntil = now + 1;
-				} else {
-					markSummonAntennaTarget(player, state, refreshed, now);
+			LivingEntity target = findSummonAntennaCrosshairTarget(player, state);
+			if (target == null) {
+				target = activeSummonPreviewTarget(player, state);
+			}
+			if (target == null) {
+				target = findSummonAntennaTarget(player, payload);
+			}
+			boolean canSummon = canSummonGolem
+					|| canTriggerFortressAirdrop(player, equippedBackpack, true);
+			if (target != null) {
+				markSummonAntennaTarget(player, state, target, now);
+				if (canSummon) {
+					beginSummonAntennaCast(player, state, payload, now, target);
 				}
+			} else if (canSummon) {
+				clearBackpackTarget(state, now);
+				beginSummonAntennaCast(player, state, payload, now, null);
+			} else if (phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_MARKED) {
+				clearBackpackTarget(state, now);
+				state.summonReadyUntil = now + 1;
 			}
 		}
 		syncBackpackStatus(player, state, now);
 		sendBackpackFireResult(player);
+	}
+
+	private static LivingEntity activeSummonPreviewTarget(
+			ServerPlayerEntity player, BackpackCharge state) {
+		if (state.targetEntityId < 0) {
+			return null;
+		}
+		Entity entity = player.getServerWorld().getEntityById(state.targetEntityId);
+		if (!(entity instanceof LivingEntity living) || !living.isAlive()
+				|| living.isSpectator()
+				|| !CombatTargeting.isTargetable(living)) {
+			return null;
+		}
+		return living;
+	}
+
+	private static boolean updateSummonAntennaPreviewTarget(
+			ServerPlayerEntity player, BackpackCharge state, long now) {
+		LivingEntity target = findSummonAntennaCrosshairTarget(player, state);
+		if (target != null) {
+			state.summonPreviewGraceUntil = now + 4;
+			int nextId = target.getId();
+			UUID nextUuid = target.getUuid();
+			if (state.targetEntityId == nextId) {
+				return false;
+			}
+			state.targetEntityId = nextId;
+			state.targetUuid = nextUuid;
+			state.targetUntil = 0;
+			return true;
+		}
+		if (state.targetEntityId >= 0 && now < state.summonPreviewGraceUntil
+				&& activeSummonPreviewTarget(player, state) != null) {
+			return false;
+		}
+		if (state.targetEntityId < 0) {
+			return false;
+		}
+		state.targetEntityId = -1;
+		state.targetUuid = null;
+		state.targetUntil = 0;
+		return true;
+	}
+
+	private static LivingEntity findSummonAntennaCrosshairTarget(
+			ServerPlayerEntity player, BackpackCharge state) {
+		long now = player.getWorld().getTime();
+		Vec3d start;
+		Vec3d look;
+		if (state.aimUpdatedAt > 0 && now - state.aimUpdatedAt <= 10L) {
+			start = new Vec3d(state.aimCameraX, state.aimCameraY, state.aimCameraZ);
+			look = Vec3d.fromPolar((float) state.aimPitch, (float) state.aimYaw).normalize();
+		} else {
+			start = player.getEyePos();
+			look = player.getRotationVector().normalize();
+		}
+		double range = SUMMON_ANTENNA_TARGET_RADIUS;
+		Vec3d end = start.add(look.multiply(range));
+		ServerWorld world = player.getServerWorld();
+		net.minecraft.util.hit.BlockHitResult block = world.raycast(
+				new RaycastContext(start, end, RaycastContext.ShapeType.COLLIDER,
+						RaycastContext.FluidHandling.NONE, player));
+		double blockDistance = block.getType() == net.minecraft.util.hit.HitResult.Type.MISS
+				? range : start.distanceTo(block.getPos());
+		net.minecraft.util.hit.EntityHitResult hit =
+				net.minecraft.entity.projectile.ProjectileUtil.raycast(
+						player, start, end,
+						player.getBoundingBox().stretch(look.multiply(range)).expand(1.0D),
+						entity -> entity instanceof LivingEntity
+								&& entity != player && entity.isAlive()
+								&& !entity.isSpectator() && entity.canHit()
+								&& CombatTargeting.isTargetable(entity),
+						range * range);
+		if (hit != null && hit.getEntity() instanceof LivingEntity direct
+				&& start.distanceTo(hit.getPos()) <= blockDistance + 0.05D) {
+			return direct;
+		}
+		LivingEntity nearest = null;
+		double bestCosine = Math.cos(Math.toRadians(10.0D));
+		double bestDistance = Double.MAX_VALUE;
+		for (LivingEntity living : world.getEntitiesByClass(
+				LivingEntity.class,
+				player.getBoundingBox().expand(range),
+				entity -> entity != player && entity.isAlive()
+						&& !entity.isSpectator() && entity.canHit()
+						&& CombatTargeting.isTargetable(entity))) {
+			Vec3d center = living.getBoundingBox().getCenter();
+			Vec3d delta = center.subtract(start);
+			double distance = delta.length();
+			if (distance < 1.0E-4D || distance > range
+					|| distance > blockDistance + 0.05D
+					|| !hasBlockLineOfSight(player, start, center)) {
+				continue;
+			}
+			double cosine = delta.multiply(1.0D / distance).dotProduct(look);
+			if (cosine < bestCosine
+					|| (cosine == bestCosine && distance >= bestDistance)) {
+				continue;
+			}
+			bestCosine = cosine;
+			bestDistance = distance;
+			nearest = living;
+		}
+		return nearest;
 	}
 
 	private static void markSummonAntennaTarget(ServerPlayerEntity player,
@@ -3653,14 +3714,64 @@ public class TkGunServer implements ModInitializer {
 
 	private static void tickSummonAntenna(ServerPlayerEntity player,
 			BackpackCharge state, long now) {
-		if (state.summonCastUntil > 0
-				&& !com.tk.gun.item.BackpackUpgradeData.canSummonGolems(
-						com.tk.gun.item.CombatBackpackItem.equippedStack(player))) {
+		ItemStack equippedBackpack =
+				com.tk.gun.item.CombatBackpackItem.equippedStack(player);
+		boolean canSummonGolem =
+				com.tk.gun.item.BackpackUpgradeData.canSummonGolems(equippedBackpack);
+		boolean canSummonFortress =
+				canTriggerFortressAirdrop(player, equippedBackpack, false);
+		if (state.summonMarkHoldUntil > 0 && now >= state.summonMarkHoldUntil) {
+			state.summonMarkHoldUntil = 0;
+			clearBackpackTarget(state, now);
+			syncBackpackStatus(player, state, now);
+		}
+		if (state.summonCastUntil > 0 && !canSummonGolem && !canSummonFortress) {
 			state.summonCastUntil = 0;
 			state.summonReadyUntil = now + 1;
 			return;
 		}
+		int phase = summonAntennaPhase(state, now);
+		if (phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_READY
+				|| phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_ARMED) {
+			if (updateSummonAntennaPreviewTarget(player, state, now)) {
+				syncBackpackStatus(player, state, now);
+			}
+		} else if (phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_CAST
+				&& state.targetEntityId >= 0) {
+			LivingEntity locked = activeSummonPreviewTarget(player, state);
+			if (locked != null) {
+				state.summonX = locked.getX();
+				state.summonY = locked.getY();
+				state.summonZ = locked.getZ();
+			}
+		}
 		if (state.summonCastUntil > 0 && now >= state.summonCastUntil) {
+			if (canSummonFortress) {
+				LivingEntity locked = activeSummonPreviewTarget(player, state);
+				if (locked != null) {
+					state.summonX = locked.getX();
+					state.summonY = locked.getY();
+					state.summonZ = locked.getZ();
+				}
+				boolean spawned = summonFortressDropPod(
+						player, equippedBackpack,
+						state.summonX, state.summonY, state.summonZ);
+				state.summonReadyUntil = 0;
+				state.summonCastUntil = 0;
+				if (spawned) {
+					state.cooldownUntil = now + SUMMON_ANTENNA_FORTRESS_COOLDOWN_TICKS;
+					if (state.targetEntityId >= 0) {
+						state.summonMarkHoldUntil =
+								now + com.tk.gun.entity.FortressDropPodEntity.DAMAGE_TICK;
+					} else {
+						clearBackpackTarget(state, now);
+					}
+				} else {
+					clearBackpackTarget(state, now);
+				}
+				syncBackpackStatus(player, state, now);
+				return;
+			}
 			com.tk.gun.entity.MoltenGolemEntity golem =
 					findLivingSummonedGolem(player, state.summonX, state.summonY,
 							state.summonZ);
@@ -3686,6 +3797,295 @@ public class TkGunServer implements ModInitializer {
 					? SUMMON_ANTENNA_ALIVE_COOLDOWN_TICKS
 					: SUMMON_ANTENNA_COOLDOWN_TICKS);
 		}
+	}
+
+	private static boolean isHoldingBoundFortressGun(ServerPlayerEntity player,
+													 ItemStack backpack) {
+		UUID boundUuid = com.tk.gun.item.BackpackUpgradeData
+				.fortressCapsuleGunUuid(backpack);
+		if (boundUuid != null) {
+			return holdingFortressDestroyer(player)
+					&& boundUuid.equals(com.tk.gun.item.FortressCapsuleBindingData
+							.gunUuid(player.getMainHandStack()));
+		}
+		return holdingFortressDestroyer(player);
+	}
+
+	private static boolean hasBoundFortressGunAvailable(ServerPlayerEntity player,
+														UUID boundUuid) {
+		if (boundUuid == null || BOWGUN == null) {
+			return false;
+		}
+		var inventory = player.getInventory();
+		for (int i = 0; i < inventory.main.size(); i++) {
+			ItemStack stack = inventory.main.get(i);
+			if (stack.isOf(BOWGUN)
+					&& boundUuid.equals(com.tk.gun.item.FortressCapsuleBindingData
+							.gunUuid(stack))) {
+				return true;
+			}
+		}
+		for (int i = 0; i < inventory.offHand.size(); i++) {
+			ItemStack stack = inventory.offHand.get(i);
+			if (stack.isOf(BOWGUN)
+					&& boundUuid.equals(com.tk.gun.item.FortressCapsuleBindingData
+							.gunUuid(stack))) {
+				return true;
+			}
+		}
+		MinecraftServer server = player.getServer();
+		Iterable<ServerWorld> worlds = server != null
+				? server.getWorlds() : List.of(player.getServerWorld());
+		for (ServerWorld candidateWorld : worlds) {
+			for (Entity entity : candidateWorld.iterateEntities()) {
+				if (entity instanceof com.tk.gun.entity.FortressDropPodEntity existing
+						&& !existing.isRemoved()
+						&& existing.isOwnedBy(player.getUuid())
+						&& !existing.isGunTaken()
+						&& boundUuid.equals(existing.storedGunUuid())) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private static boolean canTriggerFortressAirdrop(ServerPlayerEntity player,
+													 ItemStack backpack,
+													 boolean notifyOnFail) {
+		if (!com.tk.gun.item.BackpackUpgradeData.canSummonFortressDropPod(backpack)) {
+			return false;
+		}
+		if (isHoldingBoundFortressGun(player, backpack)) {
+			return false;
+		}
+		UUID boundUuid = com.tk.gun.item.BackpackUpgradeData
+				.fortressCapsuleGunUuid(backpack);
+		String boundCode = com.tk.gun.item.BackpackUpgradeData
+				.fortressCapsuleCode(backpack);
+		if (boundUuid == null) {
+			if (!player.isCreative()) {
+				if (notifyOnFail) {
+					player.sendMessage(net.minecraft.text.Text.translatable(
+							"message.mechaniciancombat.fortress_capsule.not_bound"), true);
+				}
+				return false;
+			}
+			return true;
+		}
+		if (hasBoundFortressGunAvailable(player, boundUuid)) {
+			return true;
+		}
+		if (!player.isCreative()) {
+			if (notifyOnFail) {
+				player.sendMessage(net.minecraft.text.Text.translatable(
+						"message.mechaniciancombat.fortress_capsule.gun_missing",
+						boundCode.isEmpty() ? "?" : boundCode), true);
+			}
+			return false;
+		}
+		return true;
+	}
+
+	private static boolean summonFortressDropPod(ServerPlayerEntity player,
+												 ItemStack backpack,
+												 double x, double y, double z) {
+		if (FORTRESS_DROP_POD == null) {
+			return false;
+		}
+		UUID boundUuid = com.tk.gun.item.BackpackUpgradeData
+				.fortressCapsuleGunUuid(backpack);
+		String boundCode = com.tk.gun.item.BackpackUpgradeData
+				.fortressCapsuleCode(backpack);
+		ServerWorld world = player.getServerWorld();
+		ItemStack payloadGun = boundUuid != null
+				? extractFortressGunFromInventoryByUuid(player, boundUuid)
+				: extractFortressGunFromInventory(player);
+		boolean teleported = !payloadGun.isEmpty();
+		MinecraftServer server = player.getServer();
+		Iterable<ServerWorld> worlds = server != null
+				? server.getWorlds() : List.of(world);
+		List<com.tk.gun.entity.FortressDropPodEntity> existingPods = new ArrayList<>();
+		for (ServerWorld candidateWorld : worlds) {
+			for (Entity entity : candidateWorld.iterateEntities()) {
+				if (entity instanceof com.tk.gun.entity.FortressDropPodEntity existing
+						&& !existing.isRemoved()
+						&& existing.isOwnedBy(player.getUuid())) {
+					existingPods.add(existing);
+				}
+			}
+		}
+		for (com.tk.gun.entity.FortressDropPodEntity existing : existingPods) {
+			if (!existing.isGunTaken()) {
+				boolean matches = boundUuid == null
+						|| boundUuid.equals(existing.storedGunUuid());
+				if (matches && payloadGun.isEmpty()) {
+					ItemStack existingGun = existing.extractStoredGunForRedeploy();
+					if (!existingGun.isEmpty()) {
+						payloadGun = existingGun;
+						teleported = true;
+					}
+				}
+			}
+		}
+		if (payloadGun.isEmpty() && !player.isCreative()) {
+			return false;
+		}
+		for (com.tk.gun.entity.FortressDropPodEntity oldPod : existingPods) {
+			oldPod.discard();
+		}
+		if (teleported) {
+			world.playSound(null, player.getX(), player.getY(), player.getZ(),
+					SoundEvents.ENTITY_ENDERMAN_TELEPORT,
+					SoundCategory.PLAYERS, 1.0F, 1.0F);
+		}
+		if (payloadGun.isEmpty()) {
+			payloadGun = new ItemStack(BOWGUN);
+			if (boundUuid != null && !boundCode.isEmpty()) {
+				com.tk.gun.item.FortressCapsuleBindingData.setGunBinding(
+						payloadGun, boundUuid, boundCode);
+			}
+		}
+		com.tk.gun.entity.FortressDropPodEntity pod = FORTRESS_DROP_POD.create(world);
+		if (pod == null) {
+			if (teleported) {
+				player.getInventory().offerOrDrop(payloadGun);
+			}
+			return false;
+		}
+		Vec3d grounded = resolveDropPodGroundPosition(world, x, y, z);
+		float yaw = player.getYaw();
+		pod.refreshPositionAndAngles(grounded.x, grounded.y, grounded.z, yaw, 0.0F);
+		pod.setVisualYaw(yaw);
+		pod.setOwnerUuid(player.getUuid());
+		pod.setStoredGun(payloadGun);
+		if (!world.spawnEntity(pod)) {
+			if (teleported) {
+				player.getInventory().offerOrDrop(payloadGun);
+			}
+			return false;
+		}
+		TkGun.LOGGER.info(
+				"[mechaniciancombat] 破垒重炮空降仓召唤完成 pos=({}, {}, {}) code={} redeploy={} 玩家={}",
+				round3(grounded.x), round3(grounded.y), round3(grounded.z),
+				boundCode.isEmpty() ? "unbound" : boundCode,
+				teleported, player.getName().getString());
+		return true;
+	}
+
+	/** Projects a drop-pod summon coordinate onto the solid ground surface directly beneath it. */
+	private static Vec3d resolveDropPodGroundPosition(ServerWorld world,
+													  double x, double y, double z) {
+		int blockX = net.minecraft.util.math.MathHelper.floor(x);
+		int blockZ = net.minecraft.util.math.MathHelper.floor(z);
+		double probeY = y + 0.5D;
+		for (int step = 0; step < 4; step++) {
+			BlockPos probePos = new BlockPos(blockX,
+					net.minecraft.util.math.MathHelper.floor(probeY), blockZ);
+			if (world.getBlockState(probePos).getCollisionShape(world, probePos).isEmpty()) {
+				break;
+			}
+			probeY += 1.0D;
+		}
+		double minY = Math.max(world.getBottomY(), probeY - 64.0D);
+		net.minecraft.util.hit.BlockHitResult hit = world.raycast(
+				new RaycastContext(
+						new Vec3d(x, probeY, z),
+						new Vec3d(x, minY, z),
+						RaycastContext.ShapeType.COLLIDER,
+						RaycastContext.FluidHandling.NONE,
+						net.minecraft.block.ShapeContext.absent()));
+		if (hit.getType() == net.minecraft.util.hit.HitResult.Type.BLOCK) {
+			return new Vec3d(x, hit.getPos().y, z);
+		}
+		return new Vec3d(x, y, z);
+	}
+
+	private static ItemStack extractFortressGunFromInventoryByUuid(
+			ServerPlayerEntity player, UUID targetUuid) {
+		if (BOWGUN == null || targetUuid == null) {
+			return ItemStack.EMPTY;
+		}
+		var inventory = player.getInventory();
+		for (int i = 0; i < inventory.main.size(); i++) {
+			ItemStack stack = inventory.main.get(i);
+			if (stack.isOf(BOWGUN)
+					&& targetUuid.equals(com.tk.gun.item.FortressCapsuleBindingData
+							.gunUuid(stack))) {
+				ItemStack copy = stack.copyWithCount(1);
+				stack.decrement(1);
+				if (stack.isEmpty()) {
+					inventory.main.set(i, ItemStack.EMPTY);
+				}
+				inventory.markDirty();
+				player.currentScreenHandler.sendContentUpdates();
+				return copy;
+			}
+		}
+		for (int i = 0; i < inventory.offHand.size(); i++) {
+			ItemStack stack = inventory.offHand.get(i);
+			if (stack.isOf(BOWGUN)
+					&& targetUuid.equals(com.tk.gun.item.FortressCapsuleBindingData
+							.gunUuid(stack))) {
+				ItemStack copy = stack.copyWithCount(1);
+				stack.decrement(1);
+				if (stack.isEmpty()) {
+					inventory.offHand.set(i, ItemStack.EMPTY);
+				}
+				inventory.markDirty();
+				player.currentScreenHandler.sendContentUpdates();
+				return copy;
+			}
+		}
+		return ItemStack.EMPTY;
+	}
+
+	private static ItemStack extractFortressGunFromInventory(ServerPlayerEntity player) {
+		if (BOWGUN == null) {
+			return ItemStack.EMPTY;
+		}
+		var inventory = player.getInventory();
+		int selected = inventory.selectedSlot;
+		if (selected >= 0 && selected < inventory.main.size()) {
+			ItemStack held = inventory.main.get(selected);
+			if (held.isOf(BOWGUN)) {
+				ItemStack copy = held.copyWithCount(1);
+				held.decrement(1);
+				if (held.isEmpty()) {
+					inventory.main.set(selected, ItemStack.EMPTY);
+				}
+				inventory.markDirty();
+				player.currentScreenHandler.sendContentUpdates();
+				return copy;
+			}
+		}
+		for (int i = 0; i < inventory.main.size(); i++) {
+			ItemStack stack = inventory.main.get(i);
+			if (stack.isOf(BOWGUN)) {
+				ItemStack copy = stack.copyWithCount(1);
+				stack.decrement(1);
+				if (stack.isEmpty()) {
+					inventory.main.set(i, ItemStack.EMPTY);
+				}
+				inventory.markDirty();
+				player.currentScreenHandler.sendContentUpdates();
+				return copy;
+			}
+		}
+		for (int i = 0; i < inventory.offHand.size(); i++) {
+			ItemStack stack = inventory.offHand.get(i);
+			if (stack.isOf(BOWGUN)) {
+				ItemStack copy = stack.copyWithCount(1);
+				stack.decrement(1);
+				if (stack.isEmpty()) {
+					inventory.offHand.set(i, ItemStack.EMPTY);
+				}
+				inventory.markDirty();
+				player.currentScreenHandler.sendContentUpdates();
+				return copy;
+			}
+		}
+		return ItemStack.EMPTY;
 	}
 
 	private static com.tk.gun.entity.MoltenGolemEntity findLivingSummonedGolem(
@@ -3920,12 +4320,17 @@ public class TkGunServer implements ModInitializer {
 			state.launcherType = type;
 			state.autoActive = false;
 			state.autoHoldAim = false;
+			ItemStack equippedBackpack =
+					com.tk.gun.item.CombatBackpackItem.equippedStack(player);
 			state.cooldownUntil = type
 					== com.tk.gun.item.BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
-					? now + (findLivingSummonedGolem(player, player.getX(),
-							player.getY(), player.getZ()) != null
-							? SUMMON_ANTENNA_ALIVE_COOLDOWN_TICKS
-							: SUMMON_ANTENNA_COOLDOWN_TICKS)
+					? now + (com.tk.gun.item.BackpackUpgradeData
+							.canSummonFortressDropPod(equippedBackpack)
+							? SUMMON_ANTENNA_FORTRESS_COOLDOWN_TICKS
+							: (findLivingSummonedGolem(player, player.getX(),
+									player.getY(), player.getZ()) != null
+									? SUMMON_ANTENNA_ALIVE_COOLDOWN_TICKS
+									: SUMMON_ANTENNA_COOLDOWN_TICKS))
 					: 0;
 			state.nextAutoAttackAt = 0;
 			state.autoShotsOnTarget = 0;
@@ -4196,8 +4601,13 @@ public class TkGunServer implements ModInitializer {
 		boolean targetPhase =
 				phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_MARKED
 						|| phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_AUTO_ACTIVE
+						|| phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_READY
+						|| phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_ARMED
 						|| phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_MARKED
-						|| phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_CAST;
+						|| phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_CAST
+						|| (state.launcherType
+								== com.tk.gun.item.BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
+								&& now < state.summonMarkHoldUntil);
 		int[] missileTargetIds = new int[state.missileMarkedTargets.size()];
 		for (int index = 0; index < state.missileMarkedTargets.size(); index++) {
 			Entity target = world.getEntity(
@@ -6791,15 +7201,12 @@ public class TkGunServer implements ModInitializer {
 			return;
 		}
 		if (!st.kineticSwordExLaunched) {
-			var gravity = player.getAttributeInstance(
-					EntityAttributes.GENERIC_GRAVITY);
-			if (gravity != null) {
-				gravity.addTemporaryModifier(new EntityAttributeModifier(
-						KINETIC_SWORD_EX_GRAVITY,
-						TkGun.KINETIC_SWORD_EX_GRAVITY_MULTIPLIER,
-						EntityAttributeModifier.Operation
-								.ADD_MULTIPLIED_TOTAL));
-			}
+			GunStateMachine.syncTemporaryModifier(
+					player.getAttributeInstance(EntityAttributes.GENERIC_GRAVITY),
+					KINETIC_SWORD_EX_GRAVITY,
+					TkGun.KINETIC_SWORD_EX_GRAVITY_MULTIPLIER,
+					EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL,
+					true);
 			player.setNoGravity(false);
 			player.setOnGround(false);
 			player.setVelocity(0.0D,
@@ -7210,12 +7617,14 @@ public class TkGunServer implements ModInitializer {
 				st.kineticSwordExAnchorX,
 				st.kineticSwordExAnchorY,
 				st.kineticSwordExAnchorZ);
+		double outerRadius = TkGun.KINETIC_SWORD_EX_RADIUS;
 		Box search = Box.of(anchor,
-				KINETIC_SWORD_EX_PULL_OUTER_HALF_SIZE * 2.0D,
-				KINETIC_SWORD_EX_PULL_OUTER_HALF_SIZE * 2.0D,
-				KINETIC_SWORD_EX_PULL_OUTER_HALF_SIZE * 2.0D);
+				outerRadius * 2.0D,
+				outerRadius * 2.0D,
+				outerRadius * 2.0D);
 		List<Entity> candidates = new ArrayList<>();
 		List<Double> sourceAngles = new ArrayList<>();
+		int skippedInner = 0;
 		for (Entity entity : player.getServerWorld().getOtherEntities(
 				player, search,
 				candidate -> candidate.isAlive()
@@ -7225,14 +7634,17 @@ public class TkGunServer implements ModInitializer {
 			Vec3d center = entity.getBoundingBox().getCenter();
 			double dx = center.x - anchor.x;
 			double dz = center.z - anchor.z;
-			double outerDistance = Math.max(
-					Math.abs(dx), Math.abs(dz));
-			if (outerDistance
-					<= KINETIC_SWORD_EX_PULL_INNER_HALF_SIZE
-					|| outerDistance
-							> KINETIC_SWORD_EX_PULL_OUTER_HALF_SIZE
-					|| Math.abs(center.y - anchor.y)
-							> KINETIC_SWORD_EX_PULL_OUTER_HALF_SIZE) {
+			double horizontalDistance = Math.hypot(dx, dz);
+			double targetRadius = Math.max(
+					KINETIC_SWORD_EX_PULL_RING_RADIUS,
+					KINETIC_SWORD_EX_PULL_INNER_HALF_SIZE
+							+ entity.getWidth() * 0.5D);
+			if (horizontalDistance > outerRadius
+					|| Math.abs(center.y - anchor.y) > outerRadius) {
+				continue;
+			}
+			if (horizontalDistance <= targetRadius) {
+				skippedInner++;
 				continue;
 			}
 			candidates.add(entity);
@@ -7240,6 +7652,10 @@ public class TkGunServer implements ModInitializer {
 		}
 		sourceAngles.sort(Double::compareTo);
 		if (candidates.isEmpty()) {
+			TkGun.LOGGER.info(
+					"[mechaniciancombat] kinetic sword EX6 pull started "
+							+ "0 targets (alreadyInRing={}) player={}",
+					skippedInner, player.getName().getString());
 			return;
 		}
 		double firstAngle = sourceAngles.get(0);
@@ -7616,48 +8032,42 @@ public class TkGunServer implements ModInitializer {
 	}
 
 	private static void tickMelee(ServerPlayerEntity player, PState st, long now) {
-		if (st.state != TkGun.State.MELEE) {
-			return;
-		}
-		if (st.thunderHammerExReturning) {
-			return;
-		}
-		if (st.thunderHammerExHolding) {
-			tickThunderHammerExHold(player, st, now);
-			return;
-		}
-		if (st.thunderHammerExAttack) {
-			tickThunderHammerExAttack(player, st, now);
-			return;
-		}
-		if (st.thunderHammerReturn) {
-			return;
-		}
-		if (st.thunderHammerAttack) {
-			tickThunderHammerAttack(player, st, now);
-			return;
-		}
-		if (st.kineticSwordReturn) {
-			return;
-		}
-		if (st.kineticSwordAttack) {
-			if (st.kineticSwordAccelerationAttack) {
-				tickKineticSwordAccelerationAttack(player, st, now);
-			} else {
-				tickKineticSwordAttack(player, st, now);
+		switch (com.tk.gun.state.MeleeSubMode.resolve(st)) {
+			case NONE, THUNDER_HAMMER_EX_RETURN, THUNDER_HAMMER_RETURN,
+					KINETIC_SWORD_RETURN, VERITAS_RETURN -> {
+				return;
 			}
-			return;
-		}
-		if (st.meleeReturning) {
-			return;
-		}
-		if (st.meleeDashAttack) {
-			tickDashMeleeMove(player, st, now);
-			return;
-		}
-		if (st.meleeHoldOver) {
-			tickMeleeHoldOver(player, st, now);
-			return;
+			case THUNDER_HAMMER_EX_HOLD -> {
+				tickThunderHammerExHold(player, st, now);
+				return;
+			}
+			case THUNDER_HAMMER_EX_ATTACK -> {
+				tickThunderHammerExAttack(player, st, now);
+				return;
+			}
+			case THUNDER_HAMMER_ATTACK -> {
+				tickThunderHammerAttack(player, st, now);
+				return;
+			}
+			case KINETIC_SWORD_ACCEL_ATTACK -> {
+				tickKineticSwordAccelerationAttack(player, st, now);
+				return;
+			}
+			case KINETIC_SWORD_EX, KINETIC_SWORD_ATTACK -> {
+				tickKineticSwordAttack(player, st, now);
+				return;
+			}
+			case VERITAS_DASH_ATTACK -> {
+				tickDashMeleeMove(player, st, now);
+				return;
+			}
+			case VERITAS_HOLD_OVER -> {
+				tickMeleeHoldOver(player, st, now);
+				return;
+			}
+			case VERITAS_COMBO -> {
+				// Handled below.
+			}
 		}
 		playMeleeAttackSounds(player, st, now - st.stateStarted);
 		if (!st.meleeHitDone
@@ -8199,15 +8609,7 @@ public class TkGunServer implements ModInitializer {
 					player.getName().getString());
 			return;
 		}
-		if (st.state == TkGun.State.MELEE) {
-			return;
-		}
-		// Right-click is used only to aim the camera during the fortress skill.
-		// It must not replace ready_gather/gather with a normal AIM state.
-		if (st.state == TkGun.State.FORTRESS_SKILL_LOAD
-				|| st.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-				|| st.state == TkGun.State.FORTRESS_SKILL_GATHER
-				|| st.state == TkGun.State.FORTRESS_SKILL_HIT) {
+		if (st.state == TkGun.State.MELEE || st.state.isFortressSkill()) {
 			return;
 		}
 		// 已经架着枪了（例如刚打完一发、或者又点了一次右键）→ **保持**当前姿势，
@@ -10017,10 +10419,7 @@ public class TkGunServer implements ModInitializer {
 					player.getName().getString());
 			return false;
 		}
-		if (st.state == TkGun.State.MELEE
-				|| st.state == TkGun.State.SKILL_JUMP
-				|| st.state == TkGun.State.FALL_ATTACK
-				|| st.state == TkGun.State.FALL_ATTACK_RECOVERY) {
+		if (GunStateMachine.blocksFocus(st.state)) {
 			return false;
 		}
 		if (ensureMagazineLoaded(player, st)) {
@@ -10386,32 +10785,135 @@ public class TkGunServer implements ModInitializer {
 		st.hipAimUsingLast = using;
 	}
 
-	private static void resetCombatStateForWeaponSwitch(
-			MinecraftServer server, ServerPlayerEntity player, PState st) {
-		clearPendingShots(player, st, "切换武器");
-		st.deployed = false;
-		st.focusShots = 0;
-		st.focusRamp = 0;
-		st.combo = 0;
+	private static void cleanupAllServerStateOnStop() {
+		removeAllWarBannerLights();
+		for (PState st : STATES.values()) {
+			clearKineticSwordExPulls(st);
+			clearThunderHammerLaunches(st);
+		}
+		STATES.clear();
+		BACKPACK_STATES.clear();
+		BACKPACK_PROJECTILES.clear();
+		MISSILE_TRACKERS.clear();
+		PORTABLE_PROJECTILE_TRACKERS.clear();
+		WAR_BANNERS.clear();
+		WAR_BANNER_DAMAGE_COUNTS.clear();
+		WAR_BANNER_KNOCKBACKS.clear();
+		WAR_BANNER_ANCHORS.clear();
+		HUNTER_SPEAR_ANCHORS.clear();
+		HUNTER_TURRETS.clear();
+		BOLTS.clear();
+	}
+
+	private static void cleanupPlayerStateOnDisconnect(ServerPlayerEntity player) {
+		PState st = STATES.remove(player.getUuid());
+		if (st != null) {
+			clearPendingShots(player, st, "离线清理");
+			clearKineticSwordExPulls(st);
+			clearThunderHammerLaunches(st);
+			if (st.skillJumpHovering || st.skillJumpThrusterFlight
+					|| st.kineticSwordExLaunched || st.kineticSwordSpecial == 6) {
+				player.setNoGravity(false);
+			}
+		}
+		removeKineticSwordExGravity(player);
+		GunStateMachine.clearAllModifiers(player);
+		applyHunterSpearDeploySlow(player, false);
+		applyWarBannerCastMovement(player, false);
+	}
+
+	private static void cleanupDeadPlayerState(MinecraftServer server,
+											   ServerPlayerEntity player,
+											   PState st) {
+		boolean hadActive = com.tk.gun.state.PlayerStateLifecycle
+				.hasActiveWeaponCombatState(st);
+		clearPendingShots(player, st, "玩家死亡");
+		clearKineticSwordExPulls(st);
+		clearThunderHammerLaunches(st);
+		if (st.skillJumpHovering || st.skillJumpThrusterFlight
+				|| st.kineticSwordExLaunched || st.kineticSwordSpecial == 6) {
+			finishBackpackSpecialThrust(player, player.getWorld().getTime());
+			player.setNoGravity(false);
+		}
+		removeKineticSwordExGravity(player);
+		GunStateMachine.clearAllModifiers(player);
+		com.tk.gun.state.PlayerStateLifecycle.resetFocusAndShotTransient(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetRollTransitionFlags(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetSlideState(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetFortressSkillTransient(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetVeritasMelee(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetKineticSwordState(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetThunderHammerState(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetSkillJumpAndFall(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetGunDashTimers(st);
 		st.heat = 0.0F;
 		st.overheatUntil = 0L;
-		st.pendingShot = false;
-		st.probeShot = false;
-		st.pendingAmmo = ItemStack.EMPTY;
-		st.shotAnimating = false;
-		st.shootAt = 0L;
-		st.shootStartTick = 0L;
-		st.shotCycleAt = 0L;
-		st.boltAt = 0L;
-		st.reloadUntil = 0L;
-		st.reloadClickAt = 0L;
-		st.reloadAuxSoundAt = 0L;
-		st.aimSoundAt = 0L;
-		st.hipAimUsingLast = false;
-		st.hipAimReadyAt = 0L;
-		st.hipAimLowerStartedAt = 0L;
-		st.hipAimLowerUntil = 0L;
-		st.aimLockUntil = 0L;
+		st.state = TkGun.State.IDLE;
+		st.stateUntil = 0L;
+		if (hadActive) {
+			st.shotSeq++;
+			broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
+		}
+	}
+
+	/**
+	 * Resets active weapon-owned combat states when switching to an empty hand
+	 * or non-mod item, while preserving weapon cooldowns and non-gun armor/banner state.
+	 */
+	private static void resetCombatStateForEmptyHand(
+			MinecraftServer server, ServerPlayerEntity player, PState st,
+			long now) {
+		clearPendingShots(player, st, "切到空手/非模组物品");
+		clearKineticSwordExPulls(st);
+		clearThunderHammerLaunches(st);
+		boolean ownedNoGravity = st.skillJumpHovering || st.skillJumpThrusterFlight
+				|| st.kineticSwordExLaunched || st.kineticSwordSpecial == 6;
+		if (st.skillJumpThrusterFlight || st.slideMeasuring) {
+			finishBackpackSpecialThrust(player, now);
+		}
+		removeKineticSwordExGravity(player);
+		if (ownedNoGravity) {
+			player.setNoGravity(false);
+		}
+		com.tk.gun.state.PlayerStateLifecycle.resetFocusAndShotTransient(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetRollTransitionFlags(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetSlideState(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetFortressSkillTransient(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetVeritasMelee(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetKineticSwordState(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetThunderHammerState(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetSkillJumpAndFall(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetGunDashTimers(st);
+		if (now >= st.armorDodgeBoostUntil) {
+			GunStateMachine.clearDash(player);
+		}
+		st.shotSeq++;
+		st.state = TkGun.State.IDLE;
+		st.stateStarted = now;
+		st.stateUntil = 0L;
+		broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
+	}
+
+	private static void resetCombatStateForWeaponSwitch(
+			MinecraftServer server, ServerPlayerEntity player, PState st) {
+		long now = player.getWorld().getTime();
+		clearPendingShots(player, st, "切换武器");
+		clearKineticSwordExPulls(st);
+		clearThunderHammerLaunches(st);
+		if (st.skillJumpThrusterFlight || st.slideMeasuring) {
+			finishBackpackSpecialThrust(player, now);
+		}
+		com.tk.gun.state.PlayerStateLifecycle.resetFocusAndShotTransient(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetRollTransitionFlags(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetSlideState(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetFortressSkillTransient(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetVeritasMelee(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetKineticSwordState(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetThunderHammerState(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetSkillJumpAndFall(st);
+		com.tk.gun.state.PlayerStateLifecycle.resetGunDashTimers(st);
+		st.heat = 0.0F;
+		st.overheatUntil = 0L;
 		st.shotIndex = 1;
 		st.shotSeq++;
 		st.lastShotAt = 0L;
@@ -10421,83 +10923,12 @@ public class TkGunServer implements ModInitializer {
 		st.lastSavedAmmo = null;
 		st.lastFocusAmmo = "";
 		GunStateMachine.clearDash(player);
-		st.dashUntil = 0L;
-		st.speedBoostUntil = 0L;
-		st.dashSyncActive = false;
-		st.kineticSwordDodgeBoost = false;
-		st.conditionDodgeWeapon = "";
-		st.kineticSwordRunJump = false;
-		st.kineticSwordMoveInput = false;
-		st.kineticSwordBackwardInput = false;
-		st.kineticSwordAttack = false;
-		st.kineticSwordReturn = false;
-		st.kineticSwordQueued = false;
-		st.kineticSwordDraft = false;
-		st.kineticSwordAccelerationAttack = false;
-		st.kineticSwordSpecial = 0;
-		st.kineticSwordSpecialQueued = 0;
-		st.kineticSwordHitIndex = 0;
-		st.kineticSwordMoveDistance = 0.0D;
-		st.kineticSwordMoveTraveled = 0.0D;
-		st.kineticSwordSprintAttackQueuedUntil = 0L;
-		st.kineticSwordExLanded = false;
-		st.kineticSwordExLaunched = false;
-		st.kineticSwordExApexReached = false;
-		clearKineticSwordExPulls(st);
 		removeKineticSwordExGravity(player);
 		player.setNoGravity(false);
-		st.thunderHammerAttack = false;
-		st.thunderHammerReturn = false;
-		st.thunderHammerQueued = false;
-		st.thunderHammerExHeld = false;
-		st.thunderHammerExQueued = false;
-		st.thunderHammerExHolding = false;
-		st.thunderHammerExAttack = false;
-		st.thunderHammerExReturning = false;
-		st.thunderHammerExImpactStarted = false;
-		st.thunderHammerExFullChargeRelease = false;
-		st.thunderHammerExAimValid = false;
-		st.thunderHammerExAimYaw = 0.0F;
-		st.thunderHammerExStage = 0;
-		st.thunderHammerExSweepHits.clear();
-		clearThunderHammerLaunches(st);
-		st.thunderHammerHitIndex = 0;
-		st.thunderHammerMoveDistance = 0.0D;
-		st.thunderHammerMoveTraveled = 0.0D;
-		st.meleeCombo = 0;
-		st.meleeHitDone = false;
-		st.meleeQueued = false;
-		st.meleeInputHeld = false;
-		st.meleeInputPressedAt = 0L;
-		st.meleeReturning = false;
-		st.meleeDashAttack = false;
-		st.meleeDashMoving = false;
-		st.meleeDashReturn = false;
-		st.meleeReturnToRun = false;
-		st.meleeDashResumeSprint = false;
-		st.meleeDashStunHits.clear();
-		st.meleePlayedSoundCues.clear();
-		st.lastMeleeAt = 0L;
-		st.skillJumpHovering = false;
-		st.skillJumpHoverConsumed = false;
-		st.skillJumpThrusterFlight = false;
-		st.skillJumpAirborne = false;
-		st.skillJumpFalling = false;
-		st.skillJumpResumeSprint = false;
-		st.basicCombatJumpHeld = false;
-		st.skillFallAttackQueued = false;
-		st.skillFallDiveStarted = false;
-		st.skillFallImpactDone = false;
-		st.skillFallHeatEffectStarted = false;
-		st.skillFallExtendedDetection = false;
-		st.skillFallTailPose = false;
-		st.skillFallSlowUntil = 0L;
-		st.skillFallTargetUuid = null;
 		player.stopUsingItem();
 		player.setSprinting(false);
 		player.forwardSpeed = 0.0F;
 		player.sidewaysSpeed = 0.0F;
-		long now = player.getWorld().getTime();
 		st.state = TkGun.State.IDLE;
 		st.stateStarted = now;
 		st.stateUntil = now + 1L;
@@ -10517,17 +10948,8 @@ public class TkGunServer implements ModInitializer {
 			removeGunFromOffhand(player);
 			PState st = state(player);
 			if (!player.isAlive()) {
-				clearKineticSwordExPulls(st);
-				st.thunderHammerExHeld = false;
-				st.thunderHammerExQueued = false;
-				st.thunderHammerExHolding = false;
-				st.thunderHammerExAttack = false;
-				st.thunderHammerExReturning = false;
-				st.thunderHammerExImpactStarted = false;
-				st.thunderHammerExFullChargeRelease = false;
-				st.thunderHammerExStage = 0;
-				st.thunderHammerExSweepHits.clear();
-				clearThunderHammerLaunches(st);
+				cleanupDeadPlayerState(server, player, st);
+				continue;
 			}
 			long now = player.getWorld().getTime();
 			enforceMeleeTurnLimit(player, st);
@@ -10560,6 +10982,10 @@ public class TkGunServer implements ModInitializer {
 				}
 			} else {
 				st.magLoaded = false;
+				if (com.tk.gun.state.PlayerStateLifecycle
+						.hasActiveWeaponCombatState(st)) {
+					resetCombatStateForEmptyHand(server, player, st, now);
+				}
 			}
 			st.heldGunLastTick = holdingGunNow;
 			if (holdingGunNow && st.magLoaded && !st.deployed) {
@@ -10636,7 +11062,7 @@ public class TkGunServer implements ModInitializer {
 			// ⚠️ 阈值不能再用 0.35：冲刺加成 +50% 之后疾跑约 0.42 格/tick，会把"加速疾跑"误判成翻滚
 			// （表现：过热 / Focus_over 动画被突然打断）。见 GunStateMachine#ROLL_DETECT_SPEED。
 			// 冲刺加成窗口（`dashUntil`）里的高速也**不算**翻滚 —— 那本来就是我们自己给的奖励。
-			if ((st.state == TkGun.State.OVERHEAT || st.state == TkGun.State.OVER)
+			if (st.state.isInterruptibleByRoll()
 					&& now >= st.dashUntil
 					&& player.getVelocity().horizontalLength() > GunStateMachine.ROLL_DETECT_SPEED) {
 				interruptForRoll(player, st, "高速位移兜底");
@@ -10706,9 +11132,15 @@ public class TkGunServer implements ModInitializer {
 			tickMelee(player, st, now);
 			tickKineticSwordExPulls(player, st);
 			deflectKineticSwordSpecialProjectiles(player, st);
+			tickSkillJump(player, st, now);
+			tickSkillFallAttack(player, st, now);
 			// 状态自然结束
 			if (st.stateUntil > 0 && now >= st.stateUntil) {
 				TkGun.State ended = st.state;
+				com.tk.gun.state.MeleeSubMode endedMeleeMode =
+						ended == TkGun.State.MELEE
+								? com.tk.gun.state.MeleeSubMode.resolve(st)
+								: com.tk.gun.state.MeleeSubMode.NONE;
 				st.stateUntil = 0;
 				st.state = TkGun.State.IDLE;
 				boolean holding = TkGun.holdingGun(player);
@@ -10716,8 +11148,6 @@ public class TkGunServer implements ModInitializer {
 				if (ended == TkGun.State.AIM_ROLL || ended == TkGun.State.AIM_SLIDE) {
 					st.aimLockUntil = 0;
 				}
-				// 翻滚收尾：站定播放 `roll_to_idle`；已在移动则直接交给 IDLE/run。
-				// 快速专注只能由翻滚 0.38 秒处的组合输入进入，不再经过额外过渡动作。
 				// Overheat final frame chains into the authored Focus_over state.
 				if (ended == TkGun.State.OVERHEAT) {
 					st.overheatUntil = 0;
@@ -10758,73 +11188,78 @@ public class TkGunServer implements ModInitializer {
 					st.heat = 0.0F;
 					broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
 				} else if (ended == TkGun.State.MELEE) {
-					if (st.thunderHammerExReturning) {
-						st.thunderHammerAttack = false;
-						st.thunderHammerReturn = false;
-						st.thunderHammerQueued = false;
-						st.thunderHammerExHolding = false;
-						st.thunderHammerExAttack = false;
-						st.thunderHammerExReturning = false;
-						st.thunderHammerExImpactStarted = false;
-						st.thunderHammerExFullChargeRelease = false;
-						st.thunderHammerExStage = 0;
-						st.thunderHammerExSweepHits.clear();
-						clearThunderHammerLaunches(st);
-						st.meleeReturning = false;
-						st.meleeCombo = 0;
-						st.meleeInputHeld = false;
-						st.meleeInputPressedAt = 0L;
-						broadcast(server, player, TkGun.State.IDLE, 0,
-								st.heat);
-					} else if (st.thunderHammerReturn) {
-						st.thunderHammerAttack = false;
-						st.thunderHammerReturn = false;
-						st.thunderHammerQueued = false;
-						st.meleeCombo = 0;
-						st.thunderHammerHitIndex = 0;
-						st.meleeReturning = false;
-						st.meleeInputHeld = false;
-						st.meleeInputPressedAt = 0L;
-						broadcast(server, player, TkGun.State.IDLE, 0,
-								st.heat);
-					} else if (st.kineticSwordReturn) {
-						st.kineticSwordReturn = false;
-						st.kineticSwordAttack = false;
-						st.kineticSwordQueued = false;
-						st.kineticSwordSpecial = 0;
-						st.kineticSwordSpecialQueued = 0;
-						st.meleeReturning = false;
-						st.meleeInputHeld = false;
-						st.meleeInputPressedAt = 0L;
-						broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
-					} else if (st.meleeDashAttack) {
-						int returnStep = st.meleeCombo;
-						boolean returnToRun = finishDashMelee(player, st);
-						beginMeleeReturn(player, st, returnStep, true, returnToRun);
-					} else if (st.meleeReturning) {
-						st.meleeReturning = false;
-						st.meleeDashReturn = false;
-						st.meleeReturnToRun = false;
-						if (st.meleeQueued) {
-							beginMelee(player, st, now,
-									nextMeleeTap(st.meleeCombo), false);
-						} else {
+					switch (endedMeleeMode) {
+						case THUNDER_HAMMER_EX_RETURN -> {
+							boolean keepExHeld = st.thunderHammerExHeld;
+							boolean keepExQueued = st.thunderHammerExQueued;
+							com.tk.gun.state.PlayerStateLifecycle
+									.resetThunderHammerState(st);
+							st.thunderHammerExHeld = keepExHeld;
+							st.thunderHammerExQueued = keepExQueued;
+							clearThunderHammerLaunches(st);
+							st.meleeReturning = false;
+							st.meleeCombo = 0;
+							st.meleeInputHeld = false;
+							st.meleeInputPressedAt = 0L;
+							broadcast(server, player, TkGun.State.IDLE, 0,
+									st.heat);
+						}
+						case THUNDER_HAMMER_RETURN -> {
+							st.thunderHammerAttack = false;
+							st.thunderHammerReturn = false;
+							st.thunderHammerQueued = false;
+							st.meleeCombo = 0;
+							st.thunderHammerHitIndex = 0;
+							st.meleeReturning = false;
+							st.meleeInputHeld = false;
+							st.meleeInputPressedAt = 0L;
+							broadcast(server, player, TkGun.State.IDLE, 0,
+									st.heat);
+						}
+						case KINETIC_SWORD_RETURN -> {
+							st.kineticSwordReturn = false;
+							st.kineticSwordAttack = false;
+							st.kineticSwordQueued = false;
+							st.kineticSwordSpecial = 0;
+							st.kineticSwordSpecialQueued = 0;
+							st.meleeReturning = false;
 							st.meleeInputHeld = false;
 							st.meleeInputPressedAt = 0L;
 							broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
 						}
-					} else if (st.meleeCombo == 3) {
-						beginMelee(player, st, now, 4, st.meleeInputHeld);
-					} else if (st.meleeCombo == 1 && isMeleeLongPress(st, now)) {
-						TkGun.LOGGER.info("[mechaniciancombat] ATK_1 long press -> ATK_3 hold chain player={}",
-								player.getName().getString());
-						beginMelee(player, st, now, 3, false);
-					} else if (st.meleeCombo == 2 && isMeleeLongPress(st, now)) {
-						beginMelee(player, st, now, 3, false);
-					} else if (st.meleeQueued) {
-						beginMelee(player, st, now, nextMeleeTap(st.meleeCombo), false);
-					} else {
-						beginMeleeReturn(player, st, st.meleeCombo, false, false);
+						case VERITAS_DASH_ATTACK -> {
+							int returnStep = st.meleeCombo;
+							boolean returnToRun = finishDashMelee(player, st);
+							beginMeleeReturn(player, st, returnStep, true, returnToRun);
+						}
+						case VERITAS_RETURN -> {
+							st.meleeReturning = false;
+							st.meleeDashReturn = false;
+							st.meleeReturnToRun = false;
+							if (st.meleeQueued) {
+								beginMelee(player, st, now,
+										nextMeleeTap(st.meleeCombo), false);
+							} else {
+								st.meleeInputHeld = false;
+								st.meleeInputPressedAt = 0L;
+								broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
+							}
+						}
+						default -> {
+							if (st.meleeCombo == 3) {
+								beginMelee(player, st, now, 4, st.meleeInputHeld);
+							} else if (st.meleeCombo == 1 && isMeleeLongPress(st, now)) {
+								TkGun.LOGGER.info("[mechaniciancombat] ATK_1 long press -> ATK_3 hold chain player={}",
+										player.getName().getString());
+								beginMelee(player, st, now, 3, false);
+							} else if (st.meleeCombo == 2 && isMeleeLongPress(st, now)) {
+								beginMelee(player, st, now, 3, false);
+							} else if (st.meleeQueued) {
+								beginMelee(player, st, now, nextMeleeTap(st.meleeCombo), false);
+							} else {
+								beginMeleeReturn(player, st, st.meleeCombo, false, false);
+							}
+						}
 					}
 				} else if (ended == TkGun.State.ROLL) {
 					boolean resumedMovement = st.rollMoveIntent || wantsMove(player);
@@ -10840,6 +11275,8 @@ public class TkGunServer implements ModInitializer {
 						TkGun.LOGGER.info("[mechaniciancombat] 专注翻滚结束 -> focus-roll-run 进入奔跑 玩家={}",
 								player.getName().getString());
 					} else if (holding && isVeritasMainHand(player)) {
+						st.rollStartedFromFocus = false;
+						st.rollQuickFocusEligible = false;
 						if (resumedMovement && now < st.dashUntil) {
 							player.setSprinting(true);
 						}
@@ -10848,6 +11285,8 @@ public class TkGunServer implements ModInitializer {
 						TkGun.LOGGER.info("[mechaniciancombat] 枢德翻滚结束 -> 跳过 roll_to_idle 玩家={}",
 								player.getName().getString());
 					} else if (holding && resumedMovement) {
+						st.rollStartedFromFocus = false;
+						st.rollQuickFocusEligible = false;
 						if (now < st.dashUntil) {
 							player.setSprinting(true);
 						}
@@ -10856,12 +11295,16 @@ public class TkGunServer implements ModInitializer {
 						TkGun.LOGGER.info("[mechaniciancombat] 翻滚结束（检测到移动意图）-> 直接进入加速奔跑 玩家={}",
 								player.getName().getString());
 					} else {
+						st.rollStartedFromFocus = false;
+						st.rollQuickFocusEligible = false;
 						TkGun.LOGGER.info("[mechaniciancombat] 翻滚结束（站定）-> roll_to_idle 玩家={}",
 								player.getName().getString());
 						setState(server, player, TkGun.State.ROLL_TO_IDLE,
 								CombatRollHook.ROLL_TO_IDLE_TICKS);
 					}
 				} else if (ended == TkGun.State.ROLL_TO_IDLE) {
+					st.rollStartedFromFocus = false;
+					st.rollQuickFocusEligible = false;
 					lockAimAfterDodge(st, now);
 					broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
 				} else if (ended == TkGun.State.ROLL_TO_RUN) {
@@ -10872,21 +11315,11 @@ public class TkGunServer implements ModInitializer {
 					}
 					lockAimAfterDodge(st, now);
 					broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
-				} else if (ended == TkGun.State.SLIDE || ended == TkGun.State.SLIDE_READY) {
+				} else if (ended.isSliding()) {
 					lockAimAfterDodge(st, now);
 					broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
 				} else if (st.deployed && holding && st.shotQueue.isEmpty()) {
 					if (ended == TkGun.State.RELOAD || ended == TkGun.State.OVER) {
-						// ⚠️ 2026-10-15 用户报的"换完弹之后不会恢复到架枪状态，直接离开架枪状态"就是这里：
-						//    换弹动画（`reload`）的尾帧是"人侧身、枪端在胸前"，**不是架枪姿势** ——
-						//    以前这里跟打完一发一样直接发 AIM_HOLD（= 客户端 CONTINUE 保持尾帧），
-						//    保持住的自然是那个换弹尾帧。所以换完弹要**显式再举一次枪**：
-						//    播作者的快速起枪 `fast_ready`（0.667 秒），它的尾帧就是架枪定格。
-						//
-						// 退出专注后必须显式重播举枪动画，不能保持 Focus_over 的站姿尾帧。
-						//    进入专注的过门动画 `Focus_over` 的**尾帧也是站姿**（实测 `body.position` 末帧
-						//    = [0,0,0]，而架枪姿势 `fast_ready`/`Focus_ready` 的末帧是 `[0,-8,0]` 蹲着）
-						//    → OVER 结束也必须**显式再举一次枪**，不能直接 AIM_HOLD 保持 Focus_over 的尾针。
 						setState(server, player, TkGun.State.AIM_FAST, TkGun.AIM_TICKS_FAST);
 					} else {
 						// 打完了还架着枪 → **保持**在这一发动画的尾帧（别重播举枪动作）
@@ -10897,15 +11330,9 @@ public class TkGunServer implements ModInitializer {
 				}
 			}
 			tickKineticSwordSprintAttackQueue(player, st, now);
-			// （检视的定时音效/粒子点随旧素材的 `simple` 一起作废：新素材里没有 simple 了，
-			//   INSPECT 现在播作者的 Focus_over_shooting 样品，它自己没有埋音效事件。）
-
 			tickSlideFastFocusInertia(player, st, now);
 			tickSlide(player, st, now);
-			tickSlideReady(player, st, now);
 			tickAimSlow(player, st);
-			tickSkillJump(player, st, now);
-			tickSkillFallAttack(player, st, now);
 			tickLongAirborne(player, st, now);
 		}
 	}
@@ -11741,20 +12168,6 @@ public class TkGunServer implements ModInitializer {
 		playSound(player, TkGun.SND_BOLT, 0.5F, 1.3F);
 	}
 
-	/** 收势结束后恢复 IDLE；若仍处于专注则重新进入快速举枪。 */
-	private static void tickSlideReady(ServerPlayerEntity player, PState st, long now) {
-		if (st.state != TkGun.State.SLIDE_READY || now < st.stateUntil) {
-			return;
-		}
-		st.state = TkGun.State.IDLE;
-		st.stateUntil = 0;
-		// 仅当服务端仍标记为专注时重新举枪；普通滑铲结束直接回 IDLE。
-		if (st.deployed && TkGun.holdingGun(player)) {
-			st.fastAimUntil = now + 60;
-			startAim(player);
-		}
-	}
-
 	/** 举枪时减速（原版只对 BOW/CROSSBOW 这类 useAction 减速，我们自己的物品要手写）。 */
 	private static void tickAimSlow(ServerPlayerEntity player, PState st) {
 		if (!TkGun.holdingGun(player)) {
@@ -12138,33 +12551,15 @@ public class TkGunServer implements ModInitializer {
 		if (SoulAnchorSkillService.isActive(player)) {
 			return;
 		}
+		boolean dashMeleeRecovery = st.state == TkGun.State.MELEE
+				&& st.meleeReturning && st.meleeDashReturn;
+		if (GunStateMachine.blocksDodge(st.state, dashMeleeRecovery,
+				now - st.stateStarted)) {
+			return;
+		}
 		if (st.state == TkGun.State.FORTRESS_SKILL_HIT) {
-			if (now - st.stateStarted < TkGun.FORTRESS_SKILL_HIT_DODGE_TICK) {
-				return;
-			}
 			st.overheatUntil = 0;
 			st.heat = 0.0F;
-		}
-		if (st.state == TkGun.State.FORTRESS_SKILL_LOAD
-				|| st.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-				|| st.state == TkGun.State.FORTRESS_SKILL_GATHER) {
-			return;
-		}
-		// 滑铲/收势不能被 combat_roll 的翻滚事件半路顶掉；滑铲结束后的 1 秒锁由 dodgeBlockUntil 管。
-		if (st.state == TkGun.State.SLIDE || st.state == TkGun.State.SLIDE_READY) {
-			TkGun.LOGGER.info("[mechaniciancombat] 滑铲/收势中 -> 忽略翻滚事件 玩家={}", player.getName().getString());
-			return;
-		}
-		if (st.state == TkGun.State.AIM || st.state == TkGun.State.AIM_FAST
-				|| st.state == TkGun.State.AIM_ROLL || st.state == TkGun.State.AIM_SLIDE) {
-			TkGun.LOGGER.info("[mechaniciancombat] 专注准备/快速专注中 -> 忽略迟到翻滚事件（当前 {}）玩家={}",
-					st.state, player.getName().getString());
-			return;
-		}
-		// 同一次翻滚的重复事件不重新广播/刷新状态。
-		if (st.state == TkGun.State.ROLL || st.state == TkGun.State.ROLL_TO_IDLE
-				|| st.state == TkGun.State.ROLL_TO_RUN) {
-			return;
 		}
 		if (conditionDrivenDodge && st.kineticSwordDodgeBoost
 				&& st.lastDodgeAt != now) {
@@ -12188,16 +12583,10 @@ public class TkGunServer implements ModInitializer {
 		// 滑铲结束后的 1 秒锁同样约束 combat_roll 自己触发的事件。
 		// 过热 / Focus_over 仍允许翻滚打断，避免恢复流程被锁死。
 		if (!conditionDrivenDodge && now < st.dodgeBlockUntil
-				&& st.state != TkGun.State.OVERHEAT
-				&& st.state != TkGun.State.OVER) {
+				&& !st.state.isInterruptibleByRoll()) {
 			TkGun.LOGGER.info("[mechaniciancombat] 翻滚事件：滑铲后冷却中，忽略 玩家={}", player.getName().getString());
 			return;
 		}
-		// **先按"一次闪避"结算**：3 秒 +30% 加速冲刺。
-		// 用户 2026-10-17："将专注状态下进行翻滚和过热状态下的翻滚后给予上文提过的翻滚后获得的相同效果"
-		// —— 也就是三种翻滚（普通 / 专注里 / 过热里）都要拿到同一套冲刺奖励。
-		// 以前这里把过热分支放在前面**直接 return**，那两种翻滚就少了这个奖励。
-		// （连锁闪避冷却里 `onDodgeStarted` 自己会拒绝并给提示，返回 true = 锁着）
 		boolean kineticRewardThisTick = conditionDrivenDodge
 				&& st.kineticSwordDodgeBoost && st.lastDodgeAt == now;
 		boolean rewardAlreadyGranted = kineticRewardThisTick
@@ -12207,10 +12596,7 @@ public class TkGunServer implements ModInitializer {
 		st.rollFallbackAt = 0;
 		boolean locked = rewardAlreadyGranted
 				? false : GunStateMachine.onDodgeStarted(player, st, now, true);
-		// **过热 / Focus_over 里翻滚 = 打断动画 + 清掉缓慢**
-		// （用户 2026-10-17："同时 Overheat 和 Focus_over 状态下输入翻滚将会中断动画并清空缓慢效果"）。
-		// 这两段过门/结算动画本来就不该挡住闪避，所以这里一定打断（即使闪避键在冷却）。
-		if (st.state == TkGun.State.OVERHEAT || st.state == TkGun.State.OVER) {
+		if (st.state.isInterruptibleByRoll()) {
 			interruptForRoll(player, st, "翻滚事件");
 			return;
 		}

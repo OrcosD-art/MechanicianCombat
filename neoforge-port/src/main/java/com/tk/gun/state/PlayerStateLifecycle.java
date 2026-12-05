@@ -1,0 +1,225 @@
+package com.tk.gun.state;
+
+import com.tk.gun.TkGun;
+import com.tk.gun.TkGunServer;
+import net.minecraft.item.ItemStack;
+
+/**
+ * Cohesive lifecycle reset helpers for {@link TkGunServer.PState}.
+ *
+ * <p>Grouping related fields into atomic reset methods prevents partial state
+ * cleanup across weapon switches, sheathing to empty hand, death, disconnect,
+ * and state transitions.
+ */
+public final class PlayerStateLifecycle {
+	private PlayerStateLifecycle() {
+	}
+
+	public static boolean hasActiveWeaponCombatState(TkGunServer.PState st) {
+		if (st == null) {
+			return false;
+		}
+		return st.state != TkGun.State.IDLE
+				|| st.deployed
+				|| st.shotAnimating
+				|| !st.shotQueue.isEmpty()
+				|| st.boltAt > 0L
+				|| st.reloadUntil > 0L
+				|| st.slideMeasuring
+				|| st.slideUntil > 0L
+				|| st.slideFastFocusUntil > 0L
+				|| st.kineticSwordAttack
+				|| st.kineticSwordReturn
+				|| st.kineticSwordDodgeBoost
+				|| st.kineticSwordExLaunched
+				|| !st.kineticSwordExPulls.isEmpty()
+				|| st.thunderHammerAttack
+				|| st.thunderHammerReturn
+				|| st.thunderHammerExHolding
+				|| st.thunderHammerExAttack
+				|| st.thunderHammerExReturning
+				|| !st.thunderHammerExLaunches.isEmpty()
+				|| st.meleeReturning
+				|| st.meleeDashAttack
+				|| st.meleeHoldOver
+				|| st.skillJumpHovering
+				|| st.skillJumpAirborne
+				|| st.skillJumpThrusterFlight
+				|| st.skillFallDiveStarted
+				|| st.airborneIdle
+				|| st.hipAimUsingLast
+				|| st.rollFallbackPending;
+	}
+
+	public static void resetFocusAndShotTransient(TkGunServer.PState st) {
+		st.deployed = false;
+		st.focusShots = 0;
+		st.focusRamp = 0;
+		st.focusWindowUntil = 0L;
+		st.combo = 0;
+		st.comboWindowUntil = 0L;
+		st.pendingShot = false;
+		st.probeShot = false;
+		st.pendingAmmo = ItemStack.EMPTY;
+		st.shotAnimating = false;
+		st.shootAt = 0L;
+		st.shootStartTick = 0L;
+		st.shotReleaseAt = 0L;
+		st.shotCycleAt = 0L;
+		st.boltAt = 0L;
+		st.reloadUntil = 0L;
+		st.reloadClickAt = 0L;
+		st.reloadAuxSoundAt = 0L;
+		st.aimSoundAt = 0L;
+		st.hipAimUsingLast = false;
+		st.hipAimReadyAt = 0L;
+		st.hipAimLowerStartedAt = 0L;
+		st.hipAimLowerUntil = 0L;
+		st.aimLockUntil = 0L;
+		st.fastAimUntil = 0L;
+	}
+
+	public static void resetRollTransitionFlags(TkGunServer.PState st) {
+		st.rollFocusUntil = 0L;
+		st.rollFocusRequested = false;
+		st.rollFocusAt = 0L;
+		st.rollStartedFromFocus = false;
+		st.rollQuickFocusEligible = false;
+		st.rollFallbackPending = false;
+		st.rollFallbackAt = 0L;
+		st.rollInputAccepted = false;
+		st.quickFocusGuardUntil = 0L;
+		st.dodgeFocusQueued = false;
+		st.dodgeFocusQueuedAt = 0L;
+		st.rollMoveIntent = false;
+		st.rollRequestX = 0.0D;
+		st.rollRequestZ = 0.0D;
+		st.rollRequestBackward = false;
+	}
+
+	public static void resetSlideFastFocusInertia(TkGunServer.PState st) {
+		st.slideFastFocusStart = 0L;
+		st.slideFastFocusUntil = 0L;
+		st.slideFastFocusDirX = 0.0D;
+		st.slideFastFocusDirZ = 0.0D;
+		st.slideFastFocusStartSpeed = 0.0D;
+		st.slideFastFocusFadeTicks = 0;
+		st.slideFastFocusTraveled = 0.0D;
+	}
+
+	public static void resetSlideState(TkGunServer.PState st) {
+		st.slideUntil = 0L;
+		st.slideMeasuring = false;
+		st.slideCurrentSpeed = 0.0D;
+		st.slideDistanceMultiplier = 1.0D;
+		st.slideDurationTicks = TkGun.SLIDE_TICKS;
+		st.slideElapsedTicks = 0;
+		st.slideLastProcessedTick = -1L;
+		st.slideBoostApplied = false;
+		resetSlideFastFocusInertia(st);
+	}
+
+	public static void resetFortressSkillTransient(TkGunServer.PState st) {
+		st.fortressSkillLevel = 0;
+		st.fortressSkillFromFocus = false;
+		st.fortressSkillFromSlide = false;
+		st.fortressSkillSlideDirX = 0.0D;
+		st.fortressSkillSlideDirZ = 0.0D;
+		st.fortressSkillSlideSpeed = 0.0D;
+		st.fortressSkillHitDirX = 0.0D;
+		st.fortressSkillHitDirZ = 0.0D;
+		st.fortressSkillSoundMask = 0;
+	}
+
+	public static void resetVeritasMelee(TkGunServer.PState st) {
+		st.meleeCombo = 0;
+		st.meleeHitDone = false;
+		st.meleeQueued = false;
+		st.meleeInputHeld = false;
+		st.meleeInputPressedAt = 0L;
+		st.meleeAtk3MainEnded = false;
+		st.meleeAtk4Empowered = false;
+		st.meleeHoldOver = false;
+		st.meleeHoldOverHits = 0;
+		st.meleeReturning = false;
+		st.meleeDashAttack = false;
+		st.meleeDashMoving = false;
+		st.meleeDashReturn = false;
+		st.meleeReturnToRun = false;
+		st.meleeDashResumeSprint = false;
+		st.meleeDashStunHits.clear();
+		st.meleePlayedSoundCues.clear();
+		st.lastMeleeAt = 0L;
+	}
+
+	public static void resetKineticSwordState(TkGunServer.PState st) {
+		st.kineticSwordDodgeBoost = false;
+		st.conditionDodgeWeapon = "";
+		st.meleeDodgeIdleSince = 0L;
+		st.kineticSwordRunJump = false;
+		st.kineticSwordMoveInput = false;
+		st.kineticSwordBackwardInput = false;
+		st.kineticSwordAttack = false;
+		st.kineticSwordReturn = false;
+		st.kineticSwordQueued = false;
+		st.kineticSwordDraft = false;
+		st.kineticSwordAccelerationAttack = false;
+		st.kineticSwordSpecial = 0;
+		st.kineticSwordSpecialQueued = 0;
+		st.kineticSwordHitIndex = 0;
+		st.kineticSwordMoveDistance = 0.0D;
+		st.kineticSwordMoveTraveled = 0.0D;
+		st.kineticSwordSprintAttackQueuedUntil = 0L;
+		st.kineticSwordExLanded = false;
+		st.kineticSwordExLaunched = false;
+		st.kineticSwordExApexReached = false;
+	}
+
+	public static void resetThunderHammerState(TkGunServer.PState st) {
+		st.thunderHammerAttack = false;
+		st.thunderHammerReturn = false;
+		st.thunderHammerQueued = false;
+		st.thunderHammerExHeld = false;
+		st.thunderHammerExQueued = false;
+		st.thunderHammerExHolding = false;
+		st.thunderHammerExAttack = false;
+		st.thunderHammerExReturning = false;
+		st.thunderHammerExImpactStarted = false;
+		st.thunderHammerExFullChargeRelease = false;
+		st.thunderHammerExAimValid = false;
+		st.thunderHammerExAimYaw = 0.0F;
+		st.thunderHammerExStage = 0;
+		st.thunderHammerHitIndex = 0;
+		st.thunderHammerMoveDistance = 0.0D;
+		st.thunderHammerMoveTraveled = 0.0D;
+		st.thunderHammerExSweepHits.clear();
+	}
+
+	public static void resetSkillJumpAndFall(TkGunServer.PState st) {
+		st.skillJumpHovering = false;
+		st.skillJumpHoverConsumed = false;
+		st.skillJumpThrusterFlight = false;
+		st.skillJumpHoverUntil = 0L;
+		st.skillJumpAirborne = false;
+		st.skillJumpFalling = false;
+		st.skillJumpResumeSprint = false;
+		st.basicCombatJumpHeld = false;
+		st.skillFallAttackQueued = false;
+		st.skillFallDiveStarted = false;
+		st.skillFallImpactDone = false;
+		st.skillFallHeatEffectStarted = false;
+		st.skillFallExtendedDetection = false;
+		st.skillFallTailPose = false;
+		st.skillFallSlowUntil = 0L;
+		st.skillFallTargetUuid = null;
+		st.airborneIdle = false;
+		st.landingRollArmed = false;
+	}
+
+	public static void resetGunDashTimers(TkGunServer.PState st) {
+		st.dashUntil = 0L;
+		st.speedBoostUntil = 0L;
+		st.slideBoostApplied = false;
+		st.dashSyncActive = false;
+	}
+}

@@ -198,5 +198,16 @@
     "message.mechaniciancombat.requires_armor_inventory":  "Carry an undersuit and the complete armor set in your inventory",
     "message.mechaniciancombat.requires_undersuit_slot":  "The Mechanician Undersuit could not be prepared",
     "message.mechaniciancombat.requires_full_armor_set":  "Wear the complete combat armor set first",
-    "message.mechaniciancombat.armor_equip_failed":  "The armor set could not be equipped after the animation"
+    "message.mechaniciancombat.armor_equip_failed":  "The armor set could not be equipped after the animation",
+    "entity.mechaniciancombat.fortress_drop_pod":  "Fortress Destroyer Drop Pod",
+    "item.mechaniciancombat.fortress_dispatch_capsule":  "Fortress Destroyer Dispatch Capsule",
+    "tooltip.mechaniciancombat.fortress_capsule.install":  "Installs below the Summon Antenna (same slot as Golem Dispatch Capsule); sets antenna cooldown to 20 s.",
+    "tooltip.mechaniciancombat.fortress_capsule.summon":  "Calls down an invulnerable drop pod with a landing blast; if you already carry a Fortress Destroyer Gun, it is teleported and re-deployed with all existing data preserved.",
+    "tooltip.mechaniciancombat.fortress_capsule.pickup":  "After landing completes, right-click the drop pod with an empty hand to retrieve the Fortress Destroyer Gun into that slot.",
+    "tooltip.mechaniciancombat.fortress_capsule.bound":  "Bound Fortress Gun: %s",
+    "tooltip.mechaniciancombat.fortress_capsule.unbound":  "Unbound (right-click with a Fortress Destroyer Gun in any inventory to bind)",
+    "tooltip.mechaniciancombat.bowgun.drop_pod_code":  "Drop Pod ID: %s",
+    "message.mechaniciancombat.fortress_capsule.bound":  "Dispatch Capsule bound to Fortress Destroyer Gun [%s]",
+    "message.mechaniciancombat.fortress_capsule.not_bound":  "Fortress Dispatch Capsule is not bound to any Fortress Destroyer Gun",
+    "message.mechaniciancombat.fortress_capsule.gun_missing":  "Bound Fortress Destroyer Gun [%s] not found in inventory"
 }

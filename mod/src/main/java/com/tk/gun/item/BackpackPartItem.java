@@ -2,12 +2,16 @@ package com.tk.gun.item;
 
 import com.tk.gun.TkGunServer;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.inventory.StackReference;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemUsageContext;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.tooltip.TooltipType;
+import net.minecraft.screen.slot.Slot;
 import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
+import net.minecraft.util.ClickType;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import software.bernie.geckolib.animatable.GeoItem;
@@ -27,7 +31,8 @@ public final class BackpackPartItem extends Item implements GeoItem {
 		JUMP_THRUSTER,
 		MISSILE_BOX,
 		BATTLE_BANNER,
-		GOLEM_CAPSULE
+		GOLEM_CAPSULE,
+		FORTRESS_CAPSULE
 	}
 
 	private final Kind kind;
@@ -57,6 +62,46 @@ public final class BackpackPartItem extends Item implements GeoItem {
 	@Override
 	public AnimatableInstanceCache getAnimatableInstanceCache() {
 		return animationCache;
+	}
+
+	@Override
+	public boolean hasGlint(ItemStack stack) {
+		return super.hasGlint(stack)
+				|| (kind == Kind.FORTRESS_CAPSULE
+						&& FortressCapsuleBindingData.hasCapsuleBinding(stack));
+	}
+
+	@Override
+	public boolean onStackClicked(ItemStack stack, Slot slot,
+								  ClickType clickType, PlayerEntity player) {
+		if (kind == Kind.FORTRESS_CAPSULE && clickType == ClickType.RIGHT
+				&& slot != null && slot.hasStack()
+				&& FortressCapsuleBindingData.isFortressGun(slot.getStack())) {
+			if (FortressCapsuleBindingData.bindInContainer(
+					player, stack, slot.getStack())) {
+				slot.markDirty();
+				return true;
+			}
+		}
+		return super.onStackClicked(stack, slot, clickType, player);
+	}
+
+	@Override
+	public boolean onClicked(ItemStack stack, ItemStack otherStack, Slot slot,
+							 ClickType clickType, PlayerEntity player,
+							 StackReference cursorStackReference) {
+		if (kind == Kind.FORTRESS_CAPSULE && clickType == ClickType.RIGHT
+				&& FortressCapsuleBindingData.isFortressGun(otherStack)) {
+			if (FortressCapsuleBindingData.bindInContainer(
+					player, stack, otherStack)) {
+				if (slot != null) {
+					slot.markDirty();
+				}
+				return true;
+			}
+		}
+		return super.onClicked(stack, otherStack, slot, clickType, player,
+				cursorStackReference);
 	}
 
 	@Override
@@ -95,6 +140,23 @@ public final class BackpackPartItem extends Item implements GeoItem {
 					"tooltip.mechaniciancombat.golem_capsule.summon"));
 			tooltip.add(Text.translatable(
 					"tooltip.mechaniciancombat.golem_capsule.creative"));
+		} else if (kind == Kind.FORTRESS_CAPSULE) {
+			if (FortressCapsuleBindingData.hasCapsuleBinding(stack)) {
+				tooltip.add(Text.translatable(
+						"tooltip.mechaniciancombat.fortress_capsule.bound",
+						FortressCapsuleBindingData.capsuleCode(stack))
+						.formatted(Formatting.AQUA));
+			} else {
+				tooltip.add(Text.translatable(
+						"tooltip.mechaniciancombat.fortress_capsule.unbound")
+						.formatted(Formatting.GRAY));
+			}
+			tooltip.add(Text.translatable(
+					"tooltip.mechaniciancombat.fortress_capsule.install"));
+			tooltip.add(Text.translatable(
+					"tooltip.mechaniciancombat.fortress_capsule.summon"));
+			tooltip.add(Text.translatable(
+					"tooltip.mechaniciancombat.fortress_capsule.pickup"));
 		}
 	}
 

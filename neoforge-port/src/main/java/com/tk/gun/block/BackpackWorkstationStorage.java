@@ -64,6 +64,9 @@ public interface BackpackWorkstationStorage {
 			case GOLEM_CAPSULE -> BackpackUpgradeData.hasGolemCapsule(backpack)
 					&& partSlot == storedSlot(
 							BackpackUpgradeData.golemCapsuleSlot(backpack), 3);
+			case FORTRESS_CAPSULE -> BackpackUpgradeData.hasFortressCapsule(backpack)
+					&& partSlot == storedSlot(
+							BackpackUpgradeData.fortressCapsuleSlot(backpack), 3);
 		};
 	}
 

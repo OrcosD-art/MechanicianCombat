@@ -239,6 +239,8 @@ public final class NeoForgeClientBootstrap {
 				com.tk.gun.client.entity.MoltenTridentEntityRenderer::new);
 		event.registerEntityRenderer(com.tk.gun.TkGunServer.MOLTEN_GOLEM,
 				com.tk.gun.client.entity.MoltenGolemEntityRenderer::new);
+		event.registerEntityRenderer(com.tk.gun.TkGunServer.FORTRESS_DROP_POD,
+				com.tk.gun.client.entity.FortressDropPodEntityRenderer::new);
 		event.registerEntityRenderer(com.tk.gun.TkGunServer.WAR_BANNER_ENTITY,
 				com.tk.gun.client.entity.WarBannerEntityRenderer::new);
 		event.registerEntityRenderer(com.tk.gun.TkGunServer.HUNTER_TURRET_ENTITY,

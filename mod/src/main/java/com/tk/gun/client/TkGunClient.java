@@ -904,6 +904,9 @@ public class TkGunClient implements ClientModInitializer {
 				com.tk.gun.TkGunServer.MOLTEN_GOLEM,
 				com.tk.gun.client.entity.MoltenGolemEntityRenderer::new);
 		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+				com.tk.gun.TkGunServer.FORTRESS_DROP_POD,
+				com.tk.gun.client.entity.FortressDropPodEntityRenderer::new);
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
 				com.tk.gun.TkGunServer.WAR_BANNER_ENTITY,
 				com.tk.gun.client.entity.WarBannerEntityRenderer::new);
 		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
