@@ -22,7 +22,8 @@ import java.util.UUID;
 
 /** Upper-body PlayerAnimator clip used while deploying the hunter turret. */
 public final class HunterSpearPlayerAnimation {
-	private static final int LAYER_PRIORITY = 27;
+	/** Above Better Combat (2000) and the gun/sword pose bridge (2100). */
+	private static final int LAYER_PRIORITY = 2102;
 	private static final Identifier CLIP =
 			TkGun.id("hunter_spear_deploy");
 	private static final Map<UUID, ModifierLayer<IAnimation>> LAYERS =

@@ -4,6 +4,8 @@ import com.tk.gun.TkGun;
 import com.tk.gun.TkGunServer;
 import com.tk.gun.TkGunParticles;
 import com.tk.gun.CombatTargeting;
+import com.tk.gun.item.BackpackUpgradeData;
+import com.tk.gun.item.CombatBackpackItem;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
@@ -16,6 +18,7 @@ import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.entity.passive.TameableEntity;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtHelper;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -62,6 +65,7 @@ public final class WarBannerEntity extends Entity implements GeoEntity {
 	private final AnimatableInstanceCache animationCache =
 			GeckoLibUtil.createInstanceCache(this);
 	private UUID ownerUuid;
+	private int lifetimeAge;
 	private boolean expirationHandled;
 
 	public WarBannerEntity(EntityType<? extends WarBannerEntity> type, World world) {
@@ -76,6 +80,10 @@ public final class WarBannerEntity extends Entity implements GeoEntity {
 
 	public UUID getOwnerUuid() {
 		return ownerUuid;
+	}
+
+	public int remainingLifetimeTicks() {
+		return Math.max(0, LIFETIME_TICKS - lifetimeAge);
 	}
 
 	public void setVisualYaw(float yaw) {
@@ -98,16 +106,23 @@ public final class WarBannerEntity extends Entity implements GeoEntity {
 		if (getWorld().isClient()) {
 			return;
 		}
+		lifetimeAge++;
+		if (ownerKeepsBannerActive()
+				&& lifetimeAge > CLOSE_TICKS + OPEN_TICKS) {
+			// Spending time inside the active aura suspends, rather than resets,
+			// the remaining lifetime.
+			lifetimeAge = CLOSE_TICKS + OPEN_TICKS;
+		}
 		if (getWorld() instanceof ServerWorld world
 				&& age >= CLOSE_TICKS + OPEN_TICKS
-				&& age < LIFETIME_TICKS - SPARK_MAX_AGE_TICKS
+				&& lifetimeAge < LIFETIME_TICKS - SPARK_MAX_AGE_TICKS
 				&& age % SPARK_INTERVAL_TICKS == 0) {
 			spawnAuraSparks(world);
 		}
 		if (age % 5 == 0) {
 			applyAura();
 		}
-		if (age >= LIFETIME_TICKS && !expirationHandled) {
+		if (lifetimeAge >= LIFETIME_TICKS && !expirationHandled) {
 			expirationHandled = true;
 			TkGunServer.onWarBannerExpired(this);
 			discard();
@@ -134,7 +149,7 @@ public final class WarBannerEntity extends Entity implements GeoEntity {
 		if (!(getWorld() instanceof ServerWorld world)) {
 			return;
 		}
-		int remaining = Math.max(1, LIFETIME_TICKS - age);
+		int remaining = Math.max(1, LIFETIME_TICKS - lifetimeAge);
 		for (LivingEntity target : world.getEntitiesByClass(
 				LivingEntity.class,
 				getBoundingBox().expand(AURA_RADIUS),
@@ -186,6 +201,26 @@ public final class WarBannerEntity extends Entity implements GeoEntity {
 		return player != null && player.isAlive() ? player : null;
 	}
 
+	public boolean isOwnerAuraActive() {
+		return ownerKeepsBannerActive();
+	}
+
+	private boolean ownerKeepsBannerActive() {
+		PlayerEntity owner = owner();
+		if (owner == null) {
+			return false;
+		}
+		ItemStack backpack = CombatBackpackItem.equippedStack(owner);
+		if (!BackpackUpgradeData.canUseLauncher(backpack)
+				|| BackpackUpgradeData.launcherType(backpack)
+						!= BackpackUpgradeData.LauncherType.BATTLE_BANNER) {
+			return false;
+		}
+		Vec3d center = new Vec3d(getX(), getY() + LOCATOR_HEIGHT, getZ());
+		return owner.getPos().squaredDistanceTo(center)
+				<= AURA_RADIUS * AURA_RADIUS;
+	}
+
 	@Override
 	public boolean damage(DamageSource source, float amount) {
 		return false;
@@ -222,6 +257,8 @@ public final class WarBannerEntity extends Entity implements GeoEntity {
 		ownerUuid = nbt.contains("Owner")
 				? NbtHelper.toUuid(nbt.get("Owner")) : null;
 		age = nbt.getInt("BannerAge");
+		lifetimeAge = nbt.contains("BannerLifetimeAge")
+				? nbt.getInt("BannerLifetimeAge") : age;
 		if (nbt.contains("BannerYaw")) {
 			setVisualYaw(nbt.getFloat("BannerYaw"));
 		}
@@ -234,6 +271,7 @@ public final class WarBannerEntity extends Entity implements GeoEntity {
 			nbt.put("Owner", NbtHelper.fromUuid(ownerUuid));
 		}
 		nbt.putInt("BannerAge", age);
+		nbt.putInt("BannerLifetimeAge", lifetimeAge);
 		nbt.putFloat("BannerYaw", visualYaw());
 	}
 

@@ -38,7 +38,8 @@ public abstract class CreativeBackpackAmmoServerMixin {
 		ItemStack stack = packet.stack();
 		boolean valid = stack.isEmpty()
 				|| (stack.isItemEnabled(player.getWorld().getEnabledFeatures())
-				&& stack.getCount() <= stack.getMaxCount()
+				&& stack.getCount()
+						<= BackpackAmmoData.maxStoredCount(player, stack)
 				&& BackpackAmmoData.storageAccepts(player, stack));
 		if (valid) {
 			slot.setStack(stack.copy());

@@ -8,6 +8,8 @@ import net.minecraft.client.render.LightmapTextureManager;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.particle.SimpleParticleType;
 
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * 机械师素材里那两张"竖条翻页"粒子：**按寿命逐帧播**（`setSpriteForAge`）。
  *
@@ -21,7 +23,10 @@ public class EnergyParticle extends SpriteBillboardParticle {
 	private final boolean fade;
 	private int attachedPlayerId = -1;
 	private String attachedLocator = "aim";
+	private int attachedClearGeneration;
 	private static volatile SpriteProvider activeProvider;
+	private static final ConcurrentHashMap<Integer, Integer>
+			CLEAR_GENERATIONS = new ConcurrentHashMap<>();
 
 	protected EnergyParticle(ClientWorld world, double x, double y, double z,
 							 SpriteProvider provider, int maxAge, float scale, boolean fade) {
@@ -40,16 +45,8 @@ public class EnergyParticle extends SpriteBillboardParticle {
 
 	@Override
 	public void tick() {
-		if (attachedPlayerId >= 0) {
-			net.minecraft.util.math.Vec3d locator =
-					"aim".equals(attachedLocator)
-							? com.tk.gun.client.rig.BowgunRigRenderer
-									.aimPosition(attachedPlayerId)
-							: com.tk.gun.client.rig.BowgunRigRenderer
-									.locatorPosition(attachedPlayerId);
-			if (locator != null) {
-				setPos(locator.x, locator.y, locator.z);
-			}
+		if (!updateAttachedPosition()) {
+			return;
 		}
 		super.tick();
 		this.setSpriteForAge(this.provider);      // 逐帧翻页（寿命归一化）
@@ -57,6 +54,34 @@ public class EnergyParticle extends SpriteBillboardParticle {
 			float life = (float) this.age / (float) this.maxAge;
 			this.setAlpha(Math.max(0.0F, 1.0F - life * life));
 		}
+	}
+
+	@Override
+	public void buildGeometry(net.minecraft.client.render.VertexConsumer vertexConsumer,
+			net.minecraft.client.render.Camera camera, float tickDelta) {
+		if (!updateAttachedPosition()) {
+			return;
+		}
+		super.buildGeometry(vertexConsumer, camera, tickDelta);
+	}
+
+	private boolean updateAttachedPosition() {
+		if (attachedPlayerId < 0) {
+			return true;
+		}
+		if (CLEAR_GENERATIONS.getOrDefault(attachedPlayerId, 0)
+				!= attachedClearGeneration) {
+			markDead();
+			return false;
+		}
+		net.minecraft.util.math.Vec3d locator =
+				com.tk.gun.client.rig.BowgunRigRenderer
+						.authoredEffectPosition(attachedPlayerId,
+								attachedLocator);
+		if (locator != null) {
+			setPos(locator.x, locator.y, locator.z);
+		}
+		return true;
 	}
 
 	@Override
@@ -87,6 +112,13 @@ public class EnergyParticle extends SpriteBillboardParticle {
 	public static boolean spawnAttached(net.minecraft.entity.Entity player,
 										net.minecraft.util.math.Vec3d position,
 										String locator) {
+		return spawnAttached(player, position, locator, 1.25F);
+	}
+
+	/** Spawn a size-calibrated convergence effect for a specific weapon. */
+	public static boolean spawnAttached(net.minecraft.entity.Entity player,
+										net.minecraft.util.math.Vec3d position,
+										String locator, float scale) {
 		net.minecraft.client.MinecraftClient client =
 				net.minecraft.client.MinecraftClient.getInstance();
 		SpriteProvider provider = activeProvider;
@@ -95,11 +127,21 @@ public class EnergyParticle extends SpriteBillboardParticle {
 			return false;
 		}
 		EnergyParticle particle = new EnergyParticle(client.world,
-				position.x, position.y, position.z, provider, 10, 1.25F, true);
+				position.x, position.y, position.z, provider, 10, scale, true);
 		particle.attachedPlayerId = player.getId();
 		particle.attachedLocator = locator == null ? "locator" : locator;
+		particle.attachedClearGeneration =
+				CLEAR_GENERATIONS.getOrDefault(player.getId(), 0);
 		client.particleManager.addParticle(particle);
 		return true;
+	}
+
+	public static void clearAttached(int playerId) {
+		CLEAR_GENERATIONS.merge(playerId, 1, Integer::sum);
+	}
+
+	public static void clearAllAttached() {
+		CLEAR_GENERATIONS.clear();
 	}
 
 	/** 命中：大一圈、带淡出。 */

@@ -55,7 +55,8 @@ public final class CombatBackpackRigLayer extends GeoRenderLayer<BowgunRig> {
 		try {
 			// Final holding-state attachment offset.
 			matrices.translate(0.0D, 0.68D, 0.0D);
-			CombatBackpackGeoRenderer.getRig().renderAttached(
+			CombatBackpackGeoRenderer.getRig(
+					CombatBackpackGeoRenderer.usesBannerBackpack(stack)).renderAttached(
 					stack, player, matrices, consumers, light, tickDelta);
 		} finally {
 			matrices.pop();

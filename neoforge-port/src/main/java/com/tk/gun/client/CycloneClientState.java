@@ -18,7 +18,8 @@ public final class CycloneClientState {
 	private static final Map<Integer, Effect> EFFECTS = new HashMap<>();
 
 	public record Effect(int entityId, String ownerAnimation,
-						 long startedAt, Vec3d position) {
+						 long startedAt, Vec3d position,
+						 boolean followsOwner) {
 		public int age(long now) {
 			return (int) Math.max(0L, now - startedAt);
 		}
@@ -29,12 +30,23 @@ public final class CycloneClientState {
 
 	public static boolean spawn(Entity entity, Vec3d position,
 			String ownerAnimation) {
+		return spawn(entity, position, ownerAnimation, true);
+	}
+
+	public static boolean spawnFixed(Entity entity, Vec3d position,
+			String ownerAnimation) {
+		return spawn(entity, position, ownerAnimation, false);
+	}
+
+	private static boolean spawn(Entity entity, Vec3d position,
+			String ownerAnimation, boolean followsOwner) {
 		MinecraftClient client = MinecraftClient.getInstance();
 		if (entity == null || position == null || client.world == null) {
 			return false;
 		}
 		EFFECTS.put(entity.getId(), new Effect(entity.getId(),
-				ownerAnimation, client.world.getTime(), position));
+				ownerAnimation, client.world.getTime(), position,
+				followsOwner));
 		return true;
 	}
 
@@ -46,11 +58,15 @@ public final class CycloneClientState {
 		EFFECTS.entrySet().removeIf(entry ->
 				entry.getValue().age(now) >= LIFETIME_TICKS);
 		for (Map.Entry<Integer, Effect> entry : EFFECTS.entrySet()) {
+			if (!entry.getValue().followsOwner()) {
+				continue;
+			}
 			Vec3d position = BowgunRigRenderer.e1Position(entry.getKey());
 			if (position != null) {
 				Effect effect = entry.getValue();
 				entry.setValue(new Effect(effect.entityId(),
-						effect.ownerAnimation(), effect.startedAt(), position));
+						effect.ownerAnimation(), effect.startedAt(), position,
+						true));
 			}
 		}
 	}

@@ -15,12 +15,21 @@ final class WeaponControlTooltips {
 				"tooltip.mechaniciancombat.controls.header")
 				.formatted(Formatting.GOLD));
 		boolean kineticSword = definition.id().equals(TkGun.id("kinetic_sword"));
-		add(tooltip, "key.attack", kineticSword
+		boolean thunderHammer =
+				definition.id().equals(TkGun.id("thunder_hammer"));
+		add(tooltip, "key.attack", kineticSword || thunderHammer
 				? "tooltip.mechaniciancombat.controls.attack_melee"
 				: "tooltip.mechaniciancombat.controls.fire");
-		add(tooltip, "key.use", kineticSword
-				? "tooltip.mechaniciancombat.controls.special_melee"
-				: "tooltip.mechaniciancombat.controls.aim");
+		if (kineticSword) {
+			add(tooltip, "key.use",
+					"tooltip.mechaniciancombat.controls.special_melee");
+		} else if (thunderHammer) {
+			add(tooltip, "key.use",
+					"tooltip.mechaniciancombat.controls.hammer_ex");
+		} else if (!definition.meleeOnly()) {
+			add(tooltip, "key.use",
+					"tooltip.mechaniciancombat.controls.aim");
+		}
 		if (!definition.meleeOnly()) {
 			add(tooltip, "key.sneak",
 					"tooltip.mechaniciancombat.controls.focus");
@@ -29,7 +38,7 @@ final class WeaponControlTooltips {
 		}
 		if (definition.id().equals(TkGun.id("abyssal_ancient_cannon"))
 				|| definition.id().equals(TkGun.id("bowgun"))
-				|| kineticSword) {
+				|| kineticSword || thunderHammer) {
 			add(tooltip, "key.jump",
 					"tooltip.mechaniciancombat.controls.skill_jump");
 		}

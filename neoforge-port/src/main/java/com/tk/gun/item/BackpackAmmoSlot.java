@@ -36,6 +36,6 @@ public final class BackpackAmmoSlot extends Slot {
 
 	@Override
 	public int getMaxItemCount(ItemStack stack) {
-		return stack == null ? 0 : stack.getMaxCount();
+		return BackpackAmmoData.maxStoredCount(owner, stack);
 	}
 }

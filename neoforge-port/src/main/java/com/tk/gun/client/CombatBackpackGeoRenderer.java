@@ -42,8 +42,11 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 	/** Base geometry uses a 48x48 atlas; each animated flame frame is 16x16. */
 	private static final float FLAME_UV_SCALE = 3.0F;
 	private static CombatBackpackGeoRenderer accessoryInstance;
+	private static CombatBackpackGeoRenderer bannerAccessoryInstance;
 	private static CombatBackpackGeoRenderer rigInstance;
+	private static CombatBackpackGeoRenderer bannerRigInstance;
 	private static CombatBackpackGeoRenderer previewInstance;
+	private static CombatBackpackGeoRenderer bannerPreviewInstance;
 	private static final java.util.Map<Integer, Vec3d> FRONT_POSITIONS = new java.util.HashMap<>();
 	private static final java.util.Map<Integer, Vec3d> FRONT_LOCAL_OFFSETS = new java.util.HashMap<>();
 	private static final java.util.Map<Integer, Long> FRONT_SAMPLE_TICKS = new java.util.HashMap<>();
@@ -87,6 +90,17 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 	}
 
 	public static CombatBackpackGeoRenderer getAccessory() {
+		return getAccessory(false);
+	}
+
+	public static CombatBackpackGeoRenderer getAccessory(boolean banner) {
+		if (banner) {
+			if (bannerAccessoryInstance == null) {
+				bannerAccessoryInstance = new CombatBackpackGeoRenderer(
+						new CombatBackpackGeoModel(true));
+			}
+			return bannerAccessoryInstance;
+		}
 		if (accessoryInstance == null) {
 			accessoryInstance = new CombatBackpackGeoRenderer(new CombatBackpackGeoModel());
 		}
@@ -94,6 +108,17 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 	}
 
 	public static CombatBackpackGeoRenderer getRig() {
+		return getRig(false);
+	}
+
+	public static CombatBackpackGeoRenderer getRig(boolean banner) {
+		if (banner) {
+			if (bannerRigInstance == null) {
+				bannerRigInstance = new CombatBackpackGeoRenderer(
+						new CombatBackpackRigGeoModel(true));
+			}
+			return bannerRigInstance;
+		}
 		if (rigInstance == null) {
 			rigInstance = new CombatBackpackGeoRenderer(new CombatBackpackRigGeoModel());
 		}
@@ -101,10 +126,27 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 	}
 
 	public static CombatBackpackGeoRenderer getPreview() {
+		return getPreview(false);
+	}
+
+	public static CombatBackpackGeoRenderer getPreview(boolean banner) {
+		if (banner) {
+			if (bannerPreviewInstance == null) {
+				bannerPreviewInstance = new CombatBackpackGeoRenderer(
+						new CombatBackpackGeoModel(true));
+			}
+			return bannerPreviewInstance;
+		}
 		if (previewInstance == null) {
 			previewInstance = new CombatBackpackGeoRenderer(new CombatBackpackGeoModel());
 		}
 		return previewInstance;
+	}
+
+	public static boolean usesBannerBackpack(ItemStack stack) {
+		return BackpackUpgradeData.canUseLauncher(stack)
+				&& BackpackUpgradeData.launcherType(stack)
+						== BackpackUpgradeData.LauncherType.BATTLE_BANNER;
 	}
 
 	public static void clearPoseDiagnostics() {
@@ -153,6 +195,9 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 		this.attachedCoreInstalled = BackpackUpgradeData.hasCore(stack);
 		this.attachedMissileBox = BackpackUpgradeData.canUseMissileBox(stack);
 		CombatBackpackAnimation.beginModificationPreview();
+		if (usesBannerBackpack(stack)) {
+			CombatBackpackAnimation.setManualJumpRendering(true);
+		}
 		try {
 			super.renderByItem(stack, ModelTransformationMode.GUI,
 					matrices, consumers, light, overlay);
@@ -177,12 +222,16 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 		this.currentItemStack = stack;
 		BackpackUpgradeData.LauncherType syncedType =
 				CombatBackpackClientState.launcherType(entity.getId());
-		this.attachedLauncherType = syncedType
+		BackpackUpgradeData.LauncherType installedType =
+				BackpackUpgradeData.canUseLauncher(stack)
+						? BackpackUpgradeData.launcherType(stack)
+						: BackpackUpgradeData.LauncherType.NONE;
+		// The equipped stack is authoritative. Keeping a previous backpack's
+		// synced launcher type here made a normal backpack inherit the War
+		// Banner B-bone hide animation after switching equipment.
+		this.attachedLauncherType = installedType
 						!= BackpackUpgradeData.LauncherType.NONE
-				? syncedType
-				: (BackpackUpgradeData.canUseLauncher(stack)
-				? BackpackUpgradeData.launcherType(stack)
-				: BackpackUpgradeData.LauncherType.NONE);
+				? installedType : syncedType;
 		this.attachedJumpThruster = this.attachedLauncherType
 				== BackpackUpgradeData.LauncherType.JUMP_THRUSTER;
 		this.attachedCoreInstalled = BackpackUpgradeData.hasCore(stack);
@@ -391,9 +440,27 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 		if (currentEntity != null) {
 			double seconds = CombatBackpackClientState.animationAgeTicks(
 					currentEntity.getId(), tickDelta) / 20.0D;
+			CombatBackpackAnimation.Phase posePhase =
+					CombatBackpackAnimation.phase(currentEntity.getId());
+			if (!battleBanner && isBannerPhase(posePhase)) {
+				// A stale war-banner phase must never hide the base backpack flap
+				// on another launcher or on a backpack with no launcher.
+				posePhase = CombatBackpackAnimation.Phase.READY;
+			}
 			CombatBackpackPoseAnimation.apply(bone,
-					CombatBackpackAnimation.phase(currentEntity.getId()), seconds,
+					posePhase, seconds,
 					jumpThruster);
+			if ("B".equals(bone.getName())) {
+				// Do not carry the banner's scale-0 flap pose into another state.
+				// Active banner visibility is represented by hidden, not scale.
+				boolean hideBannerFlap = battleBanner
+						&& CombatBackpackAnimation.phase(currentEntity.getId())
+								== CombatBackpackAnimation.Phase.BANNER_AIM;
+				bone.setScaleX(1.0F);
+				bone.setScaleY(1.0F);
+				bone.setScaleZ(1.0F);
+				bone.setHidden(hideBannerFlap);
+			}
 			if (attachedMissileBox) {
 				CombatBackpackPoseAnimation.applyMissileOverlay(bone,
 						CombatBackpackAnimation.missilePhase(
@@ -469,6 +536,13 @@ public final class CombatBackpackGeoRenderer extends GeoItemRenderer<CombatBackp
 						currentEntity.getWorld().getTime());
 			}
 		}
+	}
+
+	private static boolean isBannerPhase(
+			CombatBackpackAnimation.Phase phase) {
+		return phase == CombatBackpackAnimation.Phase.BANNER_READY
+				|| phase == CombatBackpackAnimation.Phase.BANNER_AIM
+				|| phase == CombatBackpackAnimation.Phase.BANNER_CD;
 	}
 
 	@Override

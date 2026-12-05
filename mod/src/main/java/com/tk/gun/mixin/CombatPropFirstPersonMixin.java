@@ -22,7 +22,7 @@ public abstract class CombatPropFirstPersonMixin {
 	private void mechaniciancombat$renderCombatPropFpa(float tickDelta,
 			MatrixStack matrices, VertexConsumerProvider.Immediate consumers,
 			ClientPlayerEntity player, int light, CallbackInfo ci) {
-		if (TkGun.isKineticSword(player)) {
+		if (TkGun.isBasicCombatWeapon(player)) {
 			return;
 		}
 		int id = player.getId();

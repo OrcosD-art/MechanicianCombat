@@ -53,12 +53,12 @@ public final class KineticSwordFirstPersonState {
 							? TkGun.kineticSwordSpecialAnimation(
 									gun.kineticSwordSpecial)
 							: "GS_ATK_" + step;
-		} else if (!player.isOnGround()) {
-			name = GunClientState.kineticSwordJumpAnimation(id,
-					gun != null && gun.kineticSwordRunJump);
 		} else if (gun != null && gun.state == TkGun.State.IDLE
 				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil) {
 			name = "fall_back-idle";
+		} else if (!player.isOnGround()) {
+			name = GunClientState.kineticSwordJumpAnimation(id,
+					gun != null && gun.kineticSwordRunJump);
 		} else {
 			String walk = TkGunClient.walkAnimation(id);
 			boolean moving = TkGunClient.isMoving(id)

@@ -8,6 +8,7 @@ import net.minecraft.entity.LivingEntity;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvent;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Vec3d;
 
 import java.util.List;
@@ -63,6 +64,37 @@ public final class MeleeImpactService {
 	public static void apply(ServerPlayerEntity attacker,
 			List<Entity> targets, Vec3d forward, int baseTicks,
 			boolean critical, boolean cameraShake) {
+		apply(attacker, targets, forward, baseTicks, critical, cameraShake,
+				true);
+	}
+
+	public static void apply(ServerPlayerEntity attacker,
+			List<Entity> targets, Vec3d forward, int baseTicks,
+			boolean critical, boolean cameraShake, boolean applyKnockback) {
+		apply(attacker, targets, forward, baseTicks, critical, cameraShake,
+				applyKnockback, TkGun.SND_MELEE_HIT, 2.0F, 2.0F);
+	}
+
+	public static void apply(ServerPlayerEntity attacker,
+			List<Entity> targets, Vec3d forward, int baseTicks,
+			boolean critical, boolean cameraShake, boolean applyKnockback,
+			Identifier impactSound, float impactVolume, float impactPitch) {
+		applyInternal(attacker, targets, forward, baseTicks, critical,
+				cameraShake, applyKnockback, impactSound, impactVolume,
+				impactPitch, true);
+	}
+
+	public static void applyThunderHammer(ServerPlayerEntity attacker,
+			List<Entity> targets, Vec3d forward, int baseTicks) {
+		applyInternal(attacker, targets, forward, baseTicks, false, false,
+				true, TkGun.SND_HAMMER_HIT, 1.75F, 1.0F, false);
+	}
+
+	private static void applyInternal(ServerPlayerEntity attacker,
+			List<Entity> targets, Vec3d forward, int baseTicks,
+			boolean critical, boolean cameraShake, boolean applyKnockback,
+			Identifier impactSound, float impactVolume, float impactPitch,
+			boolean slashHitEffects) {
 		if (attacker.getServer() == null || targets == null
 				|| targets.isEmpty()) {
 			return;
@@ -81,8 +113,10 @@ public final class MeleeImpactService {
 		for (int index = 0; index < targets.size(); index++) {
 			Entity target = targets.get(index);
 			targetIds[index] = target.getId();
-			effectIds[index] = attacker.getRandom().nextInt(
-					TkGunParticles.MELEE_HIT_EFFECTS.length);
+			effectIds[index] = slashHitEffects
+					? attacker.getRandom().nextInt(
+							TkGunParticles.MELEE_HIT_EFFECTS.length)
+					: -1;
 			Vec3d center = target.getBoundingBox().getCenter();
 			Vec3d outward = attacker.getEyePos().subtract(center);
 			outward = new Vec3d(outward.x, 0.0D, outward.z);
@@ -98,12 +132,22 @@ public final class MeleeImpactService {
 					center.z + outward.z * surfaceOffset);
 			if (!impactSoundPlayed) {
 				impactSoundPlayed = true;
-				attacker.getServerWorld().playSound(null, impactPos.x,
+				boolean hammerHit = TkGun.SND_HAMMER_HIT.equals(impactSound);
+				attacker.getServerWorld().playSound(
+						hammerHit ? attacker : null, impactPos.x,
 						impactPos.y, impactPos.z,
-						SoundEvent.of(TkGun.SND_MELEE_HIT),
-						SoundCategory.MASTER, 2.0F, 2.0F);
+						SoundEvent.of(impactSound),
+						hammerHit ? SoundCategory.MASTER
+								: SoundCategory.PLAYERS,
+						impactVolume, impactPitch);
+				if (hammerHit) {
+					attacker.getServerWorld().playSound(null,
+							attacker.getX(), attacker.getY(), attacker.getZ(),
+							SoundEvent.of(impactSound),
+							SoundCategory.MASTER, 1.0F, impactPitch);
+				}
 			}
-			if (target instanceof LivingEntity living) {
+			if (applyKnockback && target instanceof LivingEntity living) {
 				// LivingEntity#takeKnockback subtracts this vector, so pass the
 				// negative attack direction to push the target forward once.
 				living.takeKnockback(KNOCKBACK_STRENGTH,

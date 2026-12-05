@@ -1,0 +1,198 @@
+package com.tk.gun.client;
+
+import com.tk.gun.TkGun;
+import com.tk.gun.TkGunParticles;
+import com.tk.gun.client.rig.BowgunRigRenderer;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.particle.ParticleUtil;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.RaycastContext;
+
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Player-scoped bridge from authored Hammer particle keyframes to client
+ * effects. The deduplication entry is keyed by the owning player's UUID so
+ * other players' rigs can never consume or replace this state.
+ */
+public final class ThunderHammerParticleEvents {
+	private record LastEvent(long worldTick, String effect, String locator) {
+	}
+
+	private static final Map<UUID, LastEvent> LAST_EVENTS =
+			new ConcurrentHashMap<>();
+	private static final Map<UUID, Long> LAST_GROUND_DUST =
+			new ConcurrentHashMap<>();
+	private static final long GROUND_DUST_REPEAT_TICKS = 2L;
+
+	public static boolean play(PlayerEntity player, String effect,
+			String locator) {
+		String key = effect == null ? "" : effect.trim();
+		if (player == null || player.getWorld() == null
+				|| !TkGun.isThunderHammer(player)) {
+			return false;
+		}
+		String marker = locator == null || locator.isBlank()
+				? "effects" : locator.trim();
+		if (!"thunder".equals(key)
+				&& !"thunder_big".equals(key)
+				&& !"energy_converge".equals(key)
+				&& !"energy_converge_2".equals(key)
+				&& !"energy_xplo".equals(key)
+				&& !"skill_spark".equals(key)) {
+			return false;
+		}
+		long now = player.getWorld().getTime();
+		LastEvent previous = LAST_EVENTS.get(player.getUuid());
+		if (previous != null && previous.worldTick() == now
+				&& previous.effect().equals(key)
+				&& previous.locator().equals(marker)) {
+			return true;
+		}
+		LAST_EVENTS.put(player.getUuid(), new LastEvent(now, key, marker));
+		Vec3d position = resolvePosition(player, key, marker);
+		switch (key) {
+			case "thunder" ->
+					player.getWorld().addParticle(
+							TkGunParticles.THUNDER,
+							position.x, position.y, position.z,
+							0.0D, 0.0D, 0.0D);
+			case "thunder_big" -> {
+				boolean chargeLocator = "EFFECT_1".equals(marker)
+						|| "EFFECT_2".equals(marker);
+				player.getWorld().addParticle(
+						chargeLocator
+								? TkGunParticles.THUNDER_BIG_CHARGE
+								: TkGunParticles.THUNDER_BIG,
+						position.x, position.y, position.z,
+						0.0D, 0.0D, 0.0D);
+				// Stage 3/4 uses one authored ground impact, independent of
+				// entities struck while the launched targets travel.
+				if (!chargeLocator
+						&& claimGroundDust(player, now)
+						&& player.getWorld() instanceof ClientWorld world) {
+					RoundAttackClientState.spawnFixed(player, position,
+							"GH-EX_ATK_stage3/4");
+					ParticleUtil.spawnSmashAttackParticles(world,
+							groundBlockPos(world, position), 750);
+				}
+			}
+			case "energy_converge" -> {
+				if (!EnergyParticle.spawnAttached(
+						player, position, marker, 1.0F)) {
+					player.getWorld().addParticle(
+							TkGunParticles.ENERGY_CONVERGE,
+							position.x, position.y, position.z,
+							0.0D, 0.0D, 0.0D);
+				}
+			}
+			case "energy_converge_2" -> {
+				if (!GolemEnergyParticle.spawnAttachedToPlayer(
+						player, position, marker, 1.0F)) {
+					player.getWorld().addParticle(
+							TkGunParticles.GOLEM_ENERGY_CONVERGE_2,
+							position.x, position.y, position.z,
+							player.getId(), 1.0D, 0.0D);
+				}
+			}
+			case "energy_xplo" -> player.getWorld().addParticle(
+					TkGunParticles.ENERGY_XPLO,
+					position.x, position.y, position.z,
+					0.0D, 0.0D, 0.0D);
+			case "skill_spark" -> {
+				if (!SkillSparkParticle.spawnAttached(player, position,
+						marker, ThunderHammerFirstPersonState
+								.animationName())) {
+					player.getWorld().addParticle(
+							TkGunParticles.SKILL_SPARK,
+							position.x, position.y, position.z,
+							0.0D, 0.0D, 0.0D);
+				}
+			}
+			default -> {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	public static void clear() {
+		LAST_EVENTS.clear();
+		LAST_GROUND_DUST.clear();
+		EnergyParticle.clearAllAttached();
+		GolemEnergyParticle.clearAllAttached();
+	}
+
+	/** Stops every converge particle currently attached to this player. */
+	public static void clearConverge(PlayerEntity player) {
+		if (player == null) {
+			return;
+		}
+		EnergyParticle.clearAttached(player.getId());
+		GolemEnergyParticle.clearAttached(player.getId());
+		LAST_EVENTS.remove(player.getUuid());
+		LAST_GROUND_DUST.remove(player.getUuid());
+	}
+
+	/**
+	 * First-person and third-person render paths can observe the same authored
+	 * keyframe one tick apart. Keep the world impact single-shot per attack
+	 * while still allowing the next stage, roughly one second later.
+	 */
+	private static boolean claimGroundDust(PlayerEntity player, long now) {
+		Long previous = LAST_GROUND_DUST.put(player.getUuid(), now);
+		return previous == null
+				|| now - previous > GROUND_DUST_REPEAT_TICKS;
+	}
+
+	/**
+	 * A raycast hit lies exactly on a collision surface. Flooring it directly
+	 * commonly selects the air block above the ground, whose DUST_PILLAR has
+	 * no visible block texture. Step just below the surface and fall back one
+	 * block if the selected position is still air.
+	 */
+	private static BlockPos groundBlockPos(ClientWorld world,
+			Vec3d position) {
+		BlockPos pos = BlockPos.ofFloored(position.x,
+				position.y - 0.01D, position.z);
+		return world.getBlockState(pos).isAir() ? pos.down() : pos;
+	}
+
+	private static Vec3d resolvePosition(PlayerEntity player,
+			String effect, String locator) {
+		int playerId = player.getId();
+		Vec3d position = BowgunRigRenderer.authoredEffectPosition(
+				playerId, locator);
+		if (position != null) {
+			if ("thunder_big".equals(effect)
+					&& "effects".equals(locator)) {
+				Vec3d end = position.subtract(0.0D, 8.0D, 0.0D);
+				BlockHitResult hit = player.getWorld().raycast(
+						new RaycastContext(
+								position.add(0.0D, 0.05D, 0.0D),
+								end, RaycastContext.ShapeType.COLLIDER,
+								RaycastContext.FluidHandling.NONE,
+								player));
+				if (hit.getType() == HitResult.Type.BLOCK) {
+					return hit.getPos();
+				}
+			}
+			return position;
+		}
+		MinecraftClient client = MinecraftClient.getInstance();
+		double partialTick = client.world == null ? 1.0D
+				: client.getRenderTickCounter().getTickDelta(false);
+		return player.getEyePos().add(player.getRotationVec(
+				(float) partialTick).multiply(0.75D));
+	}
+
+	private ThunderHammerParticleEvents() {
+	}
+}

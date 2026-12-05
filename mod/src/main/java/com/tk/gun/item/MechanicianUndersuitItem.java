@@ -3,6 +3,7 @@ package com.tk.gun.item;
 import com.tk.gun.TkGun;
 import net.minecraft.component.type.AttributeModifierSlot;
 import net.minecraft.component.type.AttributeModifiersComponent;
+import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.attribute.EntityAttributeModifier;
@@ -47,9 +48,8 @@ public final class MechanicianUndersuitItem extends Item
 						.add(EntityAttributes.GENERIC_ARMOR,
 								new EntityAttributeModifier(
 										TkGun.id("undersuit_armor"),
-										ArmorMaterials.NETHERITE.value()
-												.getProtection(
-														ArmorItem.Type.HELMET),
+										MechanicianArmorItem.baseProtection(
+												ArmorItem.Type.HELMET),
 										EntityAttributeModifier.Operation.ADD_VALUE),
 								AttributeModifierSlot.HEAD)
 						.add(EntityAttributes.GENERIC_ARMOR_TOUGHNESS,
@@ -67,7 +67,7 @@ public final class MechanicianUndersuitItem extends Item
 										EntityAttributeModifier.Operation.ADD_VALUE),
 								AttributeModifierSlot.HEAD)
 						.build();
-		return new Settings().maxCount(1).maxDamage(407)
+		return new Settings().maxCount(1)
 				.attributeModifiers(modifiers);
 	}
 
@@ -165,5 +165,27 @@ public final class MechanicianUndersuitItem extends Item
 	@Override
 	public AnimatableInstanceCache getAnimatableInstanceCache() {
 		return cache;
+	}
+
+	@Override
+	public boolean isEnchantable(ItemStack stack) {
+		return false;
+	}
+
+	@Override
+	public void inventoryTick(ItemStack stack, World world,
+			net.minecraft.entity.Entity entity, int slot, boolean selected) {
+		if (!world.isClient()) {
+			stripEnchantments(stack);
+		}
+	}
+
+	public static void stripEnchantments(ItemStack stack) {
+		if (stack == null || stack.isEmpty()) {
+			return;
+		}
+		stack.remove(DataComponentTypes.ENCHANTMENTS);
+		stack.remove(DataComponentTypes.STORED_ENCHANTMENTS);
+		stack.remove(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE);
 	}
 }

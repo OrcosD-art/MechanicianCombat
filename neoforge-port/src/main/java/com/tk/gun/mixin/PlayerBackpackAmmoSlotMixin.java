@@ -23,7 +23,7 @@ public abstract class PlayerBackpackAmmoSlotMixin {
 			CallbackInfo ci) {
 		((ScreenHandlerAddSlotAccessor) (Object) this).mechaniciancombat$addSlot(
 				new BackpackAmmoSlot(
-				new BackpackAmmoInventory(owner), owner, 95, 44));
+				new BackpackAmmoInventory(owner), owner, 77, 44));
 	}
 
 	@Inject(method = "method_7601", at = @At("HEAD"))

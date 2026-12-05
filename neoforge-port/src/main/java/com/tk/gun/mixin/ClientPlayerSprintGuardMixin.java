@@ -29,7 +29,7 @@ public abstract class ClientPlayerSprintGuardMixin {
 							player.getId());
 			boolean vanillaSprintBlocked = TkGun.holdingGun(player)
 					&& (!TkGun.isMeleeWeapon(player)
-							|| TkGun.isKineticSword(player))
+							|| TkGun.isBasicCombatWeapon(player))
 					&& !GunClientState.dashing(player.getId());
 			if (anchorReady || nonGunAnchor || vanillaSprintBlocked) {
 				ci.cancel();

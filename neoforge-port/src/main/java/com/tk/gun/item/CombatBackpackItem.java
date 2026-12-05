@@ -5,6 +5,7 @@ import io.wispforest.accessories.api.AccessoryItem;
 import io.wispforest.accessories.api.AccessoriesCapability;
 import io.wispforest.accessories.api.AccessoriesContainer;
 import io.wispforest.accessories.api.slot.SlotEntryReference;
+import io.wispforest.accessories.api.slot.SlotReference;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.Identifier;
@@ -31,12 +32,6 @@ public final class CombatBackpackItem extends AccessoryItem implements GeoItem {
 			RawAnimation.begin().thenPlayAndHold("flying");
 	private static final RawAnimation CLOSE =
 			RawAnimation.begin().thenPlayAndHold("close");
-	private static final RawAnimation WAR_BANNER_READY =
-			RawAnimation.begin().thenPlayAndHold("war_banner_ready");
-	private static final RawAnimation WAR_BANNER_AIM =
-			RawAnimation.begin().thenPlayAndHold("war_banner_aim");
-	private static final RawAnimation WAR_BANNER_CD =
-			RawAnimation.begin().thenPlayAndHold("war_banner_cd");
 	private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 	private final String textureName;
 
@@ -90,24 +85,49 @@ public final class CombatBackpackItem extends AccessoryItem implements GeoItem {
 	@Override
 	public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
 		controllers.add(new AnimationController<>(this, "equipped", 0,
-				state -> CombatBackpackAnimation.manualJumpRendering()
-						? PlayState.STOP
-						: state.setAndContinue(switch (CombatBackpackAnimation.renderingPhase()) {
+				state -> {
+					if (CombatBackpackAnimation.manualJumpRendering()) {
+						return PlayState.STOP;
+					}
+					CombatBackpackAnimation.Phase phase =
+							CombatBackpackAnimation.renderingPhase();
+					if (phase == CombatBackpackAnimation.Phase.BANNER_READY
+							|| phase == CombatBackpackAnimation.Phase.BANNER_AIM
+							|| phase == CombatBackpackAnimation.Phase.BANNER_CD) {
+						return PlayState.STOP;
+					}
+					return state.setAndContinue(switch (phase) {
 					case CD -> CD;
 					case READY -> READY;
 					case MAINTENANCE -> MAINTENANCE;
 					case READY_TO_FLY -> READY_TO_FLY;
 					case FLYING -> FLYING;
 					case CLOSE -> CLOSE;
-					case BANNER_READY -> WAR_BANNER_READY;
-					case BANNER_AIM -> WAR_BANNER_AIM;
-					case BANNER_CD -> WAR_BANNER_CD;
+					case BANNER_READY, BANNER_AIM, BANNER_CD -> null;
 					default -> AIM;
-				})));
+					});
+				}));
 	}
 
 	@Override
 	public AnimatableInstanceCache getAnimatableInstanceCache() {
 		return cache;
+	}
+
+	@Override
+	public void onUnequip(ItemStack stack, SlotReference reference) {
+		if (reference.entity().getWorld().isClient()) {
+			return;
+		}
+		BackpackAmmoData.returnStoredOnUnequip(
+				stack, reference.entity());
+	}
+
+	@Override
+	public void onEquip(ItemStack stack, SlotReference reference) {
+		if (reference.entity().getWorld().isClient()) {
+			return;
+		}
+		BackpackAmmoData.ensureBackpackId(stack);
 	}
 }

@@ -2,6 +2,7 @@ package com.tk.gun.client;
 
 import com.tk.gun.TkGun;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.AnchorLockRenderLayers;
 import net.minecraft.client.render.LightmapTextureManager;
 import net.minecraft.client.render.RenderLayer;
@@ -41,7 +42,10 @@ public final class BackpackLockOnParticleRenderer {
 
 	public static void register() {
 		WorldRenderEvents.AFTER_ENTITIES.register(context -> {
-			if (context.world() == null) {
+			MinecraftClient client = MinecraftClient.getInstance();
+			if (context.world() == null || client.player == null
+					|| !HelmetClientState.isVisorOccluded(client.player)) {
+				STARTED_AT.clear();
 				return;
 			}
 			List<Integer> targetIds =

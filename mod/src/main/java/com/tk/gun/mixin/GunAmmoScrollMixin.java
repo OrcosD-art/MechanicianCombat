@@ -19,9 +19,7 @@ public abstract class GunAmmoScrollMixin {
 				|| TkGun.isMeleeWeapon(client.player)) {
 			return;
 		}
-		// 向下滚 = 环形逆时针上一颗；向上滚 = 顺时针下一颗。
-		// Queue the input for the HUD state machine; it only commits after the animation.
-		com.tk.gun.client.AmmoSwitchHud.wheel(yOffset > 0.0D ? 1 : -1);
+		com.tk.gun.client.AmmoInfoHud.wheel(yOffset > 0.0D ? 1 : -1);
 		ci.cancel();
 	}
 }

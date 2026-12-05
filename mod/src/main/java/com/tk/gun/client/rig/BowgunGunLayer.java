@@ -86,6 +86,7 @@ public class BowgunGunLayer extends GeoRenderLayer<BowgunRig> {
 				|| BowgunEffectSkillLayer.isSkillEffectBone(bone.getName())
 				|| KineticSwordEnergyEffect.isEnergyBone(bone.getName())
 				|| KineticSwordRotateEffect.isEffectBone(bone.getName())
+				|| ThunderHammerEffect.isEffectBone(bone.getName())
 				|| BowgunCloseCombatEffectLayer.isEffectBone(bone.getName())) {
 			return;
 		}

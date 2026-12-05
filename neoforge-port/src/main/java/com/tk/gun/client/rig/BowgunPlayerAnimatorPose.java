@@ -102,7 +102,10 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 		Map<String, BonePose> stablePose = pose;
 		Set<String> stableChannels = channels;
 		PoseSnapshot previous = POSES.get(playerId);
-		if (previous != null && gameTime - previous.gameTime() <= 2L
+		if (com.tk.gun.client.LocomotionIsolationDebug
+				.snapshotMergeEnabled()
+				&& previous != null
+				&& gameTime - previous.gameTime() <= 2L
 				&& !pose.keySet().containsAll(REQUIRED_POSE_BONES)) {
 			// A single incomplete GeckoLib pass must not collapse the vanilla
 			// player model back to bind pose for upper body or arms.
@@ -120,6 +123,10 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 	public static void clear() {
 		POSES.clear();
 		cachedWorld = null;
+	}
+
+	public static void clear(int playerId) {
+		POSES.remove(playerId);
 	}
 
 	@Override

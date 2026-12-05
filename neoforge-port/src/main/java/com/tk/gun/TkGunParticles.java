@@ -20,6 +20,9 @@ public final class TkGunParticles {
 	public static final SimpleParticleType HEAT_VENT = FabricParticleTypes.simple(true);
 	/** 枪口能量汇聚（素材 粒子.zip 的 converge，6 帧）。 */
 	public static final SimpleParticleType ENERGY_CONVERGE = FabricParticleTypes.simple(true);
+	/** Looping converge marker attached to entities launched by GH-EX. */
+	public static final SimpleParticleType EX_LAUNCH_CONVERGE =
+			FabricParticleTypes.simple(true);
 	/** 命中能量爆（素材 粒子.zip 的 xplo，6 帧）。 */
 	public static final SimpleParticleType ENERGY_XPLO = FabricParticleTypes.simple(true);
 	/** Explosive-bolt impact effect using the original orange xplo2 texture strip. */
@@ -52,6 +55,16 @@ public final class TkGunParticles {
 	public static final SimpleParticleType THUNDER = FabricParticleTypes.simple(true);
 	/** Veritas ATK_hold_over final-hit authored thunder bloom. */
 	public static final SimpleParticleType THUNDER_BIG = FabricParticleTypes.simple(true);
+	/** Legacy hammer-locator thunder sequence used while GH-EX charges. */
+	public static final SimpleParticleType THUNDER_BIG_CHARGE =
+			FabricParticleTypes.simple(true);
+	/** Both slots intentionally reuse the proven thunder type. */
+	public static final SimpleParticleType[] NORMAL_HAMMER_THUNDER_EFFECTS = {
+			THUNDER, THUNDER
+	};
+	public static final SimpleParticleType[] EX_HAMMER_THUNDER_EFFECTS = {
+			THUNDER_BIG, THUNDER_BIG
+	};
 	/** Veritas held-attack flash from the authored 48x288 strip. */
 	public static final SimpleParticleType FLASH = FabricParticleTypes.simple(true);
 	/** Molten golem convergence particle that follows its rendered locator bone. */
@@ -66,6 +79,8 @@ public final class TkGunParticles {
 	public static void register() {
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("heat_vent"), HEAT_VENT);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("energy_converge"), ENERGY_CONVERGE);
+		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE,
+				TkGun.id("ex_launch_converge"), EX_LAUNCH_CONVERGE);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("energy_xplo"), ENERGY_XPLO);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("explosive_bolt_impact"),
 				EXPLOSIVE_BOLT_IMPACT);
@@ -81,6 +96,8 @@ public final class TkGunParticles {
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("rose_quartz_trail"), ROSE_QUARTZ_TRAIL);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("thunder"), THUNDER);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("thunder_big"), THUNDER_BIG);
+		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE,
+				TkGun.id("thunder_big_charge"), THUNDER_BIG_CHARGE);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("flash"), FLASH);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("golem_energy_converge"),
 				GOLEM_ENERGY_CONVERGE);

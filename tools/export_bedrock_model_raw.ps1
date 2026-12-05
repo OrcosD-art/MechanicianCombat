@@ -4,7 +4,7 @@ param(
     [string]$AnimationOutput,
     [string]$Name = "entity_model",
     [int]$Port = 9366,
-    [string]$Exe = "C:\Users\lmc\AppData\Local\Programs\Blockbench\Blockbench.exe",
+    [string]$Exe = "D:\codex\mod\rebuild\bb5\Blockbench\Blockbench.exe",
     [string]$Profile = "D:\codex\mod\rebuild\bbprofile_bb4126"
 )
 $ErrorActionPreference = "Stop"

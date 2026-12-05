@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Output,
     [string]$Name = "entity_model",
     [int]$Port = 9362,
-    [string]$Exe = "C:\Users\lmc\AppData\Local\Programs\Blockbench\Blockbench.exe",
+    [string]$Exe = "D:\codex\mod\rebuild\bb5\Blockbench\Blockbench.exe",
     [string]$Profile = "D:\codex\mod\rebuild\bbprofile_bb4126",
     [string]$Plugin = "D:\codex\mod\rebuild\tools\geckolib_legacy_412.js"
 )

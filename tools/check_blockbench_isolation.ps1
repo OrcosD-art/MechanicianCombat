@@ -67,7 +67,7 @@ if (-not (Test-Path -LiteralPath $modern)) {
 }
 
 $profileChecks = @(
-    @{ Profile = "bbprofile_bb4126"; Plugin = "animation_utils.js" },
+    @{ Profile = "bbprofile_bb4126"; Plugin = "geckolib.js" },
     @{ Profile = "bbprofile_bb522"; Plugin = "geckolib.js" }
 )
 foreach ($check in $profileChecks) {

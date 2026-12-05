@@ -21,10 +21,15 @@
     "PlayerBackpackAmmoSlotMixin",
     "ScreenHandlerAddSlotAccessor",
     "PlayerFallDamageMixin",
+    "PlayerDamageReductionMixin",
+    "MechanicianAnvilEnchantmentMixin",
+    "KineticSwordProjectileGuardMixin",
     "GunCrouchPoseGuardMixin",
-    "OffhandUseGuardMixin"
+    "OffhandUseGuardMixin",
+    "LivingEntityBannerTotemMixin"
   ],
   "client": [
+    "ArmorIntegratedHudMixin",
     "PlayerEntityRendererRigMixin",
     "GunMeleeAttackGuardMixin",
     "GunVanillaAttackGuardMixin",
@@ -34,7 +39,8 @@
     "CombatPropFirstPersonMixin",
     "KineticSwordFirstPersonMixin",
     "BackpackMissileRenderMixin",
-    "EntityGlowColorMixin"
+    "EntityGlowColorMixin",
+    "EntityMeleeTurnLimitMixin"
   ],
   "injectors": {
     "defaultRequire": 1

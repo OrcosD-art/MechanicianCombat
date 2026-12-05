@@ -2,6 +2,7 @@ package com.tk.gun.mixin;
 
 import com.tk.gun.TkGun;
 import com.tk.gun.client.GunClientState;
+import com.tk.gun.client.MeleeMovementSlowdown;
 import com.tk.gun.client.SoulAnchorSkillClientState;
 import com.tk.gun.client.TkGunClient;
 import com.tk.gun.client.WarBannerSkillClientState;
@@ -85,6 +86,10 @@ public abstract class FocusMovementLockMixin {
 				|| slideLock;
 		KeyboardInput self = (KeyboardInput) (Object) this;
 		if (!movementLock && !skillLoadOnly) {
+			float meleeMultiplier =
+					MeleeMovementSlowdown.inputMultiplier(playerId);
+			self.movementForward *= meleeMultiplier;
+			self.movementSideways *= meleeMultiplier;
 			if (TkGunClient.shouldApplyGunWalkSlowdown(client)) {
 				self.movementForward *= TkGunClient.GUN_WALK_SPEED_MULTIPLIER;
 				self.movementSideways *= TkGunClient.GUN_WALK_SPEED_MULTIPLIER;

@@ -215,6 +215,14 @@
                                          }
                                      ]
                       },
+    "hammer_hit":  {
+                       "sounds":  [
+                                      {
+                                          "name":  "mechaniciancombat:hammer_hit",
+                                          "stream":  false
+                                      }
+                                  ]
+                   },
     "claymore_swing":  {
                            "sounds":  [
                                           {

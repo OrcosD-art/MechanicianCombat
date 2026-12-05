@@ -2,20 +2,50 @@ package com.tk.gun.client;
 
 import com.tk.gun.item.CombatBackpackItem;
 import com.tk.gun.item.BackpackUpgradeData;
+import com.tk.gun.item.BackpackLauncherRules;
 import com.tk.gun.net.CombatBackpackStatusPayload;
 import com.tk.gun.TkGunServer;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.item.ItemStack;
 import net.minecraft.util.Identifier;
 
-/** Right-side backpack charge and phase readout. */
+/** Backpack charge and phase readout opposite the gun information panel. */
 public final class CombatBackpackHud {
-	private static final Identifier AMMO_INFO_TEXTURE =
-			Identifier.of("mechaniciancombat", "ammo_info");
+	private static final Identifier SLOT_TEXTURE =
+			Identifier.of("mechaniciancombat",
+					"textures/gui/hud/backpack_info_slot.png");
+	private static final Identifier BATTLE_BANNER_TEXTURE =
+			Identifier.of("mechaniciancombat",
+					"textures/gui/hud/war_banner_info.png");
+	private static final int SLOT_WIDTH = 105;
+	private static final int SLOT_HEIGHT = 41;
+	private static final int BATTLE_BANNER_TEXTURE_SIZE = 112;
+	/** The authored text strip starts 71 px below the top of the 112 px panel. */
+	private static final int BATTLE_BANNER_TEXTURE_Y = -71;
+	private static final int BATTLE_BANNER_ICON_X = 72;
+	private static final int BATTLE_BANNER_ICON_Y = 88;
+	/** Gold diamond authored in the lower-right of the 112 px panel. */
+	private static final int BATTLE_BANNER_DIAMOND_X = 80;
+	private static final int BATTLE_BANNER_DIAMOND_Y = 96;
+	private static final int BATTLE_BANNER_DIAMOND_HALF_WIDTH = 15;
+	private static final int BATTLE_BANNER_DIAMOND_HALF_HEIGHT = 15;
+	private static final int RIGHT_MARGIN = 39;
+	private static final int BOTTOM_MARGIN = 8;
+	private static final int TEXT_X = 2;
+	private static final int TEXT_Y = 14;
+	private static final int TEXT_WIDTH = 72;
+	private static final int PRIMARY_COLOUR = 0xFFE9E6E3;
+	private static final int SECONDARY_COLOUR = 0xFFA7ADB3;
+
+	private record TextLines(String primary, String secondary) {
+	}
 
 	public static void render(DrawContext context) {
 		MinecraftClient client = MinecraftClient.getInstance();
-		if (client.player == null || client.world == null || client.options.hudHidden) {
+		if (client.player == null || client.world == null
+				|| client.options.hudHidden
+				|| !HelmetClientState.isVisorOccluded(client.player)) {
 			return;
 		}
 
@@ -30,74 +60,97 @@ public final class CombatBackpackHud {
 		}
 	}
 
-	private static int renderBackpack(DrawContext context, MinecraftClient client,
+	private static void renderBackpack(DrawContext context, MinecraftClient client,
 			int id, BackpackUpgradeData.LauncherType launcherType) {
 		int phase = CombatBackpackClientState.statusPhase(id);
 		int missilePhase = CombatBackpackClientState.missilePhase(id);
 		int charges = CombatBackpackClientState.charges(id);
 		int remaining = CombatBackpackClientState.remainingTicks(id);
 		if (launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
-			return renderJumpThruster(context, client, missilePhase,
-					remaining);
+			if (missilePhase != CombatBackpackStatusPayload.MISSILE_NONE) {
+				renderSlot(context, new TextLines("推进导弹舱",
+						missilePhase == CombatBackpackStatusPayload.MISSILE_AIM
+								? "状态：标记中"
+								: "冷却：" + Math.max(1,
+										(remaining + 19) / 20) + "秒"));
+			}
+			return;
 		}
 		if (launcherType == BackpackUpgradeData.LauncherType.SUMMON_ANTENNA) {
-			return renderSummonAntenna(context, client, phase, remaining);
+			renderSummonAntenna(context, phase, remaining);
+			return;
 		}
 		if (launcherType == BackpackUpgradeData.LauncherType.BATTLE_BANNER) {
-			return renderBattleBanner(context, client);
+			renderBattleBanner(context, client);
+			return;
 		}
 		int maxCharges = launcherType == BackpackUpgradeData.LauncherType.AUTO ? 10 : 3;
 		String stateText = switch (phase) {
 			case CombatBackpackStatusPayload.PHASE_COOLDOWN ->
-					"背包状态：装填" + Math.max(1, (remaining + 19) / 20) + "秒";
+					"背包：装填" + Math.max(1, (remaining + 19) / 20) + "秒";
 			case CombatBackpackStatusPayload.PHASE_MARKED ->
-					"背包状态：已标记";
+					"背包：已标记";
 			case CombatBackpackStatusPayload.PHASE_AUTO_ACTIVE ->
-					"背包状态：自动攻击";
+					"背包：自动攻击";
 			case CombatBackpackStatusPayload.PHASE_AUTO_PAUSED ->
-					"背包状态：自动待命";
-			default -> "背包状态：预备";
+					"背包：自动待命";
+			default -> "背包：预备";
 		};
-		String chargeText = "当前充能：" + charges + "/" + maxCharges;
-		int width = Math.max(client.textRenderer.getWidth(stateText),
-				client.textRenderer.getWidth(chargeText)) + 10;
-		int effectRows = client.player.getStatusEffects().size();
-		int x = context.getScaledWindowWidth() - width - 6;
-		int y = 30 + effectRows * 24;
-		int height = 28;
-
-		drawAmmoInfoBackground(context, x, y, width, height);
-		int stateColour = phase == CombatBackpackStatusPayload.PHASE_COOLDOWN
-				? 0xFFFFB060
-				: (phase == CombatBackpackStatusPayload.PHASE_MARKED
-						|| phase == CombatBackpackStatusPayload.PHASE_AUTO_ACTIVE
-						|| phase == CombatBackpackStatusPayload.PHASE_AUTO_PAUSED)
-				? 0xFF9BE0FF : 0xFFE8E8E8;
-		context.drawText(client.textRenderer, stateText, x + 6, y + 5, stateColour, true);
-		context.drawText(client.textRenderer, chargeText, x + 6, y + 15,
-				charges > 0 ? 0xFFFFF0A0 : 0xFFFF6666, true);
-		return y + height;
+		renderSlot(context, new TextLines(stateText,
+				"充能 " + charges + "/" + maxCharges));
 	}
 
-	private static int renderBattleBanner(DrawContext context,
+	private static void renderBattleBanner(DrawContext context,
 			MinecraftClient client) {
 		boolean cooling = client.player.getItemCooldownManager()
 				.isCoolingDown(TkGunServer.WAR_BANNER);
-		String stateText = cooling
-				? "背包状态：战旗冷却" : "背包状态：战旗就绪";
-		int width = client.textRenderer.getWidth(stateText) + 10;
-		int effectRows = client.player.getStatusEffects().size();
-		int x = context.getScaledWindowWidth() - width - 6;
-		int y = 30 + effectRows * 24;
-		drawAmmoInfoBackground(context, x, y, width, 16);
-		context.drawText(client.textRenderer, stateText,
-				x + 6, y + 5, cooling ? 0xFFFFB060 : 0xFF9BE0FF,
-				true);
-		return y + 16;
+		int x = panelX(context.getScaledWindowWidth());
+		int y = panelY(context.getScaledWindowHeight());
+		int textureY = y + BATTLE_BANNER_TEXTURE_Y;
+		context.drawTexture(BATTLE_BANNER_TEXTURE, x, textureY,
+				0.0F, 0.0F, BATTLE_BANNER_TEXTURE_SIZE,
+				BATTLE_BANNER_TEXTURE_SIZE,
+				BATTLE_BANNER_TEXTURE_SIZE,
+				BATTLE_BANNER_TEXTURE_SIZE);
+		drawText(context, x, y, new TextLines("战旗背包",
+				cooling ? "状态：冷却" : "状态：就绪"));
+		ItemStack icon = BackpackLauncherRules.createBattleBannerIcon();
+		int iconX = x + BATTLE_BANNER_ICON_X;
+		int iconY = textureY + BATTLE_BANNER_ICON_Y;
+		context.drawItem(icon, iconX, iconY);
+		renderBattleBannerCooldown(context, client, x, textureY);
 	}
 
-	private static int renderSummonAntenna(DrawContext context,
-			MinecraftClient client, int phase, int remaining) {
+	private static void renderBattleBannerCooldown(DrawContext context,
+			MinecraftClient client, int panelX, int textureY) {
+		float progress = client.player.getItemCooldownManager()
+				.getCooldownProgress(TkGunServer.WAR_BANNER, 0.0F);
+		if (progress <= 0.0F) {
+			return;
+		}
+		int rowCount = BATTLE_BANNER_DIAMOND_HALF_HEIGHT * 2 + 1;
+		int filledRows = Math.max(1,
+				Math.min(rowCount, (int) Math.ceil(rowCount * progress)));
+		int firstRow = rowCount - filledRows;
+		for (int row = firstRow; row < rowCount; row++) {
+			int offset = row - BATTLE_BANNER_DIAMOND_HALF_HEIGHT;
+			double taper = Math.abs(offset)
+					/ (double) BATTLE_BANNER_DIAMOND_HALF_HEIGHT;
+			int halfWidth = Math.max(1,
+					(int) Math.round(
+							BATTLE_BANNER_DIAMOND_HALF_WIDTH
+									* (1.0D - taper)));
+			int left = panelX + BATTLE_BANNER_DIAMOND_X - halfWidth;
+			int right = panelX + BATTLE_BANNER_DIAMOND_X
+					+ halfWidth + 1;
+			int y = textureY + BATTLE_BANNER_DIAMOND_Y
+					- BATTLE_BANNER_DIAMOND_HALF_HEIGHT + row;
+			context.fill(left, y, right, y + 1, 0x7FFFFFFF);
+		}
+	}
+
+	private static void renderSummonAntenna(DrawContext context,
+			int phase, int remaining) {
 		String stateText = switch (phase) {
 			case CombatBackpackStatusPayload.PHASE_COOLDOWN ->
 					net.minecraft.text.Text.translatable(
@@ -120,49 +173,61 @@ public final class CombatBackpackHud {
 		};
 		String chargeText = net.minecraft.text.Text.translatable(
 				"hud.mechaniciancombat.summon_antenna.charge").getString();
-		int width = Math.max(client.textRenderer.getWidth(stateText),
-				client.textRenderer.getWidth(chargeText)) + 10;
-		int effectRows = client.player.getStatusEffects().size();
-		int x = context.getScaledWindowWidth() - width - 6;
-		int y = 30 + effectRows * 24;
-		int height = 28;
-		drawAmmoInfoBackground(context, x, y, width, height);
-		int colour = phase == CombatBackpackStatusPayload.PHASE_COOLDOWN
-				? 0xFFFFB060
-				: phase == CombatBackpackStatusPayload.PHASE_SUMMON_ARMED
-						|| phase == CombatBackpackStatusPayload.PHASE_SUMMON_MARKED
-						|| phase == CombatBackpackStatusPayload.PHASE_SUMMON_CAST
-						? 0xFF9BE0FF : 0xFFE8E8E8;
-		context.drawText(client.textRenderer, stateText, x + 6, y + 5, colour, true);
-		context.drawText(client.textRenderer, chargeText, x + 6, y + 15,
-				0xFFFFF0A0, true);
-		return y + height;
+		renderSlot(context, new TextLines(stateText, chargeText));
 	}
 
-	private static int renderJumpThruster(DrawContext context,
-			MinecraftClient client, int missilePhase, int remaining) {
-		int effectRows = client.player.getStatusEffects().size();
-		int y = 30 + effectRows * 24;
-		if (missilePhase == CombatBackpackStatusPayload.MISSILE_NONE) {
-			return y;
-		}
-		String stateText = missilePhase == CombatBackpackStatusPayload.MISSILE_AIM
-				? "推进导弹舱：标记中"
-				: "推进导弹舱冷却：" + Math.max(1,
-						(remaining + 19) / 20) + "秒";
-		int width = client.textRenderer.getWidth(stateText) + 10;
-		int x = context.getScaledWindowWidth() - width - 6;
-		drawAmmoInfoBackground(context, x, y, width, 16);
-		int colour = missilePhase == CombatBackpackStatusPayload.MISSILE_AIM
-				? 0xFF9BE0FF : 0xFFFFB060;
-		context.drawText(client.textRenderer, stateText, x + 6, y + 5, colour, true);
-		return y + 16;
+	private static void renderSlot(DrawContext context, TextLines lines) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		int x = panelX(context.getScaledWindowWidth());
+		int y = panelY(context.getScaledWindowHeight());
+		context.drawTexture(SLOT_TEXTURE, x, y, 0.0F, 0.0F,
+				SLOT_WIDTH, SLOT_HEIGHT, SLOT_WIDTH, SLOT_HEIGHT);
+		drawText(context, x, y, lines);
 	}
 
-	private static void drawAmmoInfoBackground(DrawContext context,
-			int x, int y, int width, int height) {
-		context.drawGuiTexture(AMMO_INFO_TEXTURE,
-				x - 3, y - 3, width + 6, height + 6);
+	private static void drawText(DrawContext context, int x, int y,
+			TextLines lines) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		int textX = x + TEXT_X;
+		int textY = y + TEXT_Y;
+		context.drawText(client.textRenderer,
+				client.textRenderer.trimToWidth(lines.primary(), TEXT_WIDTH),
+				textX, textY, PRIMARY_COLOUR, false);
+		context.drawText(client.textRenderer,
+				client.textRenderer.trimToWidth(lines.secondary(), TEXT_WIDTH),
+				textX, textY + 10, SECONDARY_COLOUR, false);
+	}
+
+	static int panelX(int windowWidth) {
+		int base = defaultPanelX(windowWidth);
+		return clamp(base + HudLayoutEditor.backpackOffsetX(),
+				0, Math.max(0, windowWidth - SLOT_WIDTH));
+	}
+
+	static int defaultPanelX(int windowWidth) {
+		return Math.max(0, windowWidth - RIGHT_MARGIN - SLOT_WIDTH);
+	}
+
+	static int panelY(int windowHeight) {
+		int base = defaultPanelY(windowHeight);
+		return clamp(base + HudLayoutEditor.backpackOffsetY(),
+				0, Math.max(0, windowHeight - SLOT_HEIGHT));
+	}
+
+	static int defaultPanelY(int windowHeight) {
+		return Math.max(0, windowHeight - BOTTOM_MARGIN - SLOT_HEIGHT);
+	}
+
+	static int panelWidth() {
+		return SLOT_WIDTH;
+	}
+
+	static int panelHeight() {
+		return SLOT_HEIGHT;
+	}
+
+	private static int clamp(int value, int minimum, int maximum) {
+		return Math.max(minimum, Math.min(maximum, value));
 	}
 
 	private CombatBackpackHud() {

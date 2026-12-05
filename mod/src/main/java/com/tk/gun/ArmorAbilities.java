@@ -91,8 +91,9 @@ public final class ArmorAbilities {
 				player.getY() + 1.25D,
 				player.getZ() + Math.cos(Math.toRadians(player.getYaw())),
 				10, 0.25D, 0.25D, 0.25D, 0.05D);
-		player.sendMessage(
-				Text.translatable("message.mechaniciancombat.shield_blocked"), true);
+		player.sendMessage(Text.translatable(nextCharges == 0
+				? "message.mechaniciancombat.shield_depleted"
+				: "message.mechaniciancombat.shield_blocked"), true);
 		sendSnapshot(player);
 		return false;
 	}

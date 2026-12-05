@@ -18,6 +18,10 @@ public final class HelmetClientState {
 	public record Pose(String animation, float seconds) {
 	}
 
+	public record Transition(boolean expanded, long startedAt,
+			int durationTicks) {
+	}
+
 	private record State(boolean expanded, long startedAt, int durationTicks) {
 	}
 
@@ -52,9 +56,37 @@ public final class HelmetClientState {
 				: new Pose("收起", HELMET_STABLE_SECONDS);
 	}
 
+	public static Transition transition(LivingEntity entity) {
+		State state = entity == null ? null : STATES.get(entity.getUuid());
+		return state == null ? null : new Transition(state.expanded(),
+				state.startedAt(), state.durationTicks());
+	}
+
 	public static boolean isClosedState(LivingEntity entity) {
 		State state = entity == null ? null : STATES.get(entity.getUuid());
-		return state != null && !state.expanded();
+		return state != null && state.expanded();
+	}
+
+	/**
+	 * True only while the visor actually covers the screen. Closing remains
+	 * unoccluded until its authored animation completes; opening stops being
+	 * occluded immediately when the fold animation begins.
+	 */
+	public static boolean isVisorOccluded(LivingEntity entity) {
+		State state = entity == null ? null : STATES.get(entity.getUuid());
+		if (state == null || !state.expanded()) {
+			return false;
+		}
+		if (state.durationTicks() <= 0) {
+			return true;
+		}
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client.world == null) {
+			return false;
+		}
+		float tickDelta = client.getRenderTickCounter().getTickDelta(false);
+		return client.world.getTime() + tickDelta
+				>= state.startedAt() + state.durationTicks();
 	}
 
 	/**

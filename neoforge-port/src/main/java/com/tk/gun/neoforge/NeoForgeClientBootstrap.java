@@ -2,6 +2,7 @@ package com.tk.gun.neoforge;
 
 import com.tk.gun.client.TkGunClient;
 import com.tk.gun.client.NeoMechanicianArmorRenderLayer;
+import com.tk.gun.client.ArmorIntegratedHud;
 import com.tk.gun.mixin.PlayerEntityRendererLayerAccessor;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
@@ -18,7 +19,9 @@ import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 import net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import net.neoforged.neoforge.common.NeoForge;
 
 import java.lang.reflect.Method;
@@ -38,6 +41,8 @@ public final class NeoForgeClientBootstrap {
 		modBus.addListener(NeoForgeClientBootstrap::addLayers);
 		NeoForge.EVENT_BUS.addListener(NeoForgeClientBootstrap::clientTick);
 		NeoForge.EVENT_BUS.addListener(NeoForgeClientBootstrap::renderGui);
+		NeoForge.EVENT_BUS.addListener(
+				NeoForgeClientBootstrap::renderGuiLayer);
 		NeoForge.EVENT_BUS.addListener(NeoForgeClientBootstrap::renderLevel);
 	}
 
@@ -160,6 +165,9 @@ public final class NeoForgeClientBootstrap {
 				com.tk.gun.TkGunParticles.ENERGY_CONVERGE,
 				com.tk.gun.client.EnergyParticle.MuzzleFactory::new);
 		NeoParticleRegistration.spriteSet(event,
+				com.tk.gun.TkGunParticles.EX_LAUNCH_CONVERGE,
+				com.tk.gun.client.ExLaunchConvergeParticle.Factory::new);
+		NeoParticleRegistration.spriteSet(event,
 				com.tk.gun.TkGunParticles.ENERGY_XPLO,
 				com.tk.gun.client.EnergyParticle.HitFactory::new);
 		NeoParticleRegistration.spriteSet(event,
@@ -201,6 +209,9 @@ public final class NeoForgeClientBootstrap {
 		NeoParticleRegistration.spriteSet(event,
 				com.tk.gun.TkGunParticles.THUNDER_BIG,
 				com.tk.gun.client.ThunderBigParticle.Factory::new);
+		NeoParticleRegistration.spriteSet(event,
+				com.tk.gun.TkGunParticles.THUNDER_BIG_CHARGE,
+				com.tk.gun.client.ThunderBigChargeParticle.Factory::new);
 		NeoParticleRegistration.spriteSet(event,
 				com.tk.gun.TkGunParticles.FLASH,
 				com.tk.gun.client.FlashParticle.Factory::new);
@@ -269,6 +280,25 @@ public final class NeoForgeClientBootstrap {
 	private static void renderGui(RenderGuiEvent.Post event) {
 		for (HudRenderCallback.HudRender listener : HudRenderCallback.EVENT.listeners()) {
 			listener.onHudRender(event.getGuiGraphics(), event.getPartialTick());
+		}
+	}
+
+	private static void renderGuiLayer(RenderGuiLayerEvent.Pre event) {
+		if (!ArmorIntegratedHud.shouldSuppressVanillaHud()) {
+			return;
+		}
+		var layer = event.getName();
+		if (layer.equals(VanillaGuiLayers.HOTBAR)
+				|| layer.equals(VanillaGuiLayers.EXPERIENCE_BAR)
+				|| layer.equals(VanillaGuiLayers.PLAYER_HEALTH)
+				|| layer.equals(VanillaGuiLayers.ARMOR_LEVEL)
+				|| layer.equals(VanillaGuiLayers.FOOD_LEVEL)
+				|| layer.equals(VanillaGuiLayers.AIR_LEVEL)
+				|| layer.equals(VanillaGuiLayers.VEHICLE_HEALTH)
+				|| layer.equals(VanillaGuiLayers.JUMP_METER)
+				|| layer.equals(VanillaGuiLayers.EXPERIENCE_LEVEL)
+				|| layer.equals(VanillaGuiLayers.EFFECTS)) {
+			event.setCanceled(true);
 		}
 	}
 

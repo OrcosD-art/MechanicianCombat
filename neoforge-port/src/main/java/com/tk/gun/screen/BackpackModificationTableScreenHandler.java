@@ -196,8 +196,83 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 			int button,
 			SlotActionType actionType,
 			PlayerEntity player) {
+		if (station != null
+				&& owner instanceof ServerPlayerEntity
+				&& slotIndex == BACKPACK_SLOT_INDEX
+				&& actionType == SlotActionType.PICKUP
+				&& button == 0
+				&& getCursorStack().getItem() instanceof CombatBackpackItem
+				&& slots.get(slotIndex).hasStack()) {
+			replaceEquippedBackpackFromCursor();
+			return;
+		}
 		super.onSlotClick(slotIndex, button, actionType, player);
 		syncTableState();
+	}
+
+	private void replaceEquippedBackpackFromCursor() {
+		ItemStack incoming = getCursorStack().copyWithCount(1);
+		ItemStack outgoing = slots.get(BACKPACK_SLOT_INDEX)
+				.getStack().copyWithCount(1);
+		installing = true;
+		try {
+			backpackInventory.setStack(
+					BackpackWorkstationStorage.BACKPACK_SLOT, incoming);
+			ItemStack installed = backpackInventory.getStack(
+					BackpackWorkstationStorage.BACKPACK_SLOT);
+			if (!ItemStack.areEqual(installed, incoming)) {
+				return;
+			}
+			setCursorStack(outgoing);
+			populatePartSlotsFromInstalled(installed);
+			lastBackpack = installed.copy();
+			tableInventory.markDirty();
+		} finally {
+			installing = false;
+		}
+		sendContentUpdates();
+	}
+
+	private void populatePartSlotsFromInstalled(ItemStack backpack) {
+		for (int slot = BackpackWorkstationStorage.PART_SLOT_START;
+				slot < BackpackWorkstationStorage.SIZE; slot++) {
+			tableInventory.setStack(slot, ItemStack.EMPTY);
+		}
+		if (BackpackUpgradeData.hasCore(backpack)) {
+			tableInventory.setStack(
+					BackpackWorkstationStorage.PART_SLOT_START
+							+ CORE_PART_SLOT,
+					newPart(BackpackPartItem.Kind.CORE));
+		}
+		if (BackpackUpgradeData.hasLauncher(backpack)) {
+			ItemStack launcher = switch (
+					BackpackUpgradeData.launcherType(backpack)) {
+				case AUTO -> newPart(BackpackPartItem.Kind.AUTO_LAUNCHER);
+				case SUMMON_ANTENNA ->
+						newPart(BackpackPartItem.Kind.SUMMON_ANTENNA);
+				case JUMP_THRUSTER ->
+						newPart(BackpackPartItem.Kind.JUMP_THRUSTER);
+				case BATTLE_BANNER ->
+						newPart(BackpackPartItem.Kind.BATTLE_BANNER);
+				case PORTABLE -> newPart(BackpackPartItem.Kind.LAUNCHER);
+				case NONE -> ItemStack.EMPTY;
+			};
+			tableInventory.setStack(
+					BackpackWorkstationStorage.PART_SLOT_START
+							+ LAUNCHER_PART_SLOT,
+					launcher);
+		}
+		if (BackpackUpgradeData.hasMissileBox(backpack)) {
+			tableInventory.setStack(
+					BackpackWorkstationStorage.PART_SLOT_START
+							+ MISSILE_BOX_PART_SLOT,
+					newPart(BackpackPartItem.Kind.MISSILE_BOX));
+		} else if (BackpackUpgradeData.hasGolemCapsule(backpack)) {
+			tableInventory.setStack(
+					BackpackWorkstationStorage.PART_SLOT_START
+							+ GOLEM_CAPSULE_PART_SLOT,
+					newPart(BackpackPartItem.Kind.GOLEM_CAPSULE));
+		}
 	}
 
 	@Override

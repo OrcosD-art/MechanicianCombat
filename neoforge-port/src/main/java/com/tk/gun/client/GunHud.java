@@ -72,7 +72,7 @@ public final class GunHud {
 			return "→空";
 		}
 		var items = GunAmmoData.read(gun, client.world.getRegistryManager());
-		int selected = AmmoSwitchHud.displayedSelectedSlot();
+		int selected = AmmoInfoHud.displayedSelectedSlot();
 		if (selected < 0) {
 			selected = GunAmmoData.selected(gun);
 		}

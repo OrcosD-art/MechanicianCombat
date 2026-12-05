@@ -144,7 +144,7 @@ public final class ArmorHelmetController {
 					player.getGameProfile().getName());
 			return false;
 		}
-		boolean expandedBefore = ArmorUpgradeData.helmetExpanded(equipped);
+		boolean coveredBefore = ArmorUpgradeData.helmetExpanded(equipped);
 		ItemStack closed = equipped.copy();
 		ArmorUpgradeData.setHelmetClosed(closed);
 		ArmorEquipmentTransaction.begin(player);
@@ -156,13 +156,13 @@ public final class ArmorHelmetController {
 		player.currentScreenHandler.syncState();
 
 		ItemStack committed = player.getEquippedStack(EquipmentSlot.CHEST);
-		boolean expandedAfter = ArmorUpgradeData.helmetExpanded(committed);
-		if (expandedAfter) {
+		boolean coveredAfter = ArmorUpgradeData.helmetExpanded(committed);
+		if (!coveredAfter) {
 			TkGun.LOGGER.error(
 					"[mechaniciancombat] Failed to commit closed helmet state "
 							+ "to equipped chestplate player={} before={} after={}",
 					player.getGameProfile().getName(),
-					expandedBefore, expandedAfter);
+					coveredBefore, coveredAfter);
 			return false;
 		}
 		HELMET_SOUNDS.remove(player.getUuid());
@@ -174,7 +174,7 @@ public final class ArmorHelmetController {
 				"[mechaniciancombat] Dressing helmet committed closed "
 						+ "player={} before={} after={}",
 				player.getGameProfile().getName(),
-				expandedBefore, expandedAfter);
+				coveredBefore, coveredAfter);
 		return true;
 	}
 

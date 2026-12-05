@@ -248,10 +248,10 @@ public final class GunStateMachine {
 	 */
 	public static boolean onDodgeStarted(ServerPlayerEntity player, TkGunServer.PState st, long now,
 									 boolean roll) {
-		if (TkGun.isKineticSword(player)) {
+		if (TkGun.isBasicCombatWeapon(player)) {
 			if (st.kineticSwordDodgeBoost) {
 				TkGun.LOGGER.info(
-						"[mechaniciancombat] Kinetic Sword boost active -> dodge denied player={}",
+						"[mechaniciancombat] Melee dodge boost active -> dodge denied player={}",
 						player.getName().getString());
 				return true;
 			}
@@ -265,16 +265,21 @@ public final class GunStateMachine {
 			st.fallbackRollReadyAt = 0L;
 			if (st.rollRequestBackward) {
 				st.kineticSwordDodgeBoost = false;
+				st.conditionDodgeWeapon = "";
+				st.meleeDodgeIdleSince = 0L;
 				clearDash(player);
 				player.setSprinting(false);
 				TkGun.LOGGER.info(
-						"[mechaniciancombat] Kinetic Sword backward dodge -> displacement only, no sprint boost player={}",
+						"[mechaniciancombat] Melee backward dodge -> displacement only, no sprint boost player={}",
 						player.getName().getString());
 				return false;
 			}
 			st.kineticSwordDodgeBoost = true;
+			st.meleeDodgeIdleSince = 0L;
+			st.conditionDodgeWeapon =
+					TkGun.definition(player).id().toString();
 			TkGun.LOGGER.info(
-					"[mechaniciancombat] Kinetic Sword dodge -> movement-bound +{}% speed player={}",
+					"[mechaniciancombat] Melee dodge -> movement-bound +{}% speed player={}",
 					(int) (DASH_SPEED_BONUS * 100),
 					player.getName().getString());
 			return false;

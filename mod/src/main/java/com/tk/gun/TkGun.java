@@ -6,6 +6,7 @@ import com.tk.gun.api.GunRegistry;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.math.MathHelper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -218,8 +219,8 @@ public final class TkGun {
 	 * authored swing and carries through ATK5.
 	 */
 	public static final int[][] KINETIC_SWORD_SPECIAL_DAMAGE_TICKS = {
-			{4, 9, 14, 20},
-			{4, 9, 15},
+			{4, 10, 14, 19},
+			{5, 9, 14},
 			{4, 10}
 	};
 	/** One extra tick keeps the authored final pose visible before recovery. */
@@ -237,7 +238,7 @@ public final class TkGun {
 	public static final double KINETIC_SWORD_FINISHER_HALF_WIDTH = 2.0D;
 	/** Indexed by special start step - 2: ATK2-5, ATK3-5, ATK4-5. */
 	public static final int[] KINETIC_SWORD_SPECIAL_ATTACK_TICKS = {
-			25, 20, 18
+			23, 18, 13
 	};
 	/**
 	 * The established ATK1 hand-off is 0.67 s. Shorter clips use the same
@@ -253,6 +254,79 @@ public final class TkGun {
 	/** All six authored back-idle clips are 0.5 seconds. */
 	public static final int KINETIC_SWORD_BACK_IDLE_TICKS = 10;
 	public static final float KINETIC_SWORD_DAMAGE = 9.0F;
+	/** Thunder Hammer authored damage commands, converted from seconds at 20 TPS. */
+	public static final int[][] THUNDER_HAMMER_DAMAGE_TICKS = {
+			{8}, {7}, {9}, {1, 9}
+	};
+	/** Authored clip duration in ticks. */
+	public static final int[] THUNDER_HAMMER_ATTACK_TICKS = {
+			15, 18, 15, 15
+	};
+	public static final int[] THUNDER_HAMMER_BACK_IDLE_TICKS = {
+			10, 10, 10, 8
+	};
+	public static final int[] THUNDER_HAMMER_ATTACK_RANGES = {
+			3, 3, 3, 3
+	};
+	public static final double[] THUNDER_HAMMER_ATTACK_DISTANCES = {
+			1.0D, 0.0D, 4.0D, 0.0D
+	};
+	public static final double THUNDER_HAMMER_ATTACK_HALF_WIDTH = 1.5D;
+	public static final double THUNDER_HAMMER_ATTACK_HALF_HEIGHT = 1.0D;
+	/** Fixed friction used by server-driven hammer attack motion. */
+	public static final double THUNDER_HAMMER_CONTROLLED_FRICTION = 0.91D;
+	/** A 4-block diameter burst centred on each directly hit entity. */
+	public static final double THUNDER_HAMMER_BURST_RADIUS = 2.0D;
+	public static final double THUNDER_HAMMER_BURST_CHANCE = 0.5D;
+	public static final double THUNDER_HAMMER_KILL_CHAIN_RADIUS = 9.0D;
+	public static final float THUNDER_HAMMER_DAMAGE = 9.0F;
+	/** Updated GH-EX stage markers: 0.5 s, 1.0 s and 1.5 s. */
+	public static final int THUNDER_HAMMER_EX_STAGE2_TICK = 10;
+	public static final int THUNDER_HAMMER_EX_STAGE3_TICK = 20;
+	public static final int THUNDER_HAMMER_EX_STAGE4_TICK = 30;
+	/** Hold through the complete two-second GH-EX clip before auto release. */
+	public static final int THUNDER_HAMMER_EX_AUTO_RELEASE_TICKS = 40;
+	/** Full-charge auto release adds this to the main launched target's damage. */
+	public static final float THUNDER_HAMMER_EX_FULL_CHARGE_DAMAGE_BONUS = 10.0F;
+	/**
+	 * The authored hold clip is 2 s and freezes on its last frame. Keep the
+	 * state window wide enough for the complete-clip auto release.
+	 */
+	public static final int THUNDER_HAMMER_EX_HOLD_TICKS = 100;
+	/** Stage 1/2 starts damage at 0.1667 s; stage 3/4 starts at the 0.25 s impact. */
+	public static final int THUNDER_HAMMER_EX_STAGE12_HIT_TICK = 4;
+	public static final int THUNDER_HAMMER_EX_STAGE34_HIT_TICK = 5;
+	/** Both released attacks keep the launch controller alive until travel completes. */
+	public static final int THUNDER_HAMMER_EX_STAGE12_TICKS = 16;
+	public static final int THUNDER_HAMMER_EX_STAGE34_TICKS = 17;
+	public static final int THUNDER_HAMMER_EX_RETURN_TICKS = 10;
+	public static final int THUNDER_HAMMER_EX_LAUNCH_TICKS = 12;
+	public static final double THUNDER_HAMMER_EX_LAUNCH_DISTANCE = 20.0D;
+	public static final double THUNDER_HAMMER_EX_STAGE1_LAUNCH_DISTANCE = 10.0D;
+	public static final double THUNDER_HAMMER_EX_SWEEP_RADIUS = 2.0D;
+	/** Stage 3/4 uses an oriented 6x6x6 volume in front of the player. */
+	public static final double THUNDER_HAMMER_EX_STAGE34_HALF_SIZE = 3.0D;
+	public static final float THUNDER_HAMMER_EX_STAGE12_DAMAGE = 40.0F;
+	public static final float THUNDER_HAMMER_EX_STAGE1_DAMAGE = 20.0F;
+	public static final float THUNDER_HAMMER_EX_STAGE3_DAMAGE = 40.0F;
+	public static final float THUNDER_HAMMER_EX_STAGE4_DAMAGE = 60.0F;
+	public static final float THUNDER_HAMMER_EX_SWEEP_DAMAGE = 40.0F;
+	/** Stage 1 uses the vanilla item-cooldown overlay for its 3 second lockout. */
+	public static final int THUNDER_HAMMER_EX_STAGE1_COOLDOWN_TICKS = 60;
+	/** Shared melee attack yaw limit: 6 degrees/tick (120 degrees/second). */
+	public static final float MELEE_ATTACK_TURN_DEG_PER_TICK = 6.0F;
+	public static final float THUNDER_HAMMER_EX_AIM_TURN_DEG_PER_TICK =
+			MELEE_ATTACK_TURN_DEG_PER_TICK;
+
+	public static float turnTowardsYaw(float current, float target,
+			float maxStepDegrees) {
+		float delta = MathHelper.wrapDegrees(target - current);
+		if (Math.abs(delta) <= maxStepDegrees) {
+			return MathHelper.wrapDegrees(target);
+		}
+		return MathHelper.wrapDegrees(
+				current + Math.copySign(maxStepDegrees, delta));
+	}
 
 	/** State interval for one authored ATK clip. */
 	public static int kineticSwordAttackTicks(int combo) {
@@ -268,6 +342,68 @@ public final class TkGun {
 						combo - 1))];
 	}
 
+	public static int thunderHammerAttackTicks(int combo) {
+		return THUNDER_HAMMER_ATTACK_TICKS[
+				Math.max(0, Math.min(
+						THUNDER_HAMMER_ATTACK_TICKS.length - 1,
+						combo - 1))];
+	}
+
+	public static int thunderHammerBackIdleTicks(int combo) {
+		return THUNDER_HAMMER_BACK_IDLE_TICKS[
+				Math.max(0, Math.min(
+						THUNDER_HAMMER_BACK_IDLE_TICKS.length - 1,
+						combo - 1))];
+	}
+
+	public static int thunderHammerAttackRange(int combo) {
+		return THUNDER_HAMMER_ATTACK_RANGES[
+				Math.max(0, Math.min(
+						THUNDER_HAMMER_ATTACK_RANGES.length - 1,
+						combo - 1))];
+	}
+
+	public static double thunderHammerAttackDistance(int combo) {
+		return THUNDER_HAMMER_ATTACK_DISTANCES[
+				Math.max(0, Math.min(
+						THUNDER_HAMMER_ATTACK_DISTANCES.length - 1,
+						combo - 1))];
+	}
+
+	public static int thunderHammerExStage(int elapsedTicks) {
+		if (elapsedTicks < THUNDER_HAMMER_EX_STAGE2_TICK) {
+			return 1;
+		}
+		if (elapsedTicks < THUNDER_HAMMER_EX_STAGE3_TICK) {
+			return 2;
+		}
+		if (elapsedTicks < THUNDER_HAMMER_EX_STAGE4_TICK) {
+			return 3;
+		}
+		return 4;
+	}
+
+	public static float thunderHammerExMainDamage(int stage) {
+		return switch (stage) {
+			case 1 -> THUNDER_HAMMER_EX_STAGE1_DAMAGE;
+			case 2 -> THUNDER_HAMMER_EX_STAGE12_DAMAGE;
+			case 3 -> THUNDER_HAMMER_EX_STAGE3_DAMAGE;
+			default -> THUNDER_HAMMER_EX_STAGE4_DAMAGE;
+		};
+	}
+
+	public static String thunderHammerExAttackAnimation(int stage) {
+		return stage <= 2
+				? "GH-EX_ATK_stage1/2"
+				: "GH-EX_ATK_stage3/4";
+	}
+
+	public static String thunderHammerExEntryAnimation(int combo) {
+		int step = combo >= 1 && combo <= THUNDER_HAMMER_ATTACK_TICKS.length
+				? combo : THUNDER_HAMMER_ATTACK_TICKS.length;
+		return "GH_ATK_" + step + "-to-GH-EX";
+	}
+
 	/** Returns the next authored special start step, or 0 when unavailable. */
 	public static int kineticSwordSpecialStart(int combo) {
 		return combo >= 1 && combo <= 3 ? combo + 1 : 0;
@@ -281,6 +417,9 @@ public final class TkGun {
 	}
 
 	public static int kineticSwordSpecialTicks(int startStep) {
+		if (startStep == 6) {
+			return KINETIC_SWORD_EX_TICKS;
+		}
 		return KINETIC_SWORD_SPECIAL_ATTACK_TICKS[
 				Math.max(0, Math.min(
 						KINETIC_SWORD_SPECIAL_ATTACK_TICKS.length - 1,
@@ -288,6 +427,9 @@ public final class TkGun {
 	}
 
 	public static int[] kineticSwordSpecialDamageTicks(int startStep) {
+		if (startStep == 6) {
+			return KINETIC_SWORD_EX_DAMAGE_TICKS;
+		}
 		return KINETIC_SWORD_SPECIAL_DAMAGE_TICKS[
 				Math.max(0, Math.min(
 						KINETIC_SWORD_SPECIAL_DAMAGE_TICKS.length - 1,
@@ -295,6 +437,9 @@ public final class TkGun {
 	}
 
 	public static String kineticSwordSpecialAnimation(int startStep) {
+		if (startStep == 6) {
+			return "GS_ATK_6_EX";
+		}
 		return "GS_ATK_" + startStep + "-5";
 	}
 	/** A click must stay down for at least 0.25 s to branch into ATK_3. */
@@ -331,6 +476,19 @@ public final class TkGun {
 	/** Kinetic Sword leap, tuned against vanilla air drag for 4 high / 6 forward. */
 	public static final double KINETIC_SWORD_JUMP_HORIZONTAL_SPEED = 0.485D;
 	public static final double KINETIC_SWORD_JUMP_VERTICAL_SPEED = 0.8032D;
+	/** The authored damage frame also starts the EX jump on tick 3. */
+	public static final int KINETIC_SWORD_EX_TAKEOFF_TICK =
+			(int) Math.ceil(0.125D * 20.0D);
+	/** GS_ATK_6_EX reaches its authored top marker on tick 13. */
+	public static final int KINETIC_SWORD_EX_TOP_TICK =
+			(int) Math.ceil(0.625D * 20.0D);
+	/** Safety lifetime while the EX tail pose waits for a real collision. */
+	public static final int KINETIC_SWORD_EX_TICKS = 60;
+	/** Calibrated for the 10-tick ascent from tick 3 through the top at tick 13. */
+	public static final double KINETIC_SWORD_EX_INITIAL_VERTICAL_SPEED = 0.56249D;
+	public static final double KINETIC_SWORD_EX_GRAVITY_MULTIPLIER = -0.35907D;
+	public static final double KINETIC_SWORD_EX_RADIUS = 9.0D;
+	private static final int[] KINETIC_SWORD_EX_DAMAGE_TICKS = {3};
 	/** Sprint leap preserves its long horizontal arc with a 2-block apex. */
 	public static final double KINETIC_SWORD_RUN_JUMP_HORIZONTAL_SPEED = 1.4267D;
 	public static final double KINETIC_SWORD_RUN_JUMP_VERTICAL_SPEED = 0.544852D;
@@ -763,6 +921,8 @@ public final class TkGun {
 	public static final Identifier SND_SMASH_GROUND_HEAVY = id("smash_ground_heavy");
 	/** Updated fortress hit impact (`smash_ground4.ogg`). */
 	public static final Identifier SND_SMASH_GROUND4 = id("smash_ground4");
+	/** Authored thunder-hammer entity hit cue (`hammer_hit.ogg`). */
+	public static final Identifier SND_HAMMER_HIT = id("hammer_hit");
 	/** ATK_hold_over authored mace ground impact (`smash_ground3.ogg`). */
 	public static final Identifier SND_SMASH_GROUND3 = id("smash_ground3");
 	/** Updated Veritas close-combat impact cue (`smash_ground2.ogg`). */
@@ -913,6 +1073,20 @@ public final class TkGun {
 
 	public static boolean isKineticSword(PlayerEntity player) {
 		return player != null && isKineticSword(player.getMainHandStack());
+	}
+
+	public static boolean isThunderHammer(ItemStack stack) {
+		GunDefinition definition = GunRegistry.get(stack);
+		return definition != null
+				&& definition.id().equals(id("thunder_hammer"));
+	}
+
+	public static boolean isThunderHammer(PlayerEntity player) {
+		return player != null && isThunderHammer(player.getMainHandStack());
+	}
+
+	public static boolean isBasicCombatWeapon(PlayerEntity player) {
+		return isKineticSword(player) || isThunderHammer(player);
 	}
 
 	public static boolean isMeleeWeapon(ItemStack stack) {

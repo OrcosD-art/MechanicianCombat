@@ -221,13 +221,15 @@ public final class ArmorUpgradeData {
 		});
 	}
 
-	/** Pins the helmet at a stable open or closed pose without a transition. */
+	/** Pins the helmet at its authored face-covered pose without a transition. */
 	public static void setHelmetClosed(ItemStack chest) {
 		if (!isChestplate(chest)) {
 			return;
 		}
 		NbtComponent.set(DataComponentTypes.CUSTOM_DATA, chest, nbt -> {
-			nbt.putBoolean(HELMET_EXPANDED, false);
+			// The authored "展开" tail covers the face. The historical NBT
+			// name is retained for save compatibility.
+			nbt.putBoolean(HELMET_EXPANDED, true);
 			nbt.remove(HELMET_TRANSITION_STARTED);
 			nbt.remove(HELMET_TRANSITION_DURATION);
 		});

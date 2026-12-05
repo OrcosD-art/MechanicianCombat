@@ -63,6 +63,11 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 	/** Great-sword special-attack effect marker. */
 	private static final Map<Integer, LocatorSample> EFFECTS_POSITIONS =
 			new HashMap<>();
+	/** Hammer GH-EX side markers. */
+	private static final Map<Integer, LocatorSample> EFFECT_1_POSITIONS =
+			new HashMap<>();
+	private static final Map<Integer, LocatorSample> EFFECT_2_POSITIONS =
+			new HashMap<>();
 	private record LocatorSample(Vec3d position, long worldTime) {
 	}
 	/** 弹匣相关骨骼：打空后整组隐藏。 */
@@ -113,6 +118,8 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 	private static final String CHEST_BONE = "chest";
 	private static final String E1_BONE = "E1";
 	private static final String EFFECTS_BONE = "effects";
+	private static final String EFFECT_1_BONE = "EFFECT_1";
+	private static final String EFFECT_2_BONE = "EFFECT_2";
 	/** rig 的**根骨**（`body`，没有父骨骼）：瞄准对齐时整条模型都挂在它下面。 */
 	private static final String ROOT_BONE = "body";
 	/** 这位玩家现在是不是**正在开火**（= 枪口焰/弹壳该出现的那几帧）。 */
@@ -134,6 +141,7 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		addRenderLayer(new BowgunEffectSkillLayer(this));
 		addRenderLayer(new KineticSwordEnergyLayer(this));
 		addRenderLayer(new KineticSwordRotateEffectLayer(this));
+		addRenderLayer(new ThunderHammerEffectLayer(this));
 		addRenderLayer(new CombatBackpackRigLayer(this));
 		// 原版 PlayerRenderer 继续负责皮肤第二层、盔甲、披风和 Curios。
 		// ⚠️ **气流那一层默认不开**（2026-10-16 用户实测反馈："枪口特效完全糊着、像管风琴一列一列
@@ -193,6 +201,8 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		}
 		Entity renderedEntity = getCurrentEntity();
 		KineticSwordRotateEffect.apply(bone, renderedEntity,
+				animatable.currentAnimation(), partialTick);
+		ThunderHammerEffect.apply(bone, renderedEntity,
 				animatable.currentAnimation(), partialTick);
 		if (KineticSwordEnergyEffect.isEnergyBone(name)) {
 			KineticSwordEnergyEffect.applyVisibility(bone, renderedEntity,
@@ -368,6 +378,20 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		if (currentFrame && EFFECTS_BONE.equals(name)) {
 			org.joml.Vector3d world = bone.getWorldPosition();
 			EFFECTS_POSITIONS.put(renderedEntity.getId(),
+					new LocatorSample(new Vec3d(
+							world.x, world.y, world.z),
+							renderedEntity.getWorld().getTime()));
+		}
+		if (currentFrame && EFFECT_1_BONE.equals(name)) {
+			org.joml.Vector3d world = bone.getWorldPosition();
+			EFFECT_1_POSITIONS.put(renderedEntity.getId(),
+					new LocatorSample(new Vec3d(
+							world.x, world.y, world.z),
+							renderedEntity.getWorld().getTime()));
+		}
+		if (currentFrame && EFFECT_2_BONE.equals(name)) {
+			org.joml.Vector3d world = bone.getWorldPosition();
+			EFFECT_2_POSITIONS.put(renderedEntity.getId(),
 					new LocatorSample(new Vec3d(
 							world.x, world.y, world.z),
 							renderedEntity.getWorld().getTime()));
@@ -575,8 +599,27 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 
 	/** Latest authored Great-sword effects locator, rejected when stale. */
 	public static Vec3d effectsPosition(int playerId) {
+		return samplePosition(EFFECTS_POSITIONS, playerId);
+	}
+
+	/** Resolve a hammer / weapon particle marker against its authored bone. */
+	public static Vec3d authoredEffectPosition(int playerId,
+			String locator) {
+		return switch (locator == null ? "" : locator) {
+			case "aim" -> aimPosition(playerId);
+			case "EFFECT_1" -> samplePosition(
+					EFFECT_1_POSITIONS, playerId);
+			case "EFFECT_2" -> samplePosition(
+					EFFECT_2_POSITIONS, playerId);
+			case "effects" -> effectsPosition(playerId);
+			default -> locatorPosition(playerId);
+		};
+	}
+
+	private static Vec3d samplePosition(
+			Map<Integer, LocatorSample> positions, int playerId) {
 		MinecraftClient client = MinecraftClient.getInstance();
-		LocatorSample sample = EFFECTS_POSITIONS.get(playerId);
+		LocatorSample sample = positions.get(playerId);
 		if (client.world == null || sample == null
 				|| Math.abs(client.world.getTime() - sample.worldTime()) > 3L) {
 			return null;
@@ -591,6 +634,11 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 	 */
 	public static void acceptFirstPersonEffectsPosition(int playerId,
 			Vec3d position) {
+		acceptFirstPersonEffectPosition(playerId, "effects", position);
+	}
+
+	public static void acceptFirstPersonEffectPosition(int playerId,
+			String locator, Vec3d position) {
 		MinecraftClient client = MinecraftClient.getInstance();
 		if (client.world == null || client.player == null
 				|| client.player.getId() != playerId || position == null
@@ -598,7 +646,13 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 						client.player.getEyePos()) > 16.0D) {
 			return;
 		}
-		EFFECTS_POSITIONS.put(playerId,
+		Map<Integer, LocatorSample> target = switch (
+				locator == null ? "" : locator) {
+			case "EFFECT_1" -> EFFECT_1_POSITIONS;
+			case "EFFECT_2" -> EFFECT_2_POSITIONS;
+			default -> EFFECTS_POSITIONS;
+		};
+		target.put(playerId,
 				new LocatorSample(position, client.world.getTime()));
 	}
 

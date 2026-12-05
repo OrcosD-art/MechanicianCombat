@@ -29,7 +29,8 @@ import java.util.Map;
 public final class MeleeHitboxDebugRenderer {
 	private enum Shape {
 		ORIENTED_BOX,
-		RADIAL
+		RADIAL,
+		SPHERE
 	}
 
 	private record HitVolume(Shape shape, Vec3d center, Vec3d right,
@@ -63,7 +64,8 @@ public final class MeleeHitboxDebugRenderer {
 				|| client.player == null
 				|| !client.getEntityRenderDispatcher()
 						.shouldRenderHitboxes()
-				|| !TkGun.isMeleeWeapon(client.player)) {
+				|| !TkGun.supportsManualMelee(
+						client.player.getMainHandStack())) {
 			return;
 		}
 		GunClientState.Entry entry =
@@ -91,10 +93,13 @@ public final class MeleeHitboxDebugRenderer {
 			Matrix4f matrix = matrices.peek().getPositionMatrix();
 			VertexConsumer lines =
 					context.consumers().getBuffer(RenderLayer.getLines());
-			if (volume.shape() != Shape.RADIAL) {
-				drawOrientedBox(lines, matrix, volume, intersects);
-			} else {
-				drawRadialVolume(lines, matrix, volume, intersects);
+			switch (volume.shape()) {
+				case ORIENTED_BOX ->
+						drawOrientedBox(lines, matrix, volume, intersects);
+				case RADIAL ->
+						drawRadialVolume(lines, matrix, volume, intersects);
+				case SPHERE ->
+						drawSphere(lines, matrix, volume, intersects);
 			}
 			for (Entity target : targets) {
 				drawWorldBox(lines, matrix, target.getBoundingBox(),
@@ -132,6 +137,20 @@ public final class MeleeHitboxDebugRenderer {
 		Vec3d feet = player.getLerpedPos(tickDelta);
 
 		if (TkGun.isKineticSword(player)) {
+			if (entry.kineticSwordSpecial == 6) {
+				return new HitVolume(Shape.SPHERE,
+						player.getBoundingBox().getCenter(),
+						new Vec3d(1.0D, 0.0D, 0.0D),
+						new Vec3d(0.0D, 1.0D, 0.0D),
+						new Vec3d(0.0D, 0.0D, 1.0D),
+						TkGun.KINETIC_SWORD_EX_RADIUS,
+						TkGun.KINETIC_SWORD_EX_RADIUS,
+						TkGun.KINETIC_SWORD_EX_RADIUS,
+						net.minecraft.text.Text.translatable(
+								"item.mechaniciancombat.kinetic_sword")
+								.getString()
+								+ " EX6 9-block radius centered");
+			}
 			int step = kineticSwordStep(entry);
 			boolean finisher = entry.kineticSwordSpecial <= 0
 					&& step == 6 && entry.elapsed >=
@@ -149,6 +168,57 @@ public final class MeleeHitboxDebugRenderer {
 					TkGun.KINETIC_SWORD_ATTACK_HALF_HEIGHT,
 					attackRange * 0.5D,
 					kineticSwordLabel(entry, step, finisher));
+		}
+		if (TkGun.isThunderHammer(player)) {
+			yawDegrees = ThunderHammerExAimController.renderYaw(
+					player, tickDelta);
+			Vec3d hammerForward = Vec3d.fromPolar(0.0F,
+					yawDegrees).normalize();
+			Vec3d hammerUp = Vec3d.fromPolar(90.0F,
+					yawDegrees).normalize();
+			Vec3d hammerRight = hammerForward
+					.crossProduct(hammerUp).normalize();
+			if (entry.thunderHammerExHolding) {
+				return null;
+			}
+			if (entry.thunderHammerExAttack
+					&& entry.thunderHammerExStage > 0) {
+				double halfSize = entry.thunderHammerExStage <= 2
+						? TkGun.THUNDER_HAMMER_ATTACK_RANGES[3] * 0.5D
+						: TkGun.THUNDER_HAMMER_EX_STAGE34_HALF_SIZE;
+				double halfWidth = entry.thunderHammerExStage <= 2
+						? TkGun.THUNDER_HAMMER_ATTACK_HALF_WIDTH
+						: halfSize;
+				double halfHeight = entry.thunderHammerExStage <= 2
+						? TkGun.THUNDER_HAMMER_ATTACK_HALF_HEIGHT
+						: halfSize;
+				Vec3d center = feet.add(0.0D,
+						entry.thunderHammerExStage <= 2
+								? 1.0D : halfSize, 0.0D)
+						.add(hammerForward.multiply(halfSize));
+				return new HitVolume(Shape.ORIENTED_BOX, center,
+						hammerRight, hammerUp, hammerForward,
+						halfWidth, halfHeight,
+						halfSize, "Thunder Hammer GH-EX stage "
+								+ entry.thunderHammerExStage
+								+ (entry.thunderHammerExStage <= 2
+										? " front 3x3x2"
+										: " front 6x6x6"));
+			}
+			int step = Math.max(1, Math.min(4, entry.shotIndex));
+			double attackRange = TkGun.thunderHammerAttackRange(step);
+			Vec3d origin = feet.add(0.0D, 1.0D, 0.0D);
+			Vec3d center = origin.add(
+					hammerForward.multiply(attackRange * 0.5D));
+			String label = net.minecraft.text.Text.translatable(
+					"item.mechaniciancombat.thunder_hammer").getString()
+					+ " ATK_" + step
+					+ (step == 4 ? " double impact" : "");
+			return new HitVolume(Shape.ORIENTED_BOX, center,
+					hammerRight, hammerUp, hammerForward,
+					TkGun.THUNDER_HAMMER_ATTACK_HALF_WIDTH,
+					TkGun.THUNDER_HAMMER_ATTACK_HALF_HEIGHT,
+					attackRange * 0.5D, label);
 		}
 
 		double range = TkGun.MELEE_RANGE;
@@ -217,6 +287,9 @@ public final class MeleeHitboxDebugRenderer {
 		if (entry.kineticSwordSpecial <= 0) {
 			return step;
 		}
+		if (entry.kineticSwordSpecial == 6) {
+			return 6;
+		}
 		int currentStep = entry.kineticSwordSpecial;
 		int[] damageTicks = TkGun.kineticSwordSpecialDamageTicks(
 				entry.kineticSwordSpecial);
@@ -232,11 +305,15 @@ public final class MeleeHitboxDebugRenderer {
 			int step, boolean finisher) {
 		String suffix = entry.kineticSwordAccelerationAttack
 				? " sprint attack OBB"
+				: entry.kineticSwordSpecial == 6
+						? " / EX OBB"
 				: entry.kineticSwordSpecial > 0
 						? " / special " + entry.kineticSwordSpecial
 								+ "-5 OBB"
 						: " OBB";
-		return "Kinetic ATK_" + step + suffix
+		return net.minecraft.text.Text.translatable(
+				"item.mechaniciancombat.kinetic_sword").getString()
+				+ " ATK_" + step + suffix
 				+ (finisher ? " finisher" : "")
 				+ " reach=" + (finisher
 						? TkGun.KINETIC_SWORD_FINISHER_RANGE
@@ -246,7 +323,12 @@ public final class MeleeHitboxDebugRenderer {
 	private static List<Entity> intersectingTargets(PlayerEntity player,
 			HitVolume volume) {
 		List<Entity> targets = new ArrayList<>();
-		Box search = player.getBoundingBox().expand(14.0D, 6.0D, 14.0D);
+		double horizontal = Math.max(14.0D,
+				Math.max(volume.firstExtent(), volume.thirdExtent()) + 1.0D);
+		double vertical = Math.max(6.0D,
+				volume.secondExtent() + 1.0D);
+		Box search = player.getBoundingBox().expand(
+				horizontal, vertical, horizontal);
 		for (Entity entity : player.getWorld().getOtherEntities(player, search,
 				candidate -> candidate.isAlive() && candidate.canHit()
 						&& !candidate.isSpectator()
@@ -255,6 +337,8 @@ public final class MeleeHitboxDebugRenderer {
 				case ORIENTED_BOX -> orientedBoxOverlaps(
 						entity.getBoundingBox(), volume);
 				case RADIAL -> radialOverlaps(
+						entity.getBoundingBox(), volume);
+				case SPHERE -> sphericalOverlaps(
 						entity.getBoundingBox(), volume);
 			};
 			if (hit) {
@@ -273,6 +357,18 @@ public final class MeleeHitboxDebugRenderer {
 				+ (bounds.maxX - bounds.minX) * 0.5D
 				&& Math.abs(offset.dotProduct(volume.up()))
 						<= volume.secondExtent() + halfHeight;
+	}
+
+	private static boolean sphericalOverlaps(Box bounds, HitVolume volume) {
+		Vec3d center = volume.center();
+		double dx = Math.max(Math.max(bounds.minX - center.x, 0.0D),
+				center.x - bounds.maxX);
+		double dy = Math.max(Math.max(bounds.minY - center.y, 0.0D),
+				center.y - bounds.maxY);
+		double dz = Math.max(Math.max(bounds.minZ - center.z, 0.0D),
+				center.z - bounds.maxZ);
+		return dx * dx + dy * dy + dz * dz
+				<= volume.firstExtent() * volume.firstExtent();
 	}
 
 	private static boolean orientedBoxOverlaps(Box bounds,
@@ -389,6 +485,34 @@ public final class MeleeHitboxDebugRenderer {
 			}
 			previousBottom[0] = currentBottom;
 			previousTop[0] = currentTop;
+		}
+	}
+
+	private static void drawSphere(VertexConsumer lines, Matrix4f matrix,
+			HitVolume volume, boolean intersects) {
+		float red = intersects ? 1.0F : 0.15F;
+		float green = intersects ? 0.12F : 1.0F;
+		float blue = intersects ? 0.12F : 0.25F;
+		double radius = volume.firstExtent();
+		Vec3d center = volume.center();
+		for (int segment = 0; segment < 32; segment++) {
+			double a = Math.PI * 2.0D * segment / 32.0D;
+			double b = Math.PI * 2.0D * (segment + 1) / 32.0D;
+			Vec3d xyA = center.add(Math.cos(a) * radius, Math.sin(a) * radius,
+					0.0D);
+			Vec3d xyB = center.add(Math.cos(b) * radius, Math.sin(b) * radius,
+					0.0D);
+			Vec3d xzA = center.add(Math.cos(a) * radius, 0.0D,
+					Math.sin(a) * radius);
+			Vec3d xzB = center.add(Math.cos(b) * radius, 0.0D,
+					Math.sin(b) * radius);
+			Vec3d yzA = center.add(0.0D, Math.cos(a) * radius,
+					Math.sin(a) * radius);
+			Vec3d yzB = center.add(0.0D, Math.cos(b) * radius,
+					Math.sin(b) * radius);
+			line(lines, matrix, xyA, xyB, red, green, blue, 1.0F);
+			line(lines, matrix, xzA, xzB, red, green, blue, 1.0F);
+			line(lines, matrix, yzA, yzB, red, green, blue, 1.0F);
 		}
 	}
 

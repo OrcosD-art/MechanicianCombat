@@ -1,6 +1,7 @@
 package com.tk.gun.mixin;
 
 import com.tk.gun.TkGun;
+import com.tk.gun.client.HelmetClientState;
 import net.minecraft.client.MinecraftClient;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -13,7 +14,9 @@ public abstract class ShoulderSurfingCrosshairMixin {
 	@Inject(method = "doRenderCrosshair", at = @At("HEAD"), cancellable = true)
 	private void mechaniciancombat$hideShoulderCrosshair(CallbackInfoReturnable<Boolean> cir) {
 		MinecraftClient client = MinecraftClient.getInstance();
-		if (client.player != null && TkGun.holdingGun(client.player)) {
+		if (client.player != null && TkGun.holdingGun(client.player)
+				&& !TkGun.isMeleeWeapon(client.player)
+				&& HelmetClientState.isVisorOccluded(client.player)) {
 			cir.setReturnValue(false);
 		}
 	}

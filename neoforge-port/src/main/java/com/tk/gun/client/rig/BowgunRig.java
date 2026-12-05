@@ -2,6 +2,7 @@ package com.tk.gun.client.rig;
 
 import com.tk.gun.TkGun;
 import com.tk.gun.TkGunParticles;
+import com.tk.gun.client.ThunderHammerParticleEvents;
 import com.tk.gun.client.GunClientState;
 import com.tk.gun.client.GunCamera;
 import com.tk.gun.client.TkGunClient;
@@ -172,6 +173,21 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (effect == null || player == null || player.getWorld() == null) {
 			return;
 		}
+		boolean stage34Impact = "thunder_big".equals(effect)
+				&& "GH-EX_ATK_stage3/4".equals(currentAnimationName);
+		if (!stage34Impact
+				&& ("thunder".equals(effect) || "thunder_big".equals(effect))
+				&& currentAnimationName != null
+				&& currentAnimationName.startsWith("GH-EX_ATK")) {
+			// The release clips still contain a locator hit-lightning keyframe.
+			// Keep the hold clip's authored locator lightning, but suppress the
+			// release duplicate because the server emits it at the hit position.
+			return;
+		}
+		if (ThunderHammerParticleEvents.play(player, effect,
+				event.getKeyframeData().getLocator())) {
+			return;
+		}
 		if ("energy_converge".equals(effect)) {
 			String locatorName = event.getKeyframeData().getLocator();
 			String attachedLocator = locatorName == null ? "aim" : locatorName;
@@ -244,22 +260,6 @@ public final class BowgunRig implements GeoReplacedEntity {
 			}
 			return;
 		}
-		if ("thunder_big".equals(effect)) {
-			String locatorName = event.getKeyframeData().getLocator();
-			net.minecraft.util.math.Vec3d locator = "aim".equals(locatorName)
-					? BowgunRigRenderer.aimPosition(player.getId())
-					: BowgunRigRenderer.locatorPosition(player.getId());
-			if (locator != null) {
-				net.minecraft.util.math.Vec3d spawn =
-						thunderBigGroundAnchor(player, locator);
-				player.getWorld().addParticle(TkGunParticles.THUNDER_BIG,
-						spawn.x, spawn.y, spawn.z,
-						0.0D, 0.0D, 0.0D);
-				TkGun.LOGGER.info("[mechaniciancombat] ATK_hold_over thunder_big -> locator player={}",
-						player.getName().getString());
-			}
-			return;
-		}
 		if ("flash".equals(effect)) {
 			String locatorName = event.getKeyframeData().getLocator();
 			net.minecraft.util.math.Vec3d locator = "aim".equals(locatorName)
@@ -297,34 +297,6 @@ public final class BowgunRig implements GeoReplacedEntity {
 						player.getName().getString());
 			}
 		}
-	}
-
-	/**
-	 * The authored thunder_big frame has its lowest opaque pixel on the
-	 * billboard centre line. Keep the locator's X/Z impact point, but place the
-	 * particle centre on the first block surface below the player so the
-	 * visible lower edge sits on the ground instead of inheriting the low
-	 * weapon pose at 0.875 seconds.
-	 */
-	private static net.minecraft.util.math.Vec3d thunderBigGroundAnchor(
-			net.minecraft.entity.player.PlayerEntity player,
-			net.minecraft.util.math.Vec3d locator) {
-		net.minecraft.util.math.Vec3d start = new net.minecraft.util.math.Vec3d(
-				locator.x, player.getY() + 0.5D, locator.z);
-		net.minecraft.util.math.Vec3d end = new net.minecraft.util.math.Vec3d(
-				locator.x, player.getY() - 16.0D, locator.z);
-		net.minecraft.util.hit.BlockHitResult hit = player.getWorld().raycast(
-				new net.minecraft.world.RaycastContext(start, end,
-						net.minecraft.world.RaycastContext.ShapeType.COLLIDER,
-						net.minecraft.world.RaycastContext.FluidHandling.NONE,
-						player));
-		if (hit.getType() == net.minecraft.util.hit.HitResult.Type.BLOCK) {
-			return new net.minecraft.util.math.Vec3d(
-					locator.x, hit.getPos().y + 0.002D, locator.z);
-		}
-		// Void, unloaded terrain, or an unsupported location: retain the
-		// authored locator behaviour rather than dropping the effect.
-		return locator;
 	}
 
 	/**
@@ -573,6 +545,16 @@ public final class BowgunRig implements GeoReplacedEntity {
 	private int kineticRunBackIdleUntil = -1;
 	private int kineticBackIdleShotSeq = Integer.MIN_VALUE;
 	private boolean kineticWasRunning;
+	/** Authored Thunder Hammer idle_to_run length: 0.25 s = 5 client ticks. */
+	private static final int THUNDER_HAMMER_RUN_ENTRY_TICKS = 5;
+	private static final int THUNDER_HAMMER_GALLOP_ENTRY_TICKS = 5;
+	private static final int THUNDER_HAMMER_GALLOP_EXIT_TICKS = 8;
+	private static final int THUNDER_HAMMER_GALLOP_RUN_TICKS = 3;
+	private int hammerGallopEnterUntil = -1;
+	private int hammerGallopExitUntil = -1;
+	private boolean hammerGallopWanted;
+	private boolean hammerGallopFromRun;
+	private boolean hammerGallopToRun;
 
 	/**
 	 * The Kinetic Sword leap and its landing recovery belong exclusively to
@@ -583,6 +565,26 @@ public final class BowgunRig implements GeoReplacedEntity {
 		kineticRunTransitionUntil = -1;
 		kineticRunBackIdleUntil = -1;
 		kineticWasRunning = false;
+		hammerGallopEnterUntil = -1;
+		hammerGallopExitUntil = -1;
+		hammerGallopWanted = false;
+		hammerGallopFromRun = false;
+		hammerGallopToRun = false;
+	}
+
+	private String thunderHammerGallopUpperAnimation() {
+		int now = TkGunClient.ticks();
+		if (now < hammerGallopEnterUntil) {
+			return hammerGallopFromRun
+					? "GS_run_to_idle-gallop"
+					: "idle_to_idle-gallop";
+		}
+		if (now < hammerGallopExitUntil) {
+			return hammerGallopToRun
+					? "idle-gallop_to_run"
+					: "idle-gallop_to_idle";
+		}
+		return null;
 	}
 
 	/** 播动画的统一入口（顺便记下名字给日志）。 */
@@ -610,6 +612,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 			if (entry.meleeReturning) {
 				resetKineticRunAnimationBridges();
 			}
+			boolean enteringBackIdle = false;
 			int step = Math.max(1, Math.min(6, entry.shotIndex));
 			String name = entry.meleeReturning
 					? "GS_ATK_" + step + "_back-idle"
@@ -623,25 +626,26 @@ public final class BowgunRig implements GeoReplacedEntity {
 					return PlayState.CONTINUE;
 				}
 				kineticBackIdleShotSeq = entry.shotSeq;
+				enteringBackIdle = true;
 				TkGun.LOGGER.info(
 						"[mechaniciancombat] kinetic sword back-idle begin {} seq={} player={}",
 						name, entry.shotSeq, player.getName().getString());
-				state.getController().forceAnimationReset();
 			}
 			entry.lastMeleeAnimation = name;
-			state.getController().transitionLength(0);
+			state.getController().transitionLength(
+					enteringBackIdle ? 1 : 0);
 			return play(state, name);
-		}
-		if (!player.isOnGround()) {
-			state.getController().transitionLength(0);
-			return play(state,
-					GunClientState.skillJumpAnimation(entity.getId()));
 		}
 		if (entry != null && entry.state == TkGun.State.IDLE
 				&& TkGunClient.ticks() < entry.kineticSwordLandingIdleUntil) {
 			resetKineticRunAnimationBridges();
 			state.getController().transitionLength(0);
 			return play(state, "fall_back-idle");
+		}
+		if (!player.isOnGround()) {
+			state.getController().transitionLength(0);
+			return play(state,
+					GunClientState.skillJumpAnimation(entity.getId()));
 		}
 		String walk = TkGunClient.walkAnimation(entity.getId());
 		boolean moving = TkGunClient.isMoving(entity.getId())
@@ -687,6 +691,177 @@ public final class BowgunRig implements GeoReplacedEntity {
 		}
 		state.getController().transitionLength(1);
 		return play(state, "idle");
+	}
+
+	private PlayState pickThunderHammer(AnimationState<BowgunRig> state,
+			GunClientState.Entry entry) {
+		currentAnimationTick = state.getAnimationTick();
+		Entity entity = entityOf(state);
+		if (!(entity instanceof net.minecraft.entity.player.PlayerEntity player)) {
+			return play(state, "idle");
+		}
+		if (entry != null && entry.state == TkGun.State.MELEE) {
+			int step = Math.max(1, Math.min(4, entry.shotIndex));
+			String name;
+			if (entry.thunderHammerExReturning) {
+				name = entry.thunderHammerExStage <= 2
+						? "GH_ATK_1_back-idle"
+						: "GS_ATK_EX_stage4_back-idle";
+			} else if (entry.thunderHammerExHolding) {
+				name = TkGun.thunderHammerExEntryAnimation(step);
+			} else if (entry.thunderHammerExAttack) {
+				name = TkGun.thunderHammerExAttackAnimation(
+						entry.thunderHammerExStage);
+			} else {
+				name = entry.meleeReturning
+						? "GH_ATK_" + step + "_back-idle"
+						: "GH_ATK_" + step;
+			}
+			entry.lastMeleeAnimation = name;
+			state.getController().transitionLength(0);
+			return play(state, name);
+		}
+		if (entry != null && entry.state == TkGun.State.SKILL_JUMP) {
+			resetKineticRunAnimationBridges();
+			state.getController().transitionLength(0);
+			return play(state,
+					GunClientState.kineticSwordJumpAnimation(
+							entity.getId(), entry.kineticSwordRunJump));
+		}
+		if (entry != null && entry.state == TkGun.State.IDLE
+				&& TkGunClient.ticks()
+						< entry.kineticSwordLandingIdleUntil) {
+			resetKineticRunAnimationBridges();
+			state.getController().transitionLength(0);
+			return play(state, "fall_back-idle");
+		}
+		if (!player.isOnGround()) {
+			boolean runJump = player.isSprinting()
+					|| TkGunClient.hasMovementInput(entity.getId())
+							&& player.getVelocity().horizontalLength() >= 0.2D;
+			String name = player.getVelocity().y > 0.01D
+					? runJump ? "GS_run_jump" : "jump"
+					: runJump ? "GS_run_fall" : "fall";
+			state.getController().transitionLength(0);
+			return play(state, name);
+		}
+		String walk = TkGunClient.walkAnimation(entity.getId());
+		boolean moving = TkGunClient.isMoving(entity.getId())
+				|| TkGunClient.hasMovementInput(entity.getId());
+		boolean sprintInput = player.isSprinting();
+		boolean chainReady =
+				com.tk.gun.client.SoulAnchorSkillClientState
+						.ready(entity.getId());
+		if (entity == net.minecraft.client.MinecraftClient
+				.getInstance().player) {
+			sprintInput = sprintInput
+					|| net.minecraft.client.MinecraftClient.getInstance()
+							.options.sprintKey.isPressed();
+		}
+		if (chainReady) {
+			sprintInput = false;
+		}
+		boolean dashForwardRun = chainReady
+				&& GunClientState.dashing(entity.getId())
+				&& "run".equals(walk);
+		boolean running = (!chainReady || dashForwardRun) && moving
+				&& (sprintInput || "run".equals(walk)
+						|| player.getVelocity().horizontalLength()
+								>= 0.25D);
+		boolean wasRunningBefore = kineticWasRunning;
+		boolean gallopWanted = !chainReady && !player.isSneaking()
+				&& !running
+				&& GunClientState.dashing(entity.getId());
+		if (gallopWanted && !hammerGallopWanted) {
+			hammerGallopEnterUntil = TkGunClient.ticks()
+					+ (wasRunningBefore
+							? THUNDER_HAMMER_GALLOP_RUN_TICKS
+							: THUNDER_HAMMER_GALLOP_ENTRY_TICKS);
+			hammerGallopFromRun = wasRunningBefore;
+			hammerGallopExitUntil = -1;
+		} else if (!gallopWanted && hammerGallopWanted) {
+			hammerGallopExitUntil = TkGunClient.ticks()
+					+ (running ? THUNDER_HAMMER_GALLOP_RUN_TICKS
+							: THUNDER_HAMMER_GALLOP_EXIT_TICKS);
+			hammerGallopToRun = running;
+			hammerGallopEnterUntil = -1;
+			if (running) {
+				kineticRunTransitionUntil = hammerGallopExitUntil;
+			}
+		}
+		hammerGallopWanted = gallopWanted;
+		if (running && !kineticWasRunning) {
+			if (!(hammerGallopToRun
+					&& TkGunClient.ticks() < hammerGallopExitUntil)) {
+				kineticRunTransitionUntil = TkGunClient.ticks()
+						+ THUNDER_HAMMER_RUN_ENTRY_TICKS;
+			}
+		}
+		if (!running && kineticWasRunning) {
+			kineticRunBackIdleUntil = TkGunClient.ticks() + 6;
+		}
+		kineticWasRunning = running;
+		if (hammerGallopWanted) {
+			if (TkGunClient.ticks() < hammerGallopEnterUntil) {
+				// Keep GS_run as the lower/base source when entering gallop from
+				// a run. It continuously writes body.x=-22.5 while the upper
+				// bridge returns body.x to zero. Switching the base to idle here
+				// removes that channel early and causes a hard body reset.
+				state.getController().transitionLength(0);
+				if (hammerGallopFromRun) {
+					return play(state, "GS_run");
+				}
+				return play(state,
+						walk != null && walk.startsWith("walk_")
+								? "GS_" + walk : "idle");
+			}
+			state.getController().transitionLength(
+					"idle-gallop".equals(currentAnimationName) ? 0 : 1);
+			return play(state, "idle-gallop");
+		}
+		if (running) {
+			if (TkGunClient.ticks() < hammerGallopExitUntil
+					&& hammerGallopToRun) {
+				// The bridge has no leg channels by design. Crossfade the base
+				// controller so the legs do not snap from gallop to GS_run.
+				state.getController().transitionLength(1);
+				return play(state, "GS_run");
+			}
+			if (TkGunClient.ticks() < kineticRunTransitionUntil) {
+				state.getController().transitionLength(0);
+				return play(state, "idle_to_run");
+			}
+			state.getController().transitionLength(
+					"GS_run".equals(currentAnimationName) ? 0 : 1);
+			return play(state, "GS_run");
+		}
+		if (walk != null && walk.startsWith("walk_")) {
+			String directional = "GS_" + walk;
+			state.getController().transitionLength(
+					directional.equals(currentAnimationName) ? 0 : 1);
+			return play(state, directional);
+		}
+		if (TkGunClient.ticks() < hammerGallopExitUntil
+				&& !hammerGallopToRun) {
+			state.getController().transitionLength(0);
+			return play(state, "idle");
+		}
+		if (TkGunClient.ticks() < kineticRunBackIdleUntil) {
+			state.getController().transitionLength(0);
+			return play(state, "GS_run_back-idle");
+		}
+		state.getController().transitionLength(1);
+		return play(state, "idle");
+	}
+
+	private PlayState pickCombatMelee(AnimationState<BowgunRig> state,
+			GunClientState.Entry entry) {
+		Entity entity = entityOf(state);
+		if (entity instanceof net.minecraft.entity.player.PlayerEntity player
+				&& TkGun.isThunderHammer(player)) {
+			return pickThunderHammer(state, entry);
+		}
+		return pickKineticSword(state, entry);
 	}
 
 	/**
@@ -774,7 +949,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 		}
 		if (entity instanceof net.minecraft.entity.player.PlayerEntity player
 				&& WarBannerSkillClientState.isActive(entity.getId())
-				&& TkGun.isKineticSword(player)) {
+				&& TkGun.isBasicCombatWeapon(player)) {
 			state.getController().transitionLength(0);
 			state.setControllerSpeed(1.0F);
 			return state.setAndContinue(rawFor("GS_skill_flag"));
@@ -795,6 +970,21 @@ public final class BowgunRig implements GeoReplacedEntity {
 					&& swordState.state == TkGun.State.MELEE) {
 				resetKineticRunAnimationBridges();
 				return PlayState.STOP;
+			}
+			if (TkGun.isThunderHammer(player)) {
+				String gallopTransition =
+						thunderHammerGallopUpperAnimation();
+				if (gallopTransition != null) {
+					// idle-gallop bobs the Great_hammer position; the bridge's
+					// first key is a fixed midpoint, so blend into it instead of
+					// snapping the hammer from the current gallop phase.
+					state.getController().transitionLength(1);
+					return state.setAndContinue(
+							rawFor(gallopTransition));
+				}
+				if (hammerGallopWanted) {
+					return PlayState.STOP;
+				}
 			}
 			boolean running = TkGunClient.isMoving(entity.getId())
 					&& (player.isSprinting() || "run".equals(
@@ -990,7 +1180,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 				&& com.tk.gun.client.SoulAnchorSkillClientState
 						.postSwordDragActive(entity.getId())) {
 			if (!(entity instanceof net.minecraft.entity.player.PlayerEntity player)
-					|| player.isOnGround() || !TkGun.isKineticSword(player)) {
+					|| player.isOnGround()
+					|| !TkGun.isBasicCombatWeapon(player)) {
 				com.tk.gun.client.SoulAnchorSkillClientState
 						.clearPostSwordDrag(entity.getId());
 			} else {
@@ -1002,9 +1193,11 @@ public final class BowgunRig implements GeoReplacedEntity {
 					com.tk.gun.client.SoulAnchorSkillClientState
 							.clearPostSwordDrag(player.getId());
 				} else {
-					String name = player.getVelocity().y > 0.01D
-							? "chain_drag_sword"
-							: "chain_drag_sword_fall";
+					String name = TkGun.isThunderHammer(player)
+							? "chain_drag_sword_hammer"
+							: player.getVelocity().y > 0.01D
+									? "chain_drag_sword"
+									: "chain_drag_sword_fall";
 					if (!name.equals(soulAnchorSkillName)) {
 						soulAnchorSkillName = name;
 						state.getController().transitionLength(0);
@@ -1589,7 +1782,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 				state.getController().forceAnimationReset();
 			}
 			if (soulAnchor != null && soulAnchor.swordSkill()) {
-				return pickKineticSword(state, e);
+				return pickCombatMelee(state, e);
 			}
 			state.getController().transitionLength(0);
 			return play(state,
@@ -1600,22 +1793,22 @@ public final class BowgunRig implements GeoReplacedEntity {
 				.ready(entity.getId())) {
 			if (entity instanceof net.minecraft.entity.player.PlayerEntity player
 					&& TkGun.isMeleeWeapon(player)) {
-				return pickKineticSword(state, e);
+				return pickCombatMelee(state, e);
 			}
 			String walk = TkGunClient.walkAnimation(entity.getId());
 			return play(state, walk == null ? "idle" : walk);
 		}
 		if (WarBannerSkillClientState.isActive(entity.getId())) {
 			if (entity instanceof net.minecraft.entity.player.PlayerEntity player
-					&& TkGun.isKineticSword(player)) {
-				return pickKineticSword(state, e);
+					&& TkGun.isBasicCombatWeapon(player)) {
+				return pickCombatMelee(state, e);
 			}
 			state.getController().transitionLength(0);
 			return play(state, "skill_flag_gun");
 		}
 		if (entity instanceof net.minecraft.entity.player.PlayerEntity player
 				&& TkGun.isMeleeWeapon(player)) {
-			return pickKineticSword(state, e);
+			return pickCombatMelee(state, e);
 		}
 		if (e != null && e.airborneIdle) {
 			return play(state,
@@ -1851,7 +2044,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 	private static final Set<String> LOOPING = new HashSet<>(Set.of(
 			"idle", "run", "walk_front", "walk_back", "walk_left", "walk_right",
 			"GS_walk_front", "GS_walk_back", "GS_walk_left", "GS_walk_right",
-			"GS_run", "veritas_accelerated_run", "Focus_hold", "idle_upper"));
+			"GS_run", "idle-gallop", "veritas_accelerated_run",
+			"Focus_hold", "idle_upper"));
 	private static final Map<String, RawAnimation> RAW = new HashMap<>();
 
 	private static RawAnimation rawFor(String name) {

@@ -91,7 +91,9 @@ public final class GunReticle {
 			return;
 		}
 		reticleVisible = false;
-		if (!TkGun.holdingGun(client.player)) {
+		if (!TkGun.holdingGun(client.player)
+				|| TkGun.isMeleeWeapon(client.player)
+				|| !HelmetClientState.isVisorOccluded(client.player)) {
 			transitionProgress = 0.0F;
 			lastTransitionNanos = 0L;
 			resetInterpolation();

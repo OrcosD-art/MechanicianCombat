@@ -21,7 +21,7 @@ public abstract class SoulAnchorFirstPersonMixin {
 	private void mechaniciancombat$renderSoulAnchorFpa(float tickDelta,
 			MatrixStack matrices, VertexConsumerProvider.Immediate consumers,
 			ClientPlayerEntity player, int light, CallbackInfo ci) {
-		if (TkGun.isKineticSword(player)
+		if (TkGun.isBasicCombatWeapon(player)
 				|| !SoulAnchorSkillClientState.firstPersonActive(
 						player.getId())) {
 			return;

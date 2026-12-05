@@ -2,6 +2,7 @@ package com.tk.gun.entity;
 
 import com.tk.gun.CombatTargeting;
 import com.tk.gun.TkGun;
+import com.tk.gun.projectile.ProjectileHitResolver;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
@@ -66,6 +67,8 @@ public class BulletEntity extends Entity {
 	private final Set<Integer> grapeshotTouchedEntities = new HashSet<>();
 	private double grapeshotTravelled;
 	private GrapeshotVolley grapeshotVolley;
+	private Vec3d visualSteerDirection;
+	private int visualSteerTicks;
 
 	@FunctionalInterface
 	public interface GuidedImpactHandler {
@@ -87,9 +90,23 @@ public class BulletEntity extends Entity {
 		setVelocity(d.multiply(speed));
 		remaining = Math.max(0.0D, distance);
 		grapeshotTravelled = 0.0D;
+		visualSteerDirection = null;
+		visualSteerTicks = 0;
 		prevX = getX();
 		prevY = getY();
 		prevZ = getZ();
+	}
+
+	/** Visible-only direction blend; server hitscan damage has already been resolved. */
+	public void steerVisualDirection(Vec3d direction, int ticks) {
+		if (direction == null || direction.lengthSquared() < 1.0E-6D
+				|| ticks <= 0) {
+			visualSteerDirection = null;
+			visualSteerTicks = 0;
+			return;
+		}
+		visualSteerDirection = direction.normalize();
+		visualSteerTicks = ticks;
 	}
 
 	public void setBulletStyle(int style) {
@@ -132,6 +149,15 @@ public class BulletEntity extends Entity {
 		}
 		Vec3d from = getPos();
 		Vec3d v = getVelocity();
+		if (visualSteerTicks > 0 && visualSteerDirection != null
+				&& v.lengthSquared() > 1.0E-8D) {
+			Vec3d steered = slerpDirection(v.normalize(),
+					visualSteerDirection, 1.0D / visualSteerTicks);
+			setVelocity(steered.multiply(v.length()));
+			velocityModified = true;
+			v = getVelocity();
+			visualSteerTicks--;
+		}
 		List<LivingEntity> roseCandidates = null;
 		if (style == STYLE_ROSE_QUARTZ && getWorld() instanceof ServerWorld guidedWorld) {
 			Vec3d currentDirection = v.normalize();
@@ -206,6 +232,23 @@ public class BulletEntity extends Entity {
 			}
 			discard();                    // 到落点（爆裂粒子那一下在 fireOnce 里已经放了）
 		}
+	}
+
+	private static Vec3d slerpDirection(Vec3d from, Vec3d to,
+			double amount) {
+		double dot = Math.max(-1.0D, Math.min(1.0D,
+				from.dotProduct(to)));
+		double angle = Math.acos(dot);
+		if (angle < 1.0E-5D || amount >= 1.0D) {
+			return to;
+		}
+		double sin = Math.sin(angle);
+		if (Math.abs(sin) < 1.0E-7D) {
+			return to;
+		}
+		double a = Math.sin((1.0D - amount) * angle) / sin;
+		double b = Math.sin(amount * angle) / sin;
+		return from.multiply(a).add(to.multiply(b)).normalize();
 	}
 
 	private Vec3d guidedDirection(ServerWorld world, Vec3d from, Vec3d direction,
@@ -329,39 +372,16 @@ public class BulletEntity extends Entity {
 
 	private boolean roseQuartzCollides(ServerWorld world, Vec3d from, Vec3d to,
 									   Vec3d direction, List<LivingEntity> candidates) {
-		BlockHitResult blockHit = world.raycast(new RaycastContext(from, to,
-				RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, this));
-		double blockDistance = blockHit.getType() == HitResult.Type.MISS
-				? Double.MAX_VALUE : from.distanceTo(blockHit.getPos());
-
-		Box search = Box.from(from).stretch(to.subtract(from)).expand(1.0D);
-		EntityHitResult bestEntityHit = null;
-		double bestEntityDistance = Double.MAX_VALUE;
-		if (candidates != null) {
-			for (LivingEntity candidate : candidates) {
-				Box bounds = candidate.getBoundingBox().expand(1.0D);
-				if (!bounds.intersects(search)) {
-					continue;
-				}
-				java.util.Optional<Vec3d> hit = bounds.raycast(from, to);
-				if (hit.isEmpty()) {
-					continue;
-				}
-				double distance = from.distanceTo(hit.get());
-				if (distance < bestEntityDistance) {
-					bestEntityDistance = distance;
-					bestEntityHit = new EntityHitResult(candidate, hit.get());
-				}
-			}
-		}
-
-		if (bestEntityHit != null && bestEntityDistance <= blockDistance) {
-			Entity target = bestEntityHit.getEntity();
-			triggerGuidedImpact(target, bestEntityHit.getPos(), direction);
+		ProjectileHitResolver.Hit hit = ProjectileHitResolver.resolve(
+				world, this, from, to, 1.0D,
+				candidates == null ? List.of() : candidates);
+		if (hit.entityHit() != null) {
+			triggerGuidedImpact(hit.entityHit().getEntity(),
+					hit.entityHit().getPos(), direction);
 			return true;
 		}
-		if (blockHit.getType() != HitResult.Type.MISS) {
-			triggerGuidedImpact(null, blockHit.getPos(), direction);
+		if (hit.blockHit().getType() != HitResult.Type.MISS) {
+			triggerGuidedImpact(null, hit.blockHit().getPos(), direction);
 			return true;
 		}
 		return false;
@@ -379,13 +399,11 @@ public class BulletEntity extends Entity {
 		if (grapeshotVolley == null) {
 			return true;
 		}
-		for (Entity entity : grapeshotVolley.candidates(world)) {
-			java.util.Optional<Vec3d> hit = entity.getBoundingBox().expand(0.08D).raycast(from, to);
-			if (hit.isEmpty()) {
-				continue;
-			}
-			if (grapeshotTouchedEntities.add(entity.getId())) {
-				spawnImpact(world, hit.get());
+		for (EntityHitResult hit : ProjectileHitResolver.raycastAll(
+				this, from, to, 0.08D,
+				grapeshotVolley.candidates(world))) {
+			if (grapeshotTouchedEntities.add(hit.getEntity().getId())) {
+				spawnImpact(world, hit.getPos());
 			}
 		}
 		return true;

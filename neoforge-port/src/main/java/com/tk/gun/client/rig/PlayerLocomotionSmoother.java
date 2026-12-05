@@ -58,7 +58,10 @@ public final class PlayerLocomotionSmoother {
 			return raw;
 		}
 		double sampleTime = client.world.getTime()
-				+ MathHelper.clamp(tickDelta, 0.0F, 1.0F);
+				+ (com.tk.gun.client.LocomotionIsolationDebug
+						.smoothingPerRenderEnabled()
+						? MathHelper.clamp(tickDelta, 0.0F, 1.0F)
+						: 0.0D);
 		State state = states.computeIfAbsent(player.getUuid(),
 				ignored -> new State());
 		if (Double.isNaN(state.lastSampleTime)) {
@@ -178,7 +181,7 @@ public final class PlayerLocomotionSmoother {
 		Map<String, BowgunPlayerAnimatorPose.BonePose> output =
 				new HashMap<>(next);
 
-		if (secondaryMotion && !settledIdle) {
+		if (secondaryMotion && player == client.player && !settledIdle) {
 			float chestBob = (float) (gaitSecondary
 					* (0.055D * state.walkIntensity
 							+ 0.085D * state.runIntensity)

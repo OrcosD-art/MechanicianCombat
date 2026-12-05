@@ -38,7 +38,7 @@ public final class BackpackLauncherRules {
 			return false;
 		}
 		return switch (BackpackUpgradeData.launcherType(backpack)) {
-			case PORTABLE, AUTO -> true;
+			case PORTABLE, AUTO, BATTLE_BANNER -> true;
 			case JUMP_THRUSTER -> BackpackUpgradeData.canUseMissileBox(backpack);
 			default -> false;
 		};

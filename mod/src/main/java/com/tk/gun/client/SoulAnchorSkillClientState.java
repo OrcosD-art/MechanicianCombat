@@ -264,27 +264,37 @@ public final class SoulAnchorSkillClientState {
 		if (entry == null) {
 			return null;
 		}
+		boolean thunderHammer = isThunderHammer(playerId);
 		return switch (entry.phase()) {
 			case SoulAnchorSkillPayload.READY -> entry.swordSkill()
-					? entry.readyFromRun()
-							? "chain_run_ready_sword"
-							: "chain_ready_sword"
+					? thunderHammer
+							? entry.readyFromRun()
+									? "chain_run_ready_hammer"
+									: "chain_ready_hammer"
+							: entry.readyFromRun()
+									? "chain_run_ready_sword"
+									: "chain_ready_sword"
 					: entry.gunHeld() ? "chain_ready_gun_upper" : "chain_ready";
 			case SoulAnchorSkillPayload.RECALL -> "chain_drag_entity";
 			case SoulAnchorSkillPayload.GUN_RECALL ->
 					entry.swordSkill() ? "chain_drag_entity"
 							: "chain_throw_gun_drag_upper";
 			case SoulAnchorSkillPayload.DRAG -> entry.swordSkill()
-					? "chain_drag_sword" : "chain_drag";
+					? thunderHammer ? "chain_drag_hammer"
+							: "chain_drag_sword"
+					: "chain_drag";
 			case SoulAnchorSkillPayload.DRAG_ENTITY -> "chain_drag_entity";
 			case SoulAnchorSkillPayload.GUN_THROW -> entry.swordSkill()
-					? "chain_throw_sword"
+					? thunderHammer ? "chain_throw_hammer"
+							: "chain_throw_sword"
 					: entry.gunHeld() ? "chain_throw_gun_upper" : "chain_throw";
 			case SoulAnchorSkillPayload.ANCHOR_FLIGHT -> entry.swordSkill()
-					? "chain_throw_sword"
+					? thunderHammer ? "chain_throw_hammer"
+							: "chain_throw_sword"
 					: entry.gunHeld() ? "chain_throw_gun_upper" : "chain_throw";
 			case SoulAnchorSkillPayload.ANCHOR_STALL -> entry.swordSkill()
-					? "chain_throw_sword"
+					? thunderHammer ? "chain_throw_hammer"
+							: "chain_throw_sword"
 					: entry.gunHeld() ? "chain_throw_gun_upper" : "chain_throw";
 			case SoulAnchorSkillPayload.GUN_DRAG_ENTITY ->
 					"chain_throw_gun_drag_upper";
@@ -294,8 +304,20 @@ public final class SoulAnchorSkillClientState {
 					"chain_sliding_to_idle_upper";
 			case SoulAnchorSkillPayload.GUN_SLIDING_TO_RUN ->
 					"chain_sliding_to_run_upper";
-			default -> entry.swordSkill() ? "chain_throw_sword" : "chain_throw";
+			default -> entry.swordSkill()
+					? thunderHammer ? "chain_throw_hammer"
+							: "chain_throw_sword"
+					: "chain_throw";
 		};
+	}
+
+	private static boolean isThunderHammer(int playerId) {
+		net.minecraft.client.MinecraftClient client =
+				net.minecraft.client.MinecraftClient.getInstance();
+		return client.world != null
+				&& client.world.getEntityById(playerId)
+						instanceof net.minecraft.entity.player.PlayerEntity player
+				&& com.tk.gun.TkGun.isThunderHammer(player);
 	}
 
 	private SoulAnchorSkillClientState() {

@@ -23,7 +23,8 @@ import java.util.UUID;
 
 /** One-shot upper-body animation for deploying the War Banner. */
 public final class WarBannerPlayerAnimation {
-	private static final int LAYER_PRIORITY = 26;
+	/** Above Better Combat (2000) and the gun/sword pose bridge (2100). */
+	private static final int LAYER_PRIORITY = 2101;
 	private static final Identifier CLIP = TkGun.id("flag_skill");
 	private static final Map<UUID, ModifierLayer<IAnimation>> LAYERS =
 			new HashMap<>();

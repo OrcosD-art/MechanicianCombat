@@ -77,7 +77,8 @@ public final class BackpackAmmoInventory implements Inventory {
 			return;
 		}
 		backing = stack.copyWithCount(
-				Math.min(stack.getCount(), stack.getMaxCount()));
+				Math.min(stack.getCount(),
+						BackpackAmmoData.maxStoredCount(owner, stack)));
 		initialized = true;
 		persistBacking();
 	}

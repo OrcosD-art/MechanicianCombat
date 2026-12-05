@@ -49,7 +49,8 @@ public final class CombatBackpackAccessoryRenderer implements AccessoryRenderer 
 			// are therefore skin pixels, not blocks.
 			matrices.translate(0.5D, 0.75D, -0.25D);
 			matrices.scale(-2.0F, 2.0F, -2.0F);
-			CombatBackpackGeoRenderer.getAccessory().renderAttached(
+			CombatBackpackGeoRenderer.getAccessory(
+					CombatBackpackGeoRenderer.usesBannerBackpack(stack)).renderAttached(
 					stack, reference.entity(), matrices, consumers, light, tickDelta);
 		} finally {
 			matrices.pop();

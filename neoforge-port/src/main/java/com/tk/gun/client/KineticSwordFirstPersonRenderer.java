@@ -58,6 +58,9 @@ public final class KineticSwordFirstPersonRenderer
 		instance.currentItemStack = stack;
 		if (!snapshot.animation().equals(lastAnimation)
 				|| snapshot.revision() != lastRevision) {
+			boolean blendRecovery = !snapshot.animation()
+					.equals(lastAnimation)
+					&& snapshot.animation().endsWith("_back-idle");
 			lastAnimation = snapshot.animation();
 			lastRevision = snapshot.revision();
 			var manager = item.getAnimatableInstanceCache()
@@ -65,9 +68,14 @@ public final class KineticSwordFirstPersonRenderer
 			var controller = manager.getAnimationControllers()
 					.get("sword_fpa");
 			if (controller != null) {
-				controller.forceAnimationReset();
+				controller.transitionLength(blendRecovery ? 1 : 0);
+				if (!blendRecovery) {
+					controller.forceAnimationReset();
+				}
 			}
-			manager.clearSnapshotCache();
+			if (!blendRecovery) {
+				manager.clearSnapshotCache();
+			}
 		}
 		ModelTransformationMode mode =
 				player.getMainArm() == Arm.LEFT

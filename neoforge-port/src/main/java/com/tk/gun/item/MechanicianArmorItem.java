@@ -4,8 +4,10 @@ import com.tk.gun.TkGun;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ArmorItem;
 import net.minecraft.item.ArmorMaterial;
+import net.minecraft.item.ArmorMaterials;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.component.DataComponentTypes;
 import net.minecraft.item.tooltip.TooltipType;
 import net.minecraft.recipe.Ingredient;
 import net.minecraft.registry.entry.RegistryEntry;
@@ -26,15 +28,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Netherite-stat armor with a dedicated transparent vanilla armor layer.
- *
- * <p>Using {@code ArmorMaterials.NETHERITE} directly makes every vanilla-style
- * armor renderer resolve the netherite player texture. The authored Gecko
- * geometry is rendered separately, so the vanilla layer must remain visually
- * empty while retaining the same combat attributes as netherite.</p>
+ * Netherite-defense armor with a dedicated transparent vanilla armor layer.
+ * It cannot take durability damage or receive enchantments.
  */
 public final class MechanicianArmorItem extends ArmorItem implements GeoItem {
-	private static final int NETHERITE_DURABILITY_MULTIPLIER = 37;
 	private static final RegistryEntry<ArmorMaterial> MECHANICIAN_MATERIAL =
 			new RegistryEntry.Direct<>(createMaterial());
 	private static final RawAnimation IDLE =
@@ -45,8 +42,7 @@ public final class MechanicianArmorItem extends ArmorItem implements GeoItem {
 
 	public MechanicianArmorItem(MechanicianArmorPiece piece, Type type,
 								Settings settings) {
-		super(MECHANICIAN_MATERIAL, type, settings.maxCount(1)
-				.maxDamage(type.getMaxDamage(NETHERITE_DURABILITY_MULTIPLIER)));
+		super(MECHANICIAN_MATERIAL, type, settings.maxCount(1));
 		this.piece = piece;
 	}
 
@@ -83,22 +79,46 @@ public final class MechanicianArmorItem extends ArmorItem implements GeoItem {
 		return cache;
 	}
 
+	public static int baseProtection(Type type) {
+		return ArmorMaterials.NETHERITE.value().getProtection(type);
+	}
+
 	private static ArmorMaterial createMaterial() {
 		Map<ArmorItem.Type, Integer> defense =
 				new EnumMap<>(ArmorItem.Type.class);
-		defense.put(ArmorItem.Type.BOOTS, 3);
-		defense.put(ArmorItem.Type.LEGGINGS, 6);
-		defense.put(ArmorItem.Type.CHESTPLATE, 8);
-		defense.put(ArmorItem.Type.HELMET, 3);
-		defense.put(ArmorItem.Type.BODY, 11);
+		for (ArmorItem.Type type : ArmorItem.Type.values()) {
+			defense.put(type, baseProtection(type));
+		}
 		return new ArmorMaterial(
 				defense,
-				15,
+				ArmorMaterials.NETHERITE.value().enchantability(),
 				SoundEvents.ITEM_ARMOR_EQUIP_NETHERITE,
 				() -> Ingredient.ofItems(Items.NETHERITE_INGOT),
 				List.of(new ArmorMaterial.Layer(
 						TkGun.id("mechanician_empty"))),
-				3.0F,
-				0.1F);
+				ArmorMaterials.NETHERITE.value().toughness(),
+				ArmorMaterials.NETHERITE.value().knockbackResistance());
+	}
+
+	@Override
+	public boolean isEnchantable(ItemStack stack) {
+		return false;
+	}
+
+	@Override
+	public void inventoryTick(ItemStack stack, World world,
+			net.minecraft.entity.Entity entity, int slot, boolean selected) {
+		if (!world.isClient()) {
+			stripEnchantments(stack);
+		}
+	}
+
+	public static void stripEnchantments(ItemStack stack) {
+		if (stack == null || stack.isEmpty()) {
+			return;
+		}
+		stack.remove(DataComponentTypes.ENCHANTMENTS);
+		stack.remove(DataComponentTypes.STORED_ENCHANTMENTS);
+		stack.remove(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE);
 	}
 }

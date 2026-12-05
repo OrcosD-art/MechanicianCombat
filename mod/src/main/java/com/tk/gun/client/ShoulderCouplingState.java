@@ -51,6 +51,18 @@ public final class ShoulderCouplingState {
 			return client.options.getPerspective()
 					== net.minecraft.client.option.Perspective.THIRD_PERSON_BACK;
 		}
+		GunClientState.Entry state =
+				GunClientState.get(client.player.getId());
+		if (isThunderHammerExAimLocked(client, state)) {
+			// Charged aim is a turret layer: the camera may look freely while
+			// the body and attack volume turn at the authored limited speed.
+			return false;
+		}
+		if (state != null && state.state == TkGun.State.MELEE) {
+			// Every authored melee clip owns its attack heading. The camera stays
+			// free, but must never write that heading while the strike is active.
+			return false;
+		}
 		if (TkGun.isMeleeWeapon(client.player)
 				&& client.options.useKey.isPressed()) {
 			return true;
@@ -58,19 +70,12 @@ public final class ShoulderCouplingState {
 		if (WarBannerSkillClientState.isActive(client.player.getId())) {
 			return false;
 		}
-		GunClientState.Entry state = GunClientState.get(client.player.getId());
 		if (isFortressCoupledSkillState(state)) {
 			return true;
 		}
 		if (client.options.getPerspective()
 				== net.minecraft.client.option.Perspective.THIRD_PERSON_FRONT) {
 			return false;
-		}
-		// Normal melee follows the camera, but the directional dash is locked to
-		// its trigger yaw and must keep the camera decoupled from attack heading.
-		if (state != null && state.state == TkGun.State.MELEE) {
-			return !state.meleeHoldOver && !state.dashMeleeActive
-					&& !state.kineticSwordAccelerationAttack;
 		}
 		// 右键瞄准由 aim→locator 中心线闭环控制身体 yaw；ShoulderSurfing 继续解耦，
 		// 否则它会和中心线控制器同时写 yaw。使用其它物品时同样不接管。
@@ -141,6 +146,9 @@ public final class ShoulderCouplingState {
 		}
 		int id = client.player.getId();
 		GunClientState.Entry state = GunClientState.get(id);
+		if (isThunderHammerExAimLocked(client, state)) {
+			return 26;
+		}
 		if (state != null && state.state == TkGun.State.FORTRESS_SKILL_HIT) {
 			return 17;
 		}
@@ -150,7 +158,7 @@ public final class ShoulderCouplingState {
 		if (state != null && state.state == TkGun.State.MELEE) {
 			return state.kineticSwordAccelerationAttack ? 25
 					: state.dashMeleeActive ? 20
-							: (state.meleeHoldOver ? 13 : 0);
+							: state.meleeHoldOver ? 13 : 27;
 		}
 		if (TkGun.isMeleeWeapon(client.player)
 				&& client.options.useKey.isPressed()) {
@@ -259,6 +267,14 @@ public final class ShoulderCouplingState {
 				&& (state.state == TkGun.State.FORTRESS_SKILL_LOAD
 						|| state.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
 						|| state.state == TkGun.State.FORTRESS_SKILL_GATHER);
+	}
+
+	private static boolean isThunderHammerExAimLocked(
+			MinecraftClient client, GunClientState.Entry state) {
+		return state != null && TkGun.isThunderHammer(client.player)
+				&& (state.thunderHammerExHolding
+						|| state.thunderHammerExAttack)
+				&& !state.thunderHammerExReturning;
 	}
 
 	/** Sprint, roll acceleration, or a held sprint key with active movement input. */

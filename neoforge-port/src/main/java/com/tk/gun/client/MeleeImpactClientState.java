@@ -28,7 +28,9 @@ public final class MeleeImpactClientState {
 			}
 			int effectId = index < payload.effectIds().length
 					? payload.effectIds()[index] : 0;
-			SlashHitClientState.spawn(attacker, target, effectId);
+			if (effectId >= 0) {
+				SlashHitClientState.spawn(attacker, target, effectId);
+			}
 		}
 		if (payload.cameraShake() && client.player != null
 				&& client.player.getId() == payload.attackerId()

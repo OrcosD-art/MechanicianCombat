@@ -127,6 +127,7 @@ if ($SyncTextures -and [string]::IsNullOrWhiteSpace($Output)) {
 }
 
 Write-Output ("Animations: {0}" -f $info.animations.Count)
+Write-Output ("Restored authored keys: {0}" -f $info.restored_authored_keys)
 Write-Output ("Step holds added: {0}" -f $info.step_holds_added)
 Write-Output ("Timeline clips: {0}" -f $info.timelines.PSObject.Properties.Count)
 Write-Output ("GeckoLib: {0}" -f $info.gecko_status)

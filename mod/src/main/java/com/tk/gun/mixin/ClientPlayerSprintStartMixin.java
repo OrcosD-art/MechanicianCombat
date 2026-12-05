@@ -18,7 +18,7 @@ public abstract class ClientPlayerSprintStartMixin {
 		ClientPlayerEntity player = (ClientPlayerEntity) (Object) this;
 		if ((TkGun.holdingGun(player)
 				&& (!TkGun.isMeleeWeapon(player)
-						|| TkGun.isKineticSword(player))
+						|| TkGun.isBasicCombatWeapon(player))
 				&& !GunClientState.dashing(player.getId()))
 				|| SoulAnchorSkillClientState.nonGunAnchorActive(
 						player.getId())) {

@@ -34,10 +34,10 @@ OUT_ANIM = os.path.join(RES, "animations", "entity", "bowgun_rig.animation.json"
 OUT_TEX = os.path.join(RES, "textures", "entity", "bowgun_gun.png")
 TEX_DIR = os.path.join(RES, "textures", "entity")
 PLUGIN_CANDIDATES = (
+    os.path.join(TOOLS, "geckolib.js"),
     os.path.join(TOOLS, "geckolib_legacy_412.js"),
     os.path.join(REBUILD, "bbprofile", "plugins", "animation_utils.js"),
     os.path.join(REBUILD, "bbprofile", "plugins", "geckolib_plugin.js"),
-    os.path.join(os.environ.get("APPDATA", ""), "Blockbench", "plugins", "geckolib.js"),
 )
 PORT = os.environ.get("BB_PORT", "9222")
 

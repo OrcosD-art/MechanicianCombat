@@ -75,7 +75,7 @@ public abstract class OffhandPlacementGuardMixin {
 		if (BackpackLauncherRules.usesAmmoStorage(player)
 				&& (clickedOffhand
 						|| (actionType == SlotActionType.SWAP && button == 40))) {
-			// Ammunition belongs to the dedicated inventory slot at 94,62.
+			// Ammunition belongs to the dedicated inventory slot at 77,44.
 			ci.cancel();
 			return;
 		}

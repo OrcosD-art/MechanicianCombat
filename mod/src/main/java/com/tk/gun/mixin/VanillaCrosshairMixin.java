@@ -1,6 +1,7 @@
 package com.tk.gun.mixin;
 
 import com.tk.gun.TkGun;
+import com.tk.gun.client.HelmetClientState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.hud.InGameHud;
@@ -19,7 +20,9 @@ public abstract class VanillaCrosshairMixin {
 											RenderTickCounter tickCounter,
 											CallbackInfo ci) {
 		MinecraftClient client = MinecraftClient.getInstance();
-		if (client.player != null && TkGun.holdingGun(client.player)) {
+		if (client.player != null && TkGun.holdingGun(client.player)
+				&& !TkGun.isMeleeWeapon(client.player)
+				&& HelmetClientState.isVisorOccluded(client.player)) {
 			ci.cancel();
 		}
 	}

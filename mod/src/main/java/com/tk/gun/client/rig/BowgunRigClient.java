@@ -96,6 +96,8 @@ public final class BowgunRigClient {
 		Identifier gunId = TkGun.definition(player).id();
 		if (bundle == null || bundle.player() != player
 				|| !gunId.equals(bundle.gunId())) {
+			PlayerLocomotionSmoother.clearWeapon(player.getUuid());
+			BowgunPlayerAnimatorPose.clear(player.getId());
 			BowgunRig animatable = new BowgunRig(player);
 			bundle = new RigBundle(player, animatable,
 					new BowgunRigRenderer(context, animatable), gunId);

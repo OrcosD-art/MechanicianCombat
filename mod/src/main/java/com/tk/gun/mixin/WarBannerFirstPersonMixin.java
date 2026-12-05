@@ -19,7 +19,7 @@ public abstract class WarBannerFirstPersonMixin {
 	private void mechaniciancombat$renderWarBannerFpa(float tickDelta,
 			MatrixStack matrices, VertexConsumerProvider.Immediate consumers,
 			ClientPlayerEntity player, int light, CallbackInfo ci) {
-		if (TkGun.isKineticSword(player)
+		if (TkGun.isBasicCombatWeapon(player)
 				|| !WarBannerSkillClientState.isActive(player.getId())) {
 			return;
 		}

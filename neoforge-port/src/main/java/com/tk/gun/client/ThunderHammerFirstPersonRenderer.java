@@ -1,0 +1,145 @@
+package com.tk.gun.client;
+
+import com.tk.gun.TkGunServer;
+import com.tk.gun.client.rig.ThunderHammerEffect;
+import com.tk.gun.client.rig.ThunderHammerEffectItemLayer;
+import com.tk.gun.item.ThunderHammerFpaItem;
+import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.render.LightmapTextureManager;
+import net.minecraft.client.render.OverlayTexture;
+import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.VertexConsumer;
+import net.minecraft.client.render.VertexConsumerProvider;
+import net.minecraft.client.render.model.json.ModelTransformationMode;
+import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.item.ItemStack;
+import net.minecraft.util.Arm;
+import org.joml.Matrix4f;
+import software.bernie.geckolib.cache.object.BakedGeoModel;
+import software.bernie.geckolib.cache.object.GeoBone;
+import software.bernie.geckolib.renderer.GeoItemRenderer;
+
+import java.util.Set;
+
+/** Camera-space playback for the Thunder Hammer basic combat clips. */
+public final class ThunderHammerFirstPersonRenderer
+		extends GeoItemRenderer<ThunderHammerFpaItem> {
+	private static final float CAMERA_HEAD_HEIGHT = 24.0F / 16.0F;
+	private static final double FPA_OFFSET_X = 0.28D;
+	private static final double FPA_OFFSET_Y = -0.31D;
+	private static final double FPA_OFFSET_Z = -0.71D;
+	private static final Set<String> HAMMER_BONES =
+			Set.of("Great_hammer", "bone", "bone2", "bone3");
+	private static ThunderHammerFirstPersonRenderer instance;
+	private static String lastAnimation;
+	private static long lastRevision = Long.MIN_VALUE;
+
+	private ThunderHammerFirstPersonRenderer(ThunderHammerFpaItem item) {
+		super(new ThunderHammerFpaGeoModel());
+		this.animatable = item;
+		addRenderLayer(new ThunderHammerEffectItemLayer(this));
+	}
+
+	public static void render(ClientPlayerEntity player, float tickDelta,
+			MatrixStack matrices, VertexConsumerProvider consumers, int light) {
+		if (!(TkGunServer.THUNDER_HAMMER_FPA_MODEL
+				instanceof ThunderHammerFpaItem item)) {
+			return;
+		}
+		if (instance == null) {
+			instance = new ThunderHammerFirstPersonRenderer(item);
+		}
+		ThunderHammerFirstPersonState.Snapshot snapshot =
+				ThunderHammerFirstPersonState.resolve(player);
+		ThunderHammerFirstPersonState.update(snapshot);
+		ItemStack stack = new ItemStack(item);
+		instance.currentItemStack = stack;
+		if (!snapshot.animation().equals(lastAnimation)
+				|| snapshot.revision() != lastRevision) {
+			boolean gallopTransition =
+					"idle_to_idle-gallop".equals(snapshot.animation())
+					|| "idle-gallop_to_idle".equals(snapshot.animation())
+					|| "idle-gallop_to_run".equals(snapshot.animation())
+					|| "GS_run_to_idle-gallop".equals(snapshot.animation());
+			lastAnimation = snapshot.animation();
+			lastRevision = snapshot.revision();
+			var manager = item.getAnimatableInstanceCache()
+					.getManagerForId(instance.getInstanceId(item));
+			var controller = manager.getAnimationControllers()
+					.get("hammer_fpa");
+			if (controller != null) {
+				controller.transitionLength(gallopTransition ? 1 : 0);
+				controller.forceAnimationReset();
+			}
+			manager.clearSnapshotCache();
+		}
+		ModelTransformationMode mode =
+				player.getMainArm() == Arm.LEFT
+						? ModelTransformationMode.FIRST_PERSON_LEFT_HAND
+						: ModelTransformationMode.FIRST_PERSON_RIGHT_HAND;
+		matrices.push();
+		try {
+			matrices.translate(FPA_OFFSET_X, FPA_OFFSET_Y, FPA_OFFSET_Z);
+			instance.renderByItem(stack, mode, matrices, consumers, light,
+					OverlayTexture.DEFAULT_UV);
+		} finally {
+			matrices.pop();
+		}
+		if (consumers instanceof VertexConsumerProvider.Immediate immediate) {
+			immediate.draw();
+		}
+	}
+
+	@Override
+	public void preRender(MatrixStack matrices,
+			ThunderHammerFpaItem animatable, BakedGeoModel model,
+			VertexConsumerProvider consumers, VertexConsumer buffer,
+			boolean isReRender, float tickDelta, int packedLight,
+			int packedOverlay, int colour) {
+		itemRenderTranslations =
+				new Matrix4f(matrices.peek().getPositionMatrix());
+		scaleModelForRender(scaleWidth, scaleHeight, matrices, animatable,
+				model, isReRender, tickDelta, packedLight, packedOverlay);
+		matrices.translate(0.0F, -CAMERA_HEAD_HEIGHT, 0.0F);
+	}
+
+	@Override
+	public void renderCubesOfBone(MatrixStack matrices, GeoBone bone,
+			VertexConsumer buffer, int packedLight, int packedOverlay,
+			int colour) {
+		if (HAMMER_BONES.contains(bone.getName())) {
+			super.renderCubesOfBone(matrices, bone, buffer,
+					LightmapTextureManager.MAX_LIGHT_COORDINATE,
+					packedOverlay, colour);
+		}
+	}
+
+	@Override
+	public void renderRecursively(MatrixStack matrices,
+			ThunderHammerFpaItem animatable, GeoBone bone,
+			RenderLayer renderType, VertexConsumerProvider consumers,
+			VertexConsumer buffer, boolean isReRender, float tickDelta,
+			int packedLight, int packedOverlay, int colour) {
+		if (!isReRender && net.minecraft.client.MinecraftClient
+				.getInstance().player != null
+				&& ("effects".equals(bone.getName())
+						|| "EFFECT_1".equals(bone.getName())
+						|| "EFFECT_2".equals(bone.getName()))) {
+			org.joml.Vector3d world = bone.getWorldPosition();
+			com.tk.gun.client.rig.BowgunRigRenderer
+					.acceptFirstPersonEffectPosition(
+							net.minecraft.client.MinecraftClient
+									.getInstance().player.getId(),
+							bone.getName(),
+							new net.minecraft.util.math.Vec3d(
+									world.x, world.y, world.z));
+		}
+		ThunderHammerEffect.apply(bone,
+				net.minecraft.client.MinecraftClient.getInstance().player,
+				ThunderHammerFirstPersonState.animationName(), tickDelta);
+		super.renderRecursively(matrices, animatable, bone, renderType,
+				consumers, buffer, isReRender, tickDelta,
+				LightmapTextureManager.MAX_LIGHT_COORDINATE,
+				packedOverlay, colour);
+	}
+}

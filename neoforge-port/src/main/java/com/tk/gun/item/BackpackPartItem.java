@@ -87,6 +87,7 @@ public final class BackpackPartItem extends Item implements GeoItem {
 			tooltip.add(Text.translatable("tooltip.mechaniciancombat.war_banner.install"));
 			tooltip.add(Text.translatable("tooltip.mechaniciancombat.war_banner.skill"));
 			tooltip.add(Text.translatable("tooltip.mechaniciancombat.war_banner.aura"));
+			tooltip.add(Text.translatable("tooltip.mechaniciancombat.war_banner.totem"));
 		} else if (kind == Kind.GOLEM_CAPSULE) {
 			tooltip.add(Text.translatable(
 					"tooltip.mechaniciancombat.golem_capsule.install"));

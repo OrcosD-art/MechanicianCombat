@@ -16,7 +16,8 @@ public final class RoundAttackClientState {
 	private static final Map<Integer, Effect> EFFECTS = new HashMap<>();
 
 	public record Effect(int entityId, String ownerAnimation,
-						 long startedAt, Vec3d position) {
+						 long startedAt, Vec3d position,
+						 boolean followsLocator) {
 		public int age(long now) {
 			return (int) Math.max(0L, now - startedAt);
 		}
@@ -33,7 +34,20 @@ public final class RoundAttackClientState {
 		}
 		EFFECTS.put(entity.getId(), new Effect(
 				entity.getId(), ownerAnimation,
-				client.world.getTime(), position));
+				client.world.getTime(), position, true));
+		return true;
+	}
+
+	/** Spawns a world-fixed instance without following the owner's E1 bone. */
+	public static boolean spawnFixed(Entity entity, Vec3d position,
+			String ownerAnimation) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (entity == null || position == null || client.world == null) {
+			return false;
+		}
+		EFFECTS.put(entity.getId(), new Effect(
+				entity.getId(), ownerAnimation,
+				client.world.getTime(), position, false));
 		return true;
 	}
 
@@ -47,13 +61,16 @@ public final class RoundAttackClientState {
 			return effect.age(now) >= LIFETIME_TICKS;
 		});
 		for (Map.Entry<Integer, Effect> entry : EFFECTS.entrySet()) {
+			if (!entry.getValue().followsLocator()) {
+				continue;
+			}
 			Vec3d position = BowgunRigRenderer.e1Position(
 					entry.getKey());
 			if (position != null) {
 				Effect effect = entry.getValue();
 				entry.setValue(new Effect(effect.entityId(),
 						effect.ownerAnimation(), effect.startedAt(),
-						position));
+						position, effect.followsLocator()));
 			}
 		}
 	}

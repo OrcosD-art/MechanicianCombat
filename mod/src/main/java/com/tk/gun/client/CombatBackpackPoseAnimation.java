@@ -55,9 +55,9 @@ public final class CombatBackpackPoseAnimation {
 			case CLOSE -> "close";
 			case MISSILE_AIM -> "misslie_aim";
 			case MISSILE_CD -> "misslie_CD";
-			case BANNER_READY -> "war_banner_ready";
-			case BANNER_AIM -> "war_banner_aim";
-			case BANNER_CD -> "war_banner_cd";
+			// The replacement War Banner backpack is a static model with no
+			// open/close or active backpack animation.
+			case BANNER_READY, BANNER_AIM, BANNER_CD -> null;
 			default -> null;
 		};
 	}

@@ -36,13 +36,22 @@ async function ensureGeckoLib() {
     throw new Error("GeckoLib export actions did not register");
 }
 
-const geckoStatus = await ensureGeckoLib();
-if (Project && Project.close) {
-    try { Project.close(true); } catch (e) { /* ignore */ }
+let geckoStatus;
+try {
+    geckoStatus = await ensureGeckoLib();
+} catch (error) {
+    geckoStatus = "unavailable; using compileBedrockAnimation fallback: "
+        + String(error && (error.message || error));
 }
-setupProject("free");
-Codecs.project.parse(job.modelJson, (job.name || "KineticSword") + ".bbmodel");
-Canvas.updateAll();
+if (!globalThis.__BB_PROJECT_PRELOADED) {
+    if (Project && Project.close) {
+        try { Project.close(true); } catch (e) { /* ignore */ }
+    }
+    setupProject("free");
+    Codecs.project.parse(job.modelJson,
+        (job.name || "KineticSword") + ".bbmodel");
+    Canvas.updateAll();
+}
 
 let formatError = null;
 try {
@@ -155,6 +164,72 @@ function sourceTimelines(model) {
     return timelines;
 }
 
+function restoreAuthoredKeys(document, model) {
+    let restored = 0;
+    for (const animation of model.animations || []) {
+        const target = document.animations[animation.name];
+        if (!target) continue;
+        target.bones = target.bones || {};
+        for (const animator of Object.values(animation.animators || {})) {
+            if (!animator || animator.type !== "bone" || !animator.name) {
+                continue;
+            }
+            const targetChannels = target.bones[animator.name]
+                = target.bones[animator.name] || {};
+            for (const channelName of ["rotation", "position", "scale"]) {
+                const frames = (animator.keyframes || [])
+                    .filter(keyframe => keyframe.channel === channelName)
+                    .sort((a, b) => Number(a.time || 0) - Number(b.time || 0));
+                if (!frames.length) continue;
+                let output = targetChannels[channelName];
+                if (!output) {
+                    output = targetChannels[channelName] = {};
+                } else if (output.vector && frames.length > 1) {
+                    output = targetChannels[channelName] = {};
+                }
+                if (frames.length === 1 && !Object.keys(output).length) {
+                    const point = (frames[0].data_points || []).at(-1);
+                    output.vector = [
+                        Number(point.x || 0),
+                        Number(point.y || 0),
+                        Number(point.z || 0),
+                    ];
+                    continue;
+                }
+                if (output.vector) continue;
+                const keys = Object.keys(output)
+                    .filter(key => key !== "vector")
+                    .map(key => [Number(key), key])
+                    .filter(entry => Number.isFinite(entry[0]));
+                for (const frame of frames) {
+                    const time = Number(frame.time || 0);
+                    const existing = keys.find(entry =>
+                        Math.abs(entry[0] - time) <= 0.0006);
+                    if (existing) continue;
+                    const points = frame.data_points || [];
+                    if (!points.length) continue;
+                    const vector = point => [
+                        Number(point.x || 0),
+                        Number(point.y || 0),
+                        Number(point.z || 0),
+                    ];
+                    const value = points.length > 1
+                        ? {
+                            pre: vector(points[0]),
+                            post: vector(points.at(-1)),
+                        }
+                        : vector(points.at(-1));
+                    const key = timeKey(time);
+                    output[key] = value;
+                    keys.push([time, key]);
+                    restored++;
+                }
+            }
+        }
+    }
+    return restored;
+}
+
 function clone(value) {
     return JSON.parse(JSON.stringify(value));
 }
@@ -234,6 +309,8 @@ if (!animationDocument) {
         + JSON.stringify(log));
 }
 animationDocument.format_version = "1.8.0";
+const restoredKeys = restoreAuthoredKeys(
+    animationDocument, job.modelJson);
 const stepKeys = bakeSteps(animationDocument, job.modelJson);
 const timelines = sourceTimelines(job.modelJson);
 for (const [name, events] of Object.entries(timelines)) {
@@ -249,6 +326,7 @@ if (atk6 && atk6.bones && atk6.bones.body && atk6.bones.body.rotation) {
 return JSON.stringify({
     animation_document: JSON.stringify(animationDocument),
     animations: Object.keys(animationDocument.animations || {}),
+    restored_authored_keys: restoredKeys,
     step_holds_added: stepKeys,
     timelines,
     exports: globalThis.__BB_EXPORTS.map(entry => ({

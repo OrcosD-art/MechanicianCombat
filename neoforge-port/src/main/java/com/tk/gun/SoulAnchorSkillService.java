@@ -103,7 +103,7 @@ public final class SoulAnchorSkillService {
 	public static boolean isAvailable(ServerPlayerEntity player) {
 		if (player == null || !player.isAlive() || player.isSpectator()
 				|| !player.isOnGround() && TkGun.holdingGun(player)
-						&& !TkGun.isKineticSword(player)) {
+						&& !TkGun.isBasicCombatWeapon(player)) {
 			return false;
 		}
 		return hasInstalledModules(player);
@@ -132,7 +132,7 @@ public final class SoulAnchorSkillService {
 				return false;
 			}
 		}
-		return startReady(player, gun, TkGun.isKineticSword(player),
+		return startReady(player, gun, TkGun.isBasicCombatWeapon(player),
 				sprintingAtPress);
 	}
 

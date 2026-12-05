@@ -19,7 +19,12 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 							  boolean kineticSwordBoost, boolean kineticSwordDraft,
 							  boolean kineticSwordAccelerationAttack,
 							  boolean kineticSwordRunJump,
-							  int kineticSwordSpecial)
+							  int kineticSwordSpecial,
+							  boolean kineticSwordExLanded,
+							  boolean thunderHammerExHolding,
+							  boolean thunderHammerExAttack,
+							  boolean thunderHammerExReturning,
+							  int thunderHammerExStage)
 		implements CustomPayload {
 	public static final CustomPayload.Id<GunStatePayload> ID =
 			new CustomPayload.Id<>(TkGun.id("state"));
@@ -63,6 +68,11 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 				buf.writeBoolean(value.kineticSwordAccelerationAttack());
 				buf.writeBoolean(value.kineticSwordRunJump());
 				buf.writeVarInt(value.kineticSwordSpecial());
+				buf.writeBoolean(value.kineticSwordExLanded());
+				buf.writeBoolean(value.thunderHammerExHolding());
+				buf.writeBoolean(value.thunderHammerExAttack());
+				buf.writeBoolean(value.thunderHammerExReturning());
+				buf.writeVarInt(value.thunderHammerExStage());
 			},
 			buf -> new GunStatePayload(buf.readVarInt(), buf.readByte(), buf.readVarInt(), buf.readVarInt(),
 					buf.readVarInt(), buf.readVarInt(),
@@ -93,6 +103,11 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 					buf.readableBytes() > 0 && buf.readBoolean(),
 					buf.readableBytes() > 0 && buf.readBoolean(),
 					buf.readableBytes() > 0 && buf.readBoolean(),
+					buf.readableBytes() > 0 && buf.readBoolean(),
+					buf.readableBytes() > 0 && buf.readBoolean(),
+					buf.readableBytes() > 0 && buf.readBoolean(),
+					buf.readableBytes() > 0 && buf.readBoolean(),
+					buf.readableBytes() > 0 ? buf.readVarInt() : 0,
 					buf.readableBytes() > 0 && buf.readBoolean(),
 					buf.readableBytes() > 0 && buf.readBoolean(),
 					buf.readableBytes() > 0 && buf.readBoolean(),

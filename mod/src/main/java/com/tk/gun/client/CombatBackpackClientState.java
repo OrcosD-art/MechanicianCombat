@@ -134,6 +134,11 @@ public final class CombatBackpackClientState {
 			}
 			updateAnimationPhase(pair.getKey(), state);
 			updateMissileAnimationPhase(pair.getKey(), state);
+			if (state.launcherType
+					== BackpackUpgradeData.LauncherType.BATTLE_BANNER) {
+				state.openSoundAt = -1;
+				state.closeSoundAt = -1;
+			}
 			boolean suppressMechanismSounds = client.player != null
 					&& TkGun.holdingGun(client.player)
 					&& state.launcherType
@@ -423,7 +428,9 @@ public final class CombatBackpackClientState {
 		}
 		entry.openSoundAt = -1;
 		entry.closeSoundAt = -1;
-		if (playerId != localPlayerId()) {
+		if (entry.launcherType
+				== BackpackUpgradeData.LauncherType.BATTLE_BANNER
+				|| playerId != localPlayerId()) {
 			return;
 		}
 		MinecraftClient client = MinecraftClient.getInstance();
@@ -439,8 +446,6 @@ public final class CombatBackpackClientState {
 			playBackpackSound("open");
 			entry.closeSoundAt = ticks + 6;
 		} else if (next == CombatBackpackAnimation.Phase.CLOSE) {
-			playBackpackSound("close");
-		} else if (next == CombatBackpackAnimation.Phase.BANNER_CD) {
 			playBackpackSound("close");
 		} else if (next == CombatBackpackAnimation.Phase.CD) {
 			entry.openSoundAt = ticks + 1;

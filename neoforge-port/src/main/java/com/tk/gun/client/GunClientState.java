@@ -52,6 +52,12 @@ public final class GunClientState {
 		public boolean kineticSwordDraft;
 		public boolean kineticSwordAccelerationAttack;
 		public boolean kineticSwordRunJump;
+		public boolean kineticSwordExCycloneSpawned;
+		/** Thunder Hammer GH-EX hold/release phases mirrored from the server. */
+		public boolean thunderHammerExHolding;
+		public boolean thunderHammerExAttack;
+		public boolean thunderHammerExReturning;
+		public int thunderHammerExStage;
 		/** Authored special branch start (2=ATK2-5, 3=ATK3-5, 4=ATK4-5). */
 		public int kineticSwordSpecial;
 		/** Keep the Kinetic Sword's fall-to-landing recovery pose before idle resumes. */
@@ -123,14 +129,22 @@ public final class GunClientState {
 				net.minecraft.client.MinecraftClient.getInstance();
 		if (client.world == null
 				|| !(client.world.getEntityById(payload.playerId())
-						instanceof net.minecraft.entity.player.PlayerEntity)) {
+						instanceof net.minecraft.entity.player.PlayerEntity player)) {
 			return;
 		}
 		Entry e = ENTRIES.computeIfAbsent(payload.playerId(), k -> new Entry());
 		TkGun.State newState = TkGun.State.byId(payload.state());
 		TkGun.State previousState = e.state;
+		int previousKineticSwordSpecial = e.kineticSwordSpecial;
 		boolean newShotFrame = e.shotSeq != payload.shotSeq();
 		boolean sameFrame = e.state == newState && !newShotFrame;
+		if (newShotFrame && newState == TkGun.State.MELEE
+				&& payload.thunderHammerExAttack()) {
+			ThunderHammerParticleEvents.clearConverge(player);
+		}
+		if (newState != TkGun.State.MELEE || newShotFrame) {
+			e.kineticSwordExCycloneSpawned = false;
+		}
 		if (newState == TkGun.State.MELEE && (!sameFrame || newShotFrame)) {
 			SkillSparkParticle.clearForEntity(payload.playerId());
 			KineticSwordSparkClientState.clearForEntity(payload.playerId());
@@ -184,13 +198,21 @@ public final class GunClientState {
 				payload.kineticSwordAccelerationAttack();
 		e.kineticSwordRunJump = payload.kineticSwordRunJump();
 		e.kineticSwordSpecial = Math.max(0,
-				Math.min(4, payload.kineticSwordSpecial()));
+				Math.min(6, payload.kineticSwordSpecial()));
+		e.thunderHammerExHolding = payload.thunderHammerExHolding();
+		e.thunderHammerExAttack = payload.thunderHammerExAttack();
+		e.thunderHammerExReturning = payload.thunderHammerExReturning();
+		e.thunderHammerExStage = Math.max(0,
+				Math.min(4, payload.thunderHammerExStage()));
 		if (newShotFrame && newState == TkGun.State.MELEE
 				&& e.kineticSwordSpecial > 0) {
 			spawnKineticSwordSpecialSpark(payload.playerId(),
 					e.kineticSwordSpecial);
 		}
-		if (previousState == TkGun.State.SKILL_JUMP
+		if ((previousState == TkGun.State.SKILL_JUMP
+				|| previousState == TkGun.State.MELEE
+						&& previousKineticSwordSpecial == 6
+						&& payload.kineticSwordExLanded())
 				&& newState == TkGun.State.IDLE) {
 			e.kineticSwordLandingIdleUntil = ticks + 6;
 		} else if (newState == TkGun.State.SKILL_JUMP) {
@@ -389,6 +411,21 @@ public final class GunClientState {
 					e.effectElapsed++;
 				}
 				e.elapsed++;
+				if (e.state == TkGun.State.MELEE
+						&& e.kineticSwordSpecial == 6
+						&& !e.kineticSwordExCycloneSpawned
+						&& e.effectElapsed >= 3) {
+					net.minecraft.client.MinecraftClient client =
+							net.minecraft.client.MinecraftClient.getInstance();
+					net.minecraft.entity.Entity entity = client.world == null
+							? null : client.world.getEntityById(entityId);
+					if (entity != null) {
+						CycloneClientState.spawnFixed(entity,
+								entity.getBoundingBox().getCenter(),
+								"GS_ATK_6_EX");
+					}
+					e.kineticSwordExCycloneSpawned = true;
+				}
 				if (e.predictedRoll && ++e.predictedRollTicks > 4) {
 					// 服务端迟迟没有回 ROLL（例如闪避冷却拒绝）：撤销预测，避免模型空滚。
 					e.predictedRoll = false;
@@ -487,6 +524,11 @@ public final class GunClientState {
 		e.kineticSwordDraft = false;
 		e.kineticSwordAccelerationAttack = false;
 		e.kineticSwordRunJump = false;
+		e.kineticSwordExCycloneSpawned = false;
+		e.thunderHammerExHolding = false;
+		e.thunderHammerExAttack = false;
+		e.thunderHammerExReturning = false;
+		e.thunderHammerExStage = 0;
 		e.kineticSwordSpecial = 0;
 		e.kineticSwordLandingIdleUntil = 0;
 		e.dashMeleeActive = false;
@@ -661,6 +703,12 @@ public final class GunClientState {
 		Entry e = ENTRIES.get(entityId);
 		return e != null && (e.kineticSwordBoost
 				|| e.dashing && ticks < e.dashUntil);
+	}
+
+	/** True while the same dodge key should toggle off a melee dodge reward. */
+	public static boolean meleeDodgeBoostActive(int entityId) {
+		Entry e = ENTRIES.get(entityId);
+		return e != null && e.kineticSwordBoost;
 	}
 
 	/** Full-suit armor dodge is unavailable during its reward or follow-up cooldown. */

@@ -38,7 +38,9 @@
     "OffhandSwapGuardClientMixin",
     "OffhandUseGuardClientMixin",
     "OffhandStorageFirstPersonMixin",
-    "OffhandStorageThirdPersonMixin"
+    "OffhandStorageThirdPersonMixin",
+    "HelmetScreenHudMixin",
+    "HelmetScreenGuiMixin"
   ],
   "injectors": {
     "defaultRequire": 1
