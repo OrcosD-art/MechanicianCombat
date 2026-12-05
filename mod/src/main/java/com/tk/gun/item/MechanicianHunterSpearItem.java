@@ -45,11 +45,13 @@ public final class MechanicianHunterSpearItem extends Item implements GeoItem {
 	public void appendTooltip(ItemStack stack, TooltipContext context,
 			List<Text> tooltip, TooltipType type) {
 		super.appendTooltip(stack, context, tooltip, type);
-		tooltip.add(Text.translatable("tooltip.mechaniciancombat.hunter_spear.deploy")
-				.formatted(Formatting.GRAY));
-		tooltip.add(Text.translatable("tooltip.mechaniciancombat.hunter_spear.return")
-				.formatted(Formatting.GRAY));
-		WeaponControlTooltips.addHunterSpearControls(tooltip);
+		TooltipDetails.addSummary(tooltip,
+				"tooltip.mechaniciancombat.hunter_spear.summary");
+		if (TooltipDetails.isExpanded()) {
+			WeaponControlTooltips.addHunterSpearControls(tooltip);
+		} else {
+			TooltipDetails.addShiftControlsHint(tooltip);
+		}
 	}
 
 	@Override

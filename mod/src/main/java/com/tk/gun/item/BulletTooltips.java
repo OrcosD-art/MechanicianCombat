@@ -9,7 +9,9 @@ import java.util.List;
 /** 弹药 tooltip 的统一排版：标点只用于拆分，不进入实际显示文本。 */
 final class BulletTooltips {
 	static void addDamage(List<Text> tooltip, String damageKey) {
-		tooltip.add(Text.translatable("tooltip.mechaniciancombat.damage", Text.translatable(damageKey))
+		tooltip.add(Text.translatable(
+				"tooltip.mechaniciancombat.damage",
+				Text.translatable(damageKey).formatted(Formatting.GOLD))
 				.formatted(Formatting.GRAY));
 	}
 

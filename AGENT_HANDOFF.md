@@ -12,7 +12,7 @@
 必须遵守以下规则：
 
 1. **不要执行 `git reset --hard`、`git checkout --`、全仓清理或覆盖式合并。**
-2. 当前构建与测试端版本为 `r1400`（与 Git `main` 同步）。
+2. 当前构建与测试端版本为 `r1403`（与 Git `main` 同步）。
 3. Fabric 与 NeoForge 是两套源码。功能、资源、状态机、网络逻辑通常需要同步，但入口、Mixin 映射和少量平台事件不能机械复制。
 4. 修改源码使用补丁工具，避免格式化整个仓库。
 5. 非启动崩溃、视觉、手感和游戏内功能验证由用户手动测试。Agent 只可对构建、日志、Mixin 崩溃、资源引用等可机器验证事项下结论。
@@ -29,24 +29,24 @@
 | Java 包 | `com.tk.gun` |
 | 分支 | `main` |
 | 远端 | `https://github.com/OrcosD-art/MechanicianCombat.git` |
-| Fabric 产物 | `D:\codex\mod\rebuild\dist\MechanicianCombat-r1400.jar` |
+| Fabric 产物 | `D:\codex\mod\rebuild\dist\MechanicianCombat-r1403.jar` |
 | NeoForge 产物 | `D:\codex\mod\rebuild\neoforge-port\dist\MechanicianCombat-1.21.1-neoforge-1.0.0.jar` |
 
 测试端已安装：
 
 ```text
 Fabric:
-D:\Game\mc\测试端\.minecraft\versions\1.21.1-Fabric 0.18.2\mods\MechanicianCombat-r1400.jar
+D:\Game\mc\测试端\.minecraft\versions\1.21.1-Fabric 0.18.2\mods\MechanicianCombat-r1403.jar
 
 NeoForge:
-D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods\MechanicianCombat-1.21.1-neoforge-r1400.jar
+D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods\MechanicianCombat-1.21.1-neoforge-r1403.jar
 ```
 
-旧版 `r1387` 备份位于 `D:\codex\mod\rebuild\backups\r1387-before-state-machine-refactor-20261205`（含双端源码与 jar）；测试端旧包分别保存在 `mods\.mod-backups\pre-r1388`～`pre-r1400`。
+旧版 `r1387` 备份位于 `D:\codex\mod\rebuild\backups\r1387-before-state-machine-refactor-20261205`（含双端源码与 jar）；测试端旧包分别保存在 `mods\.mod-backups\pre-r1388`～`pre-r1403`。
 
 注意：
 
-- `r1400` 是本地构建/迭代标识，不等于 Git 提交或正式 release。
+- `r1403` 是本地构建/迭代标识，不等于 Git 提交或正式 release。
 - Fabric 构建脚本仍把 `fabric.mod.json` 内的 `${version}` 写成 `1.0.0`。
 - NeoForge 的 `neoforge.mods.toml` 版本为 `1.0.0-neoforge`。
 - “测试端已安装”只表示文件已部署，不表示最新视觉、手感和多人表现已经由用户验收。

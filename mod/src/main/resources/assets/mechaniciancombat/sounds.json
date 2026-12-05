@@ -519,5 +519,21 @@
                                                  "stream":  false
                                              }
                                          ]
+                          },
+    "drop_pod_rocket_1":  {
+                              "sounds":  [
+                                             {
+                                                 "name":  "mechaniciancombat:drop_pod_rocket_1",
+                                                 "stream":  false
+                                             }
+                                         ]
+                          },
+    "drop_pod_rocket_2":  {
+                              "sounds":  [
+                                             {
+                                                 "name":  "mechaniciancombat:drop_pod_rocket_2",
+                                                 "stream":  false
+                                             }
+                                         ]
                           }
 }

@@ -64,8 +64,8 @@ public final class MechanicianArmorItem extends ArmorItem implements GeoItem {
 	public void appendTooltip(ItemStack stack, TooltipContext context,
 							  List<Text> tooltip, TooltipType type) {
 		super.appendTooltip(stack, context, tooltip, type);
-		tooltip.add(Text.translatable("tooltip.mechaniciancombat.mechanician_"
-				+ piece.modelName()));
+		TooltipDetails.addSummary(tooltip,
+				"tooltip.mechaniciancombat.mechanician_" + piece.modelName());
 	}
 
 	@Override

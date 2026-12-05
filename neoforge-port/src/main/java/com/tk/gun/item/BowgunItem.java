@@ -84,7 +84,11 @@ public class BowgunItem extends Item {
 				tooltip.add(Text.literal(line).formatted(Formatting.GRAY));
 			}
 		}
-		WeaponControlTooltips.addWeaponControls(tooltip, definition());
+		if (TooltipDetails.isExpanded()) {
+			WeaponControlTooltips.addWeaponControls(tooltip, definition());
+		} else {
+			TooltipDetails.addShiftControlsHint(tooltip);
+		}
 	}
 
 	@Override

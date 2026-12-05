@@ -108,38 +108,108 @@ public final class BackpackPartItem extends Item implements GeoItem {
 	public void appendTooltip(ItemStack stack, TooltipContext context, List<Text> tooltip,
 							  TooltipType type) {
 		super.appendTooltip(stack, context, tooltip, type);
+		boolean expanded = TooltipDetails.isExpanded();
 		if (kind == Kind.LAUNCHER) {
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.portable_launcher.storage"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.portable_launcher.ammo"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.portable_launcher.trajectory"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.portable_launcher.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.portable_launcher.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.portable_launcher.storage");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.portable_launcher.ammo");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.portable_launcher.trajectory");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.AUTO_LAUNCHER) {
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.auto_portable_launcher.storage"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.auto_portable_launcher.attack"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.auto_portable_launcher.charge"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.auto_portable_launcher.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.auto_portable_launcher.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.auto_portable_launcher.attack");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.auto_portable_launcher.charge");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.SUMMON_ANTENNA) {
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.summon_antenna.deploy"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.summon_antenna.mark"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.summon_antenna.cast"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.summon_antenna.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.summon_antenna.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.summon_antenna.deploy");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.summon_antenna.cast");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.summon_antenna.capsule");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.JUMP_THRUSTER) {
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.jump_backpack_thruster.activate"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.jump_backpack_thruster.steer"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.jump_backpack_thruster.restriction"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.jump_backpack_thruster.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.jump_backpack_thruster.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.jump_backpack_thruster.activate");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.jump_backpack_thruster.steer");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.jump_backpack_thruster.restriction");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.MISSILE_BOX) {
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.missile_box.install"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.missile_box.mark"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.missile_box.fire"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.missile_box.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.missile_box.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.missile_box.install");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.missile_box.mark");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.missile_box.fire");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.BATTLE_BANNER) {
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.war_banner.install"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.war_banner.skill"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.war_banner.aura"));
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.war_banner.totem"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.war_banner.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.war_banner.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.war_banner.skill");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.war_banner.aura");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.war_banner.totem");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.GOLEM_CAPSULE) {
-			tooltip.add(Text.translatable(
-					"tooltip.mechaniciancombat.golem_capsule.install"));
-			tooltip.add(Text.translatable(
-					"tooltip.mechaniciancombat.golem_capsule.summon"));
-			tooltip.add(Text.translatable(
-					"tooltip.mechaniciancombat.golem_capsule.creative"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.golem_capsule.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.golem_capsule.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.golem_capsule.summon");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.golem_capsule.creative");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		} else if (kind == Kind.FORTRESS_CAPSULE) {
 			if (FortressCapsuleBindingData.hasCapsuleBinding(stack)) {
 				tooltip.add(Text.translatable(
@@ -151,12 +221,18 @@ public final class BackpackPartItem extends Item implements GeoItem {
 						"tooltip.mechaniciancombat.fortress_capsule.unbound")
 						.formatted(Formatting.GRAY));
 			}
-			tooltip.add(Text.translatable(
-					"tooltip.mechaniciancombat.fortress_capsule.install"));
-			tooltip.add(Text.translatable(
-					"tooltip.mechaniciancombat.fortress_capsule.summon"));
-			tooltip.add(Text.translatable(
-					"tooltip.mechaniciancombat.fortress_capsule.pickup"));
+			TooltipDetails.addSlot(tooltip,
+					"tooltip.mechaniciancombat.fortress_capsule.slot");
+			TooltipDetails.addSummary(tooltip,
+					"tooltip.mechaniciancombat.fortress_capsule.summary");
+			if (expanded) {
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.fortress_capsule.summon");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.fortress_capsule.pickup");
+			} else {
+				TooltipDetails.addShiftDetailsHint(tooltip);
+			}
 		}
 	}
 

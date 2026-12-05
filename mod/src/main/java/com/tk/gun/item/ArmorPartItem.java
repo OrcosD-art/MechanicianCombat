@@ -71,10 +71,12 @@ public final class ArmorPartItem extends Item {
 	public void appendTooltip(ItemStack stack, TooltipContext context,
 							  List<Text> tooltip, TooltipType type) {
 		super.appendTooltip(stack, context, tooltip, type);
-		tooltip.add(Text.translatable("tooltip.mechaniciancombat.armor_part."
-				+ kind.name().toLowerCase()));
-		if (kind == Kind.C3) {
-			tooltip.add(Text.translatable("tooltip.mechaniciancombat.soul_chain.chain"));
+		String key = "tooltip.mechaniciancombat.armor_part."
+				+ kind.name().toLowerCase();
+		TooltipDetails.addSlot(tooltip, key);
+		if (kind == Kind.C1 || kind == Kind.C2
+				|| kind == Kind.C3 || kind == Kind.T1) {
+			TooltipDetails.addSummary(tooltip, key + ".effect");
 		}
 	}
 }

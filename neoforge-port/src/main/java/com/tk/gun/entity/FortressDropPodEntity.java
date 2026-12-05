@@ -48,12 +48,17 @@ import java.util.UUID;
  * the Molten Golem landing blast at the authored 0.125 s damage/impact keyframe,
  * then allows an empty-handed player to right-click to retrieve the stored
  * Fortress Destroyer Gun. Upon retrieval the {@code gun} bone group hides
- * immediately and the pod fades out over 2 seconds (40 ticks) before discarding.
+ * immediately, the pod plays the 2-second {@code recycle} takeoff animation
+ * (40 ticks), and fades out over the final 1 second (20 ticks) before discarding.
  */
 public final class FortressDropPodEntity extends Entity implements GeoEntity {
 	public static final int LANDING_TICKS = 64;
 	public static final int DAMAGE_TICK = 3;
-	public static final int FADE_TICKS = 40;
+	public static final int RECYCLE_TICKS = 40;
+	public static final int RECYCLE_FADE_TICKS = 20;
+	public static final int RECYCLE_FADE_START_TICK =
+			RECYCLE_TICKS - RECYCLE_FADE_TICKS;
+	public static final int FADE_TICKS = RECYCLE_TICKS;
 	private static final double PUSH_OUT_RADIUS = 5.0D;
 	private static final double PUSH_TARGET_RADIUS = 5.5D;
 	private static final int PUSH_TICKS = 6;
@@ -62,6 +67,8 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 	private static final int SOUND_STEAM_TICK = 45;
 	private static final int SOUND_CHARGE_TICK = 53;
 	private static final int SOUND_RELOAD2_TICK = 56;
+	private static final int SOUND_RECYCLE_ROCKET1_TICK = 1;
+	private static final int SOUND_RECYCLE_ROCKET2_TICK = 13;
 
 	private static final SoundEvent EXPLOSION_SOUND =
 			SoundEvent.of(TkGun.id("golem_explosion"));
@@ -73,6 +80,10 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 			SoundEvent.of(TkGun.id("armor_dressing_charge"));
 	private static final SoundEvent RELOAD2_SOUND =
 			SoundEvent.of(TkGun.id("reload2"));
+	private static final SoundEvent ROCKET1_SOUND =
+			SoundEvent.of(TkGun.id("drop_pod_rocket_1"));
+	private static final SoundEvent ROCKET2_SOUND =
+			SoundEvent.of(TkGun.id("drop_pod_rocket_2"));
 
 	private static final TrackedData<Float> VISUAL_YAW =
 			DataTracker.registerData(FortressDropPodEntity.class,
@@ -89,6 +100,8 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 
 	private static final RawAnimation LANDING =
 			RawAnimation.begin().thenPlayAndHold("landing");
+	private static final RawAnimation RECYCLE =
+			RawAnimation.begin().thenPlayAndHold("recycle");
 
 	private final AnimatableInstanceCache animationCache =
 			GeckoLibUtil.createInstanceCache(this);
@@ -181,8 +194,14 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 			return 1.0F;
 		}
 		int progress = dataTracker.get(FADE_PROGRESS);
-		float smooth = Math.min(FADE_TICKS, progress + MathHelper.clamp(partialTick, 0.0F, 1.0F));
-		return MathHelper.clamp(1.0F - smooth / (float) FADE_TICKS, 0.0F, 1.0F);
+		float elapsed = Math.min(RECYCLE_TICKS,
+				progress + MathHelper.clamp(partialTick, 0.0F, 1.0F));
+		if (elapsed <= RECYCLE_FADE_START_TICK) {
+			return 1.0F;
+		}
+		float fadeProgress = (elapsed - RECYCLE_FADE_START_TICK)
+				/ (float) RECYCLE_FADE_TICKS;
+		return MathHelper.clamp(1.0F - fadeProgress, 0.0F, 1.0F);
 	}
 
 	@Override
@@ -203,8 +222,9 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 		tickLandingPushes();
 		if (isGunTaken()) {
 			fadeElapsed++;
-			dataTracker.set(FADE_PROGRESS, Math.min(FADE_TICKS, fadeElapsed));
-			if (fadeElapsed >= FADE_TICKS) {
+			playRecycleSounds();
+			dataTracker.set(FADE_PROGRESS, Math.min(RECYCLE_TICKS, fadeElapsed));
+			if (fadeElapsed >= RECYCLE_TICKS) {
 				discard();
 			}
 			return;
@@ -237,6 +257,15 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 		}
 		if (landingElapsed >= SOUND_RELOAD2_TICK && markSound(4)) {
 			playPodSound(RELOAD2_SOUND, 1.0F, 1.0F);
+		}
+	}
+
+	private void playRecycleSounds() {
+		if (fadeElapsed >= SOUND_RECYCLE_ROCKET1_TICK && markSound(5)) {
+			playPodSound(ROCKET1_SOUND, 1.0F, 1.0F);
+		}
+		if (fadeElapsed >= SOUND_RECYCLE_ROCKET2_TICK && markSound(6)) {
+			playPodSound(ROCKET2_SOUND, 1.0F, 1.0F);
 		}
 	}
 
@@ -381,7 +410,7 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 		dataTracker.set(GUN_TAKEN, true);
 		fadeElapsed = 0;
 		dataTracker.set(FADE_PROGRESS, 0);
-		TkGun.LOGGER.info("[mechaniciancombat] 玩家 {} 从破垒重炮空降仓取出了破垒重炮 -> 隐藏枪体并开始 2 秒淡出",
+		TkGun.LOGGER.info("[mechaniciancombat] 玩家 {} 从破垒重炮空降仓取出了破垒重炮 -> 隐藏枪体并播放 recycle 回收动画（尾段 1 秒淡出）",
 				player.getName().getString());
 		return ActionResult.SUCCESS;
 	}
@@ -465,7 +494,7 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 	}
 
 	private PlayState animationPredicate(AnimationState<FortressDropPodEntity> state) {
-		return state.setAndContinue(LANDING);
+		return state.setAndContinue(isGunTaken() ? RECYCLE : LANDING);
 	}
 
 	@Override

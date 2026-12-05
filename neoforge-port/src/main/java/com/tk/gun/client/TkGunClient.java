@@ -873,6 +873,8 @@ public class TkGunClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
+		com.tk.gun.item.TooltipDetails.setShiftChecker(
+				net.minecraft.client.gui.screen.Screen::hasShiftDown);
 		com.tk.gun.client.rig.BowgunPlayerAnimatorPose.register();
 		com.tk.gun.client.rig.PlayerLocomotionPoseBridge.register();
 		PlayerLocomotionAnimation.register();
