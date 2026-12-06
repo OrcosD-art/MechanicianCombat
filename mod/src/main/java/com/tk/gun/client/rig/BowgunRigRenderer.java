@@ -97,8 +97,7 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 				&& !SHELL_PARENT_BONE.equals(name);
 	}
 	private static final Set<String> SKILL_PART_BONES =
-			Set.of("skill_1", "fire_skill",
-					"step_1", "step_2", "step_3", "step_4");
+			Set.of("fire_skill", "step_1", "step_2", "step_3", "step_4");
 	/**
 	 * **只在真开火那一发才显形的"特效平面"**：枪口焰（fire1..4）、速度线（dash1..4）。
 	 * 举枪（`stand_shooting` 的"持枪停帧"）那一遍要把它们压掉，否则等于空放一发（见 renderRecursively）。
@@ -259,13 +258,16 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		boolean upper = BowgunRig.upperLayerActive(poseEntity);
 		com.tk.gun.client.GunClientState.Entry upperState =
 				poseEntity == null ? null : com.tk.gun.client.GunClientState.get(poseEntity.getId());
-		boolean fortressSkillVisual = upperState != null
-				&& (upperState.state == TkGun.State.FORTRESS_SKILL_LOAD
-						|| upperState.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-						|| upperState.state == TkGun.State.FORTRESS_SKILL_GATHER
-						|| upperState.state == TkGun.State.FORTRESS_SKILL_HIT);
-		if (SKILL_PART_BONES.contains(name) && !fortressSkillVisual) {
-			hide(bone);
+		boolean mortarFiring = upperState != null && upperState.active()
+				&& upperState.state == TkGun.State.MORTAR_FIRE;
+		if (SKILL_PART_BONES.contains(name)) {
+			if (!mortarFiring) {
+				hide(bone);
+			} else if ("fire_skill".equals(name)) {
+				bone.setScaleX(1.0F);
+				bone.setScaleY(1.0F);
+				bone.setScaleZ(1.0F);
+			}
 		}
 		boolean bodyLocked = upper && poseEntity != null
 				&& !com.tk.gun.client.GunClientState.focusish(poseEntity.getId())

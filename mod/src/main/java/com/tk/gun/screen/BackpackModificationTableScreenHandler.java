@@ -273,7 +273,8 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 			com.tk.gun.item.FortressCapsuleBindingData.setCapsuleBinding(
 					capsule,
 					BackpackUpgradeData.fortressCapsuleGunUuid(backpack),
-					BackpackUpgradeData.fortressCapsuleCode(backpack));
+					BackpackUpgradeData.fortressCapsuleCode(backpack),
+					BackpackUpgradeData.fortressCapsuleVariant(backpack));
 			tableInventory.setStack(
 					BackpackWorkstationStorage.PART_SLOT_START
 							+ GOLEM_CAPSULE_PART_SLOT,
@@ -356,7 +357,8 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 							com.tk.gun.item.FortressCapsuleBindingData.setCapsuleBinding(
 									restored,
 									BackpackUpgradeData.fortressCapsuleGunUuid(backpack),
-									BackpackUpgradeData.fortressCapsuleCode(backpack));
+									BackpackUpgradeData.fortressCapsuleCode(backpack),
+									BackpackUpgradeData.fortressCapsuleVariant(backpack));
 							preserveFortressCapsule = false;
 						} else {
 							preserveFortressCapsule = true;
@@ -412,7 +414,9 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 								com.tk.gun.item.FortressCapsuleBindingData
 										.capsuleGunUuid(capsuleStack),
 								com.tk.gun.item.FortressCapsuleBindingData
-										.capsuleCode(capsuleStack));
+										.capsuleCode(capsuleStack),
+								com.tk.gun.item.FortressCapsuleBindingData
+										.capsuleVariant(capsuleStack));
 					}
 				}
 			boolean backpackChanged = !ItemStack.areEqual(

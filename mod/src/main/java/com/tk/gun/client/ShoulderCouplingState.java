@@ -70,8 +70,8 @@ public final class ShoulderCouplingState {
 		if (WarBannerSkillClientState.isActive(client.player.getId())) {
 			return false;
 		}
-		if (isFortressCoupledSkillState(state)) {
-			return true;
+		if (state != null && state.active() && state.state.isMortar()) {
+			return false;
 		}
 		if (client.options.getPerspective()
 				== net.minecraft.client.option.Perspective.THIRD_PERSON_FRONT) {
@@ -149,11 +149,8 @@ public final class ShoulderCouplingState {
 		if (isThunderHammerExAimLocked(client, state)) {
 			return 26;
 		}
-		if (state != null && state.state == TkGun.State.FORTRESS_SKILL_HIT) {
-			return 17;
-		}
-		if (isFortressCoupledSkillState(state)) {
-			return 0;
+		if (state != null && state.active() && state.state.isMortar()) {
+			return 28;
 		}
 		if (state != null && state.state == TkGun.State.MELEE) {
 			return state.kineticSwordAccelerationAttack ? 25
@@ -260,10 +257,6 @@ public final class ShoulderCouplingState {
 		return state != null && state.active() && state.state == TkGun.State.RELOAD
 				&& state.reloading && !state.focus
 				&& !client.player.isUsingItem();
-	}
-
-	private static boolean isFortressCoupledSkillState(GunClientState.Entry state) {
-		return state != null && state.state.isFortressSkillCharging();
 	}
 
 	private static boolean isThunderHammerExAimLocked(

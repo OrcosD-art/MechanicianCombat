@@ -119,16 +119,14 @@ public final class PlayerStateLifecycle {
 		resetSlideFastFocusInertia(st);
 	}
 
-	public static void resetFortressSkillTransient(TkGunServer.PState st) {
-		st.fortressSkillLevel = 0;
-		st.fortressSkillFromFocus = false;
-		st.fortressSkillFromSlide = false;
-		st.fortressSkillSlideDirX = 0.0D;
-		st.fortressSkillSlideDirZ = 0.0D;
-		st.fortressSkillSlideSpeed = 0.0D;
-		st.fortressSkillHitDirX = 0.0D;
-		st.fortressSkillHitDirZ = 0.0D;
-		st.fortressSkillSoundMask = 0;
+	public static void resetMortarState(TkGunServer.PState st) {
+		st.mortarShotFired = false;
+		st.mortarPendingOrigin = null;
+		st.mortarPendingVelocity = null;
+		st.mortarPendingTarget = null;
+		st.mortarPendingAmmoId = "";
+		st.mortarPendingAmmoStack = ItemStack.EMPTY;
+		st.mortarSoundMask = 0;
 	}
 
 	public static void resetVeritasMelee(TkGunServer.PState st) {
@@ -173,6 +171,8 @@ public final class PlayerStateLifecycle {
 		st.kineticSwordExLanded = false;
 		st.kineticSwordExLaunched = false;
 		st.kineticSwordExApexReached = false;
+		st.kineticSwordExHitDealt = false;
+		st.kineticSwordEx3ImpactDone = false;
 	}
 
 	public static void resetThunderHammerState(TkGunServer.PState st) {

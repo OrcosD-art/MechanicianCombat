@@ -75,6 +75,8 @@ public final class TkGunParticles {
 	public static final SimpleParticleType WAR_BANNER_SPARK = FabricParticleTypes.simple(true);
 	/** Veritas close-combat authored skill spark flipbook. */
 	public static final SimpleParticleType SKILL_SPARK = FabricParticleTypes.simple(true);
+	/** Fortress mortar shell mid-air cluster burst (6 frames from mortar.gif). */
+	public static final SimpleParticleType MORTAR_AIRBURST = FabricParticleTypes.simple(true);
 
 	public static void register() {
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("heat_vent"), HEAT_VENT);
@@ -107,6 +109,8 @@ public final class TkGunParticles {
 				WAR_BANNER_SPARK);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("skill_spark"),
 				SKILL_SPARK);
+		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("mortar_airburst"),
+				MORTAR_AIRBURST);
 		TkGun.LOGGER.info("[mechaniciancombat] 粒子已注册: {} / {} / {} / {} / {} / {} / {} / {} / {} / {} / {}", TkGun.id("heat_vent"),
 				TkGun.id("energy_converge"), TkGun.id("energy_xplo"), TkGun.id("shell_boost"),
 				TkGun.id("muzzle_glow"), TkGun.id("sonic_boom"), TkGun.id("grapeshot_impact"),

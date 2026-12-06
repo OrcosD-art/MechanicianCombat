@@ -813,6 +813,26 @@ public class TkGunClient implements ClientModInitializer {
 		if (client.player == null) {
 			return;
 		}
+		if (GunClientState.isMortar(client.player.getId())) {
+			GunClientState.Entry mortarState =
+					GunClientState.get(client.player.getId());
+			if (mortarState == null
+					|| mortarState.state != TkGun.State.MORTAR_HOLD) {
+				return;
+			}
+			com.tk.gun.MortarTrajectory.Result solved =
+					MortarTrajectoryRenderer.computeForLocalPlayer(client, 1.0F);
+			if (solved == null) {
+				return;
+			}
+			net.minecraft.util.math.Vec3d o = solved.launchOrigin();
+			net.minecraft.util.math.Vec3d v = solved.launchVelocity();
+			ClientPlayNetworking.send(new GunFirePayload(
+					o.x, o.y, o.z,
+					v.x, v.y, v.z,
+					v.x, v.y, v.z));
+			return;
+		}
 		if (!GunClientState.focusish(client.player.getId())
 				&& !com.tk.gun.client.rig.BowgunRigClient.hipAimFireReady(
 						client.player.getId())) {
@@ -832,15 +852,7 @@ public class TkGunClient implements ClientModInitializer {
 		double barrelDy = muzzleDy;
 		double barrelDz = muzzleDz;
 		net.minecraft.util.math.Vec3d aimDir = GunCamera.shotDirection(client);
-		GunClientState.Entry skillState = GunClientState.get(client.player.getId());
-		boolean fortressGather = skillState != null
-				&& skillState.state == TkGun.State.FORTRESS_SKILL_GATHER;
-		if (fortressGather) {
-			double yaw = Math.toRadians(GunCamera.lookYaw());
-			dx = -Math.sin(yaw);
-			dy = 0.0D;
-			dz = Math.cos(yaw);
-		} else if (aimDir != null) {
+		if (aimDir != null) {
 			dx = aimDir.x;
 			dy = aimDir.y;
 			dz = aimDir.z;
@@ -1009,6 +1021,7 @@ public class TkGunClient implements ClientModInitializer {
 		BackpackLockOnParticleRenderer.register();
 		SlashHitForegroundRenderer.register();
 		SkillSparkForegroundRenderer.register();
+		MortarTrajectoryRenderer.register();
 		KineticSwordSparkForegroundRenderer.register();
 		RoundAttackRenderer.register();
 		CycloneRenderer.register();
@@ -1028,11 +1041,7 @@ public class TkGunClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(com.tk.gun.net.GunHitMarkerPayload.ID,
 				(payload, context) -> context.client().execute(GunReticle::triggerHitMarker));
 		ClientPlayNetworking.registerGlobalReceiver(
-				com.tk.gun.net.FortressSkillCooldownPayload.ID,
-				(payload, context) -> context.client().execute(
-						() -> FortressSkillCooldownClient.apply(payload)));
-			ClientPlayNetworking.registerGlobalReceiver(
-					com.tk.gun.net.ArmorAbilityPayload.ID,
+				com.tk.gun.net.ArmorAbilityPayload.ID,
 					(payload, context) -> context.client().execute(
 							() -> ArmorAbilityClientState.apply(payload)));
 			ClientPlayNetworking.registerGlobalReceiver(
@@ -1226,7 +1235,7 @@ public class TkGunClient implements ClientModInitializer {
 		KineticSwordFirstPersonState.reset();
 		ThunderHammerFirstPersonState.reset();
 		ThunderHammerExAimController.reset();
-		FortressSkillCooldownClient.clear();
+		MortarTrajectoryRenderer.clear();
 	}
 
 	private static void tick(MinecraftClient client) {
@@ -1460,7 +1469,8 @@ public class TkGunClient implements ClientModInitializer {
 					SoulAnchorSkillClientState.active(client.player.getId());
 			if (focusDown && TkGun.holdingGun(client.player)
 					&& !TkGun.isMeleeWeapon(client.player)
-					&& !soulAnchorLock) {
+					&& !soulAnchorLock
+					&& !GunClientState.isMortar(client.player.getId())) {
 				// **翻滚中按 Z = 快速蹲射**（用户 2026-10-17）：不再屏蔽 —— 服务端会打断翻滚动画、
 				// 按快档（`fast_ready`）直接进架枪，见 `TkGunServer#startFocus` 里的 ROLL 分支。
 				// 翻滚中按 Z 一定是"进入快速蹲射"意图：此时客户端镜像可能还残留着翻滚前的
@@ -1535,7 +1545,8 @@ public class TkGunClient implements ClientModInitializer {
 											Math.max(1, Math.min(6,
 													swordState.shotIndex))) / 2
 							|| swordState.kineticSwordSpecial > 0
-									&& swordState.kineticSwordSpecial < 6
+									&& swordState.kineticSwordSpecial
+											<= TkGun.KINETIC_SWORD_SPECIAL_EX
 									&& (kineticSpecialPressed
 											|| kineticSwordSpecialPacketShotSeq
 													!= swordState.shotSeq))) {
@@ -1604,7 +1615,8 @@ public class TkGunClient implements ClientModInitializer {
 			autoFireLogged = false;
 		}
 		if (trig && attackHeldTicks > 6 && attackHeldTicks % 5 == 0
-				&& GunClientState.focusish(client.player.getId())) {
+				&& GunClientState.focusish(client.player.getId())
+				&& !GunClientState.isMortar(client.player.getId())) {
 			sendFirePacket(client, autoFireLogged ? null : "左键(专注·连发)");
 			autoFireLogged = true;
 		}
@@ -1630,7 +1642,9 @@ public class TkGunClient implements ClientModInitializer {
 					&& (rollState.state == TkGun.State.AIM
 					|| rollState.state == TkGun.State.AIM_FAST
 					|| rollState.state == TkGun.State.AIM_ROLL
-					|| rollState.state == TkGun.State.AIM_SLIDE);
+					|| rollState.state == TkGun.State.AIM_SLIDE
+					|| rollState.state == TkGun.State.MORTAR_READY
+					|| rollState.state == TkGun.State.MORTAR_OVER);
 			if (prep) {
 				// **蹲射准备期间（AIM/AIM_FAST/AIM_SLIDE 过门）屏蔽闪避键**（用户 2026-10-17）。
 				TkGun.LOGGER.info("[mechaniciancombat] 翻滚键：蹲射准备中，忽略");

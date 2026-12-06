@@ -111,6 +111,9 @@ public final class TkGunMolang {
 	private static double bodyXRotation(MolangQueries.Actor<?> actor) {
 		LivingEntity player = rigPlayer(actor);
 		if (player != null) {
+			if (GunClientState.isMortar(player.getId())) {
+				return 0.0D;
+			}
 			return -player.getPitch(partialTick(actor));   // 玩家身上"身体的俯仰"和头是同一个（MC 只有一份 pitch）
 		}
 		return actor.animatable() instanceof LivingEntity
@@ -121,11 +124,7 @@ public final class TkGunMolang {
 	private static double headYRotation(MolangQueries.Actor<?> actor) {
 		LivingEntity player = rigPlayer(actor);
 		if (player != null) {
-			// ⚠️ 本地玩家**瞄准时**必须返回 0：模型朝向是被 GunCamera 硬拧到"枪口 → 弹着点"的，
-			//    而上身再按"原版 headYaw/bodyYaw"拧一点，整把枪（chest 的子骨）就跟着偏，
-			//    瞄准补偿再把**整个模型**转回去 → 结果就是用户 2026-10-16 报的
-			//    「模型没有面对着弹点」（枪对了、人不对）。脑袋跟着鼠标转的表现留给别人看你的时候。
-			if (isLocalAiming(player)) {
+			if (isLocalAiming(player) || GunClientState.isMortar(player.getId())) {
 				return 0.0D;
 			}
 			// Bedrock 的 head_y_rotation = 头相对身体，符号与 MC 的差相反（Bedrock 玩家模型里 head 的 Y 旋转写

@@ -230,6 +230,8 @@ public final class BackpackPartItem extends Item implements GeoItem {
 						"tooltip.mechaniciancombat.fortress_capsule.summon");
 				TooltipDetails.addBullet(tooltip,
 						"tooltip.mechaniciancombat.fortress_capsule.pickup");
+				TooltipDetails.addBullet(tooltip,
+						"tooltip.mechaniciancombat.fortress_capsule.unbind");
 			} else {
 				TooltipDetails.addShiftDetailsHint(tooltip);
 			}

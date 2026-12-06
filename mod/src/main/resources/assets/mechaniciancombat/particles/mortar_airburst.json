@@ -1,0 +1,10 @@
+{
+    "textures":  [
+                     "mechaniciancombat:mortar_airburst_0",
+                     "mechaniciancombat:mortar_airburst_1",
+                     "mechaniciancombat:mortar_airburst_2",
+                     "mechaniciancombat:mortar_airburst_3",
+                     "mechaniciancombat:mortar_airburst_4",
+                     "mechaniciancombat:mortar_airburst_5"
+                 ]
+}

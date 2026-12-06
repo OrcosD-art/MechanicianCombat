@@ -108,6 +108,17 @@ public class EnergyParticle extends SpriteBillboardParticle {
 		}
 	}
 
+	/** Fortress mortar airburst ring (6 frames @ 100 ms/frame = 12 ticks). */
+	public record MortarAirburstFactory(SpriteProvider provider)
+			implements ParticleFactory<SimpleParticleType> {
+		@Override
+		public EnergyParticle createParticle(SimpleParticleType type, ClientWorld world,
+											 double x, double y, double z,
+											 double vx, double vy, double vz) {
+			return new EnergyParticle(world, x, y, z, this.provider, 12, 2.4F, false);
+		}
+	}
+
 	/** Spawn a convergence effect that follows the rendered gun locator. */
 	public static boolean spawnAttached(net.minecraft.entity.Entity player,
 										net.minecraft.util.math.Vec3d position,

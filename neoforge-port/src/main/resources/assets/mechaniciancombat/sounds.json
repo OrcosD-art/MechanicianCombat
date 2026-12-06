@@ -535,5 +535,21 @@
                                                  "stream":  false
                                              }
                                          ]
-                          }
+                          },
+    "breeze_idle_air4":  {
+                             "sounds":  [
+                                            {
+                                                "name":  "mechaniciancombat:breeze_idle_air4",
+                                                "stream":  false
+                                            }
+                                        ]
+                         },
+    "breeze_wind_burst2":  {
+                               "sounds":  [
+                                              {
+                                                  "name":  "mechaniciancombat:breeze_wind_burst2",
+                                                  "stream":  false
+                                              }
+                                          ]
+                           }
 }

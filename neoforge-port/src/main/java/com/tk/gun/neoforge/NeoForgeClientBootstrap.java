@@ -174,6 +174,9 @@ public final class NeoForgeClientBootstrap {
 				com.tk.gun.TkGunParticles.EXPLOSIVE_BOLT_IMPACT,
 				com.tk.gun.client.EnergyParticle.HitFactory::new);
 		NeoParticleRegistration.spriteSet(event,
+				com.tk.gun.TkGunParticles.MORTAR_AIRBURST,
+				com.tk.gun.client.EnergyParticle.MortarAirburstFactory::new);
+		NeoParticleRegistration.spriteSet(event,
 				com.tk.gun.TkGunParticles.SHELL_BOOST,
 				com.tk.gun.client.ShellBoostParticle.Factory::new);
 		NeoParticleRegistration.spriteSet(event,

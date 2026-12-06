@@ -14,13 +14,13 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 							  boolean airborneIdle, boolean dashMelee,
 							  boolean meleeReturning, boolean dashMeleeReturn,
 							  boolean dashMeleeReturnRun, boolean meleeHoldOver,
-							  boolean fortressCrouchedLoad, boolean fortressSlideLoad,
 							  boolean skillJumpHovering, boolean fallAttackTailPose,
 							  boolean kineticSwordBoost, boolean kineticSwordDraft,
 							  boolean kineticSwordAccelerationAttack,
 							  boolean kineticSwordRunJump,
 							  int kineticSwordSpecial,
 							  boolean kineticSwordExLanded,
+							  boolean kineticSwordExHit,
 							  boolean thunderHammerExHolding,
 							  boolean thunderHammerExAttack,
 							  boolean thunderHammerExReturning,
@@ -38,8 +38,6 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 	private static final int FLAG_DASH_MELEE_RETURN = 1 << 6;
 	private static final int FLAG_DASH_MELEE_RETURN_RUN = 1 << 7;
 	private static final int FLAG_MELEE_HOLD_OVER = 1 << 8;
-	private static final int FLAG_FORTRESS_CROUCHED_LOAD = 1 << 9;
-	private static final int FLAG_FORTRESS_SLIDE_LOAD = 1 << 10;
 	private static final int FLAG_SKILL_JUMP_HOVERING = 1 << 11;
 	private static final int FLAG_FALL_ATTACK_TAIL_POSE = 1 << 12;
 	private static final int FLAG_KINETIC_SWORD_BOOST = 1 << 13;
@@ -50,6 +48,7 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 	private static final int FLAG_THUNDER_HAMMER_EX_HOLDING = 1 << 18;
 	private static final int FLAG_THUNDER_HAMMER_EX_ATTACK = 1 << 19;
 	private static final int FLAG_THUNDER_HAMMER_EX_RETURNING = 1 << 20;
+	private static final int FLAG_KINETIC_SWORD_EX_HIT = 1 << 21;
 
 	public static final PacketCodec<RegistryByteBuf, GunStatePayload> CODEC = PacketCodec.of(
 			(value, buf) -> {
@@ -63,8 +62,6 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 				if (value.dashMeleeReturn()) flags |= FLAG_DASH_MELEE_RETURN;
 				if (value.dashMeleeReturnRun()) flags |= FLAG_DASH_MELEE_RETURN_RUN;
 				if (value.meleeHoldOver()) flags |= FLAG_MELEE_HOLD_OVER;
-				if (value.fortressCrouchedLoad()) flags |= FLAG_FORTRESS_CROUCHED_LOAD;
-				if (value.fortressSlideLoad()) flags |= FLAG_FORTRESS_SLIDE_LOAD;
 				if (value.skillJumpHovering()) flags |= FLAG_SKILL_JUMP_HOVERING;
 				if (value.fallAttackTailPose()) flags |= FLAG_FALL_ATTACK_TAIL_POSE;
 				if (value.kineticSwordBoost()) flags |= FLAG_KINETIC_SWORD_BOOST;
@@ -72,6 +69,7 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 				if (value.kineticSwordAccelerationAttack()) flags |= FLAG_KINETIC_SWORD_ACCEL_ATTACK;
 				if (value.kineticSwordRunJump()) flags |= FLAG_KINETIC_SWORD_RUN_JUMP;
 				if (value.kineticSwordExLanded()) flags |= FLAG_KINETIC_SWORD_EX_LANDED;
+				if (value.kineticSwordExHit()) flags |= FLAG_KINETIC_SWORD_EX_HIT;
 				if (value.thunderHammerExHolding()) flags |= FLAG_THUNDER_HAMMER_EX_HOLDING;
 				if (value.thunderHammerExAttack()) flags |= FLAG_THUNDER_HAMMER_EX_ATTACK;
 				if (value.thunderHammerExReturning()) flags |= FLAG_THUNDER_HAMMER_EX_RETURNING;
@@ -128,8 +126,6 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 						(flags & FLAG_DASH_MELEE_RETURN) != 0,
 						(flags & FLAG_DASH_MELEE_RETURN_RUN) != 0,
 						(flags & FLAG_MELEE_HOLD_OVER) != 0,
-						(flags & FLAG_FORTRESS_CROUCHED_LOAD) != 0,
-						(flags & FLAG_FORTRESS_SLIDE_LOAD) != 0,
 						(flags & FLAG_SKILL_JUMP_HOVERING) != 0,
 						(flags & FLAG_FALL_ATTACK_TAIL_POSE) != 0,
 						(flags & FLAG_KINETIC_SWORD_BOOST) != 0,
@@ -138,6 +134,7 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 						(flags & FLAG_KINETIC_SWORD_RUN_JUMP) != 0,
 						kineticSwordSpecial,
 						(flags & FLAG_KINETIC_SWORD_EX_LANDED) != 0,
+						(flags & FLAG_KINETIC_SWORD_EX_HIT) != 0,
 						(flags & FLAG_THUNDER_HAMMER_EX_HOLDING) != 0,
 						(flags & FLAG_THUNDER_HAMMER_EX_ATTACK) != 0,
 						(flags & FLAG_THUNDER_HAMMER_EX_RETURNING) != 0,

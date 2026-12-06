@@ -48,7 +48,8 @@ public final class KineticSwordFirstPersonState {
 		} else if (gun != null && gun.state == TkGun.State.MELEE) {
 			int step = Math.max(1, Math.min(6, gun.shotIndex));
 			name = gun.meleeReturning
-					? "GS_ATK_" + step + "_back-idle"
+					? TkGun.kineticSwordBackIdleAnimation(
+							step, gun.kineticSwordSpecial)
 					: gun.kineticSwordSpecial > 0
 							? TkGun.kineticSwordSpecialAnimation(
 									gun.kineticSwordSpecial)
@@ -91,6 +92,12 @@ public final class KineticSwordFirstPersonState {
 		if (name.startsWith("GS_ATK_") && gun != null) {
 			if (gun.kineticSwordAccelerationAttack) {
 				return 1.0D;
+			}
+			if (gun.state == TkGun.State.MELEE
+					&& !gun.meleeReturning
+					&& gun.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX
+					&& gun.kineticSwordExHit) {
+				return TkGun.KINETIC_SWORD_EX_HIT_ANIM_SPEED;
 			}
 			if (gun.state == TkGun.State.MELEE
 					&& gun.kineticSwordSpecial <= 0

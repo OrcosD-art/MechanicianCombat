@@ -35,8 +35,11 @@ public final class KineticSwordRotateEffect {
 				|| entry.meleeReturning || animation == null) {
 			return false;
 		}
+		double speed = entry.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX
+				&& entry.kineticSwordExHit
+				? TkGun.KINETIC_SWORD_EX_HIT_ANIM_SPEED : 1.0D;
 		double seconds = (GunClientState.effectElapsed(entity.getId())
-				+ partialTick) / 20.0D;
+				+ partialTick) * speed / 20.0D;
 		Map<String, BoneChannels> bones = load().get(animation);
 		if (bones == null) {
 			return false;
@@ -70,8 +73,11 @@ public final class KineticSwordRotateEffect {
 			return;
 		}
 		BoneChannels channels = channels(animation, bone.getName());
+		double speed = entry.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX
+				&& entry.kineticSwordExHit
+				? TkGun.KINETIC_SWORD_EX_HIT_ANIM_SPEED : 1.0D;
 		double seconds = (GunClientState.effectElapsed(entity.getId())
-				+ partialTick) / 20.0D;
+				+ partialTick) * speed / 20.0D;
 		Vec3 rotation = sample(channels == null ? null
 				: channels.rotation(), seconds);
 		if (rotation != null) {

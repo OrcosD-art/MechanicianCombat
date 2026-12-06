@@ -52,7 +52,7 @@ public enum MeleeSubMode {
 			if (st.kineticSwordAccelerationAttack) {
 				return KINETIC_SWORD_ACCEL_ATTACK;
 			}
-			if (st.kineticSwordSpecial == 6) {
+			if (st.kineticSwordSpecial >= TkGun.KINETIC_SWORD_SPECIAL_EX) {
 				return KINETIC_SWORD_EX;
 			}
 			return KINETIC_SWORD_ATTACK;

@@ -46,6 +46,7 @@ public class BulletEntity extends Entity {
 	public static final int STYLE_SCULK = 3;
 	public static final int STYLE_GRAPESHOT = 4;
 	public static final int STYLE_ROSE_QUARTZ = 5;
+	public static final int STYLE_MORTAR_SHELL = 6;
 	private static final int ROSE_TARGET_SCAN_INTERVAL = 3;
 	private static final int ROSE_LINE_OF_SIGHT_INTERVAL = 2;
 	private static final int ROSE_MAX_LINE_OF_SIGHT_CHECKS = 3;
@@ -69,6 +70,10 @@ public class BulletEntity extends Entity {
 	private GrapeshotVolley grapeshotVolley;
 	private Vec3d visualSteerDirection;
 	private int visualSteerTicks;
+	private boolean mortarBallistic;
+	private Vec3d mortarTargetPos;
+	private Vec3d clientPrevVelocity = Vec3d.ZERO;
+	private Vec3d clientLastMotion = Vec3d.ZERO;
 
 	@FunctionalInterface
 	public interface GuidedImpactHandler {
@@ -134,12 +139,82 @@ public class BulletEntity extends Entity {
 		this.grapeshotVolley = volley;
 	}
 
+	/** Configures this projectile for curved mortar arc flight with ~5m airburst. */
+	public void configureMortar(Entity owner, Vec3d launchVelocity,
+								Vec3d targetPos,
+								GuidedImpactHandler handler) {
+		this.mortarBallistic = true;
+		this.mortarTargetPos = targetPos;
+		this.ownerId = owner == null ? -1 : owner.getId();
+		this.guidedImpactAction = handler;
+		setBulletStyle(STYLE_MORTAR_SHELL);
+		setVelocity(launchVelocity);
+		this.remaining = 1000.0D;
+		this.grapeshotTravelled = 0.0D;
+		this.visualSteerDirection = null;
+		this.visualSteerTicks = 0;
+		this.prevX = getX();
+		this.prevY = getY();
+		this.prevZ = getZ();
+		this.velocityModified = true;
+	}
+
+	/** Smooth parabolic tangent vector for aligning the mortar shell model. */
+	public Vec3d mortarTangent(float tickDelta) {
+		Vec3d v = getVelocity();
+		if (v.lengthSquared() > 1.0E-5D) {
+			if (clientPrevVelocity.lengthSquared() > 1.0E-5D) {
+				Vec3d lerped = clientPrevVelocity.lerp(v,
+						net.minecraft.util.math.MathHelper.clamp(tickDelta, 0.0F, 1.0F));
+				if (lerped.lengthSquared() > 1.0E-6D) {
+					return lerped.normalize();
+				}
+			}
+			return v.normalize();
+		}
+		Vec3d delta = new Vec3d(getX() - prevX, getY() - prevY, getZ() - prevZ);
+		if (delta.lengthSquared() > 1.0E-6D) {
+			return delta.normalize();
+		}
+		if (clientLastMotion.lengthSquared() > 1.0E-6D) {
+			return clientLastMotion.normalize();
+		}
+		return new Vec3d(0.0D, 1.0D, 0.0D);
+	}
+
+
+	@Override
+	public void setVelocityClient(double x, double y, double z) {
+		Vec3d prev = getVelocity();
+		if (prev.lengthSquared() > 1.0E-5D && clientPrevVelocity.lengthSquared() <= 1.0E-5D) {
+			clientPrevVelocity = prev;
+		}
+		super.setVelocityClient(x, y, z);
+	}
 
 	@Override
 	public void tick() {
 		baseTick();
 		age++;                            // 客户端也要走（渲染逐帧翻页用；位置由服务端同步 + 插值）
 		if (getWorld().isClient) {
+			if (bulletStyle() == STYLE_MORTAR_SHELL) {
+				Vec3d cur = getVelocity();
+				if (cur.lengthSquared() > 1.0E-5D) {
+					clientPrevVelocity = cur;
+					clientLastMotion = cur;
+					setPosition(getX() + cur.x, getY() + cur.y, getZ() + cur.z);
+					setVelocity(com.tk.gun.MortarTrajectory.stepVelocity(cur));
+				} else {
+					Vec3d delta = new Vec3d(getX() - prevX, getY() - prevY, getZ() - prevZ);
+					if (delta.lengthSquared() > 1.0E-6D) {
+						clientLastMotion = delta;
+					}
+				}
+			}
+			return;
+		}
+		if (mortarBallistic) {
+			tickMortarBallistic();
 			return;
 		}
 		int style = bulletStyle();
@@ -232,6 +307,101 @@ public class BulletEntity extends Entity {
 			}
 			discard();                    // 到落点（爆裂粒子那一下在 fireOnce 里已经放了）
 		}
+	}
+
+	private void tickMortarBallistic() {
+		if (age > com.tk.gun.MortarTrajectory.MAX_FLIGHT_TICKS) {
+			discard();
+			return;
+		}
+		if (!(getWorld() instanceof ServerWorld serverWorld)) {
+			discard();
+			return;
+		}
+		Vec3d from = getPos();
+		Vec3d v = getVelocity();
+		Vec3d next = from.add(v);
+		Vec3d dir = v.lengthSquared() < 1.0E-6D
+				? new Vec3d(0.0D, -1.0D, 0.0D) : v.normalize();
+
+		// Airburst at 10 blocks height above the solved landing point on descent.
+		if (mortarTargetPos != null && v.y <= 0.0D) {
+			double burstY = mortarTargetPos.y + TkGun.MORTAR_AIRBURST_HEIGHT;
+			if (from.y <= burstY || next.y <= burstY) {
+				Vec3d burstPos;
+				if (from.y <= burstY) {
+					burstPos = from;
+				} else {
+					double span = Math.max(1.0E-5D, from.y - next.y);
+					double frac = net.minecraft.util.math.MathHelper.clamp(
+							(from.y - burstY) / span, 0.0D, 1.0D);
+					burstPos = from.lerp(next, frac);
+				}
+				BlockHitResult earlyWall = serverWorld.raycast(new RaycastContext(
+						from, burstPos,
+						RaycastContext.ShapeType.COLLIDER,
+						RaycastContext.FluidHandling.NONE,
+						this));
+				if (earlyWall.getType() != HitResult.Type.MISS) {
+					burstPos = earlyWall.getPos().subtract(dir.multiply(0.35D));
+				}
+				Vec3d toTarget = mortarTargetPos.subtract(burstPos);
+				Vec3d burstDir = toTarget.lengthSquared() < 1.0E-6D
+						? dir : toTarget.normalize();
+				if (guidedImpactAction != null) {
+					guidedImpactAction.impact(null, burstPos, burstDir);
+					guidedImpactAction = null;
+				}
+				discard();
+				return;
+			}
+		}
+
+		BlockHitResult blockHit = serverWorld.raycast(new RaycastContext(
+				from, next,
+				RaycastContext.ShapeType.COLLIDER,
+				RaycastContext.FluidHandling.NONE,
+				this));
+		Vec3d segEnd = blockHit.getType() != HitResult.Type.MISS
+				? blockHit.getPos() : next;
+		Box segBox = new Box(from, segEnd).expand(0.35D);
+		Entity owner = ownerId >= 0 ? serverWorld.getEntityById(ownerId) : null;
+		EntityHitResult entityHit = net.minecraft.entity.projectile.ProjectileUtil.raycast(
+				owner != null ? owner : this, from, segEnd, segBox,
+				candidate -> candidate.getId() != getId()
+						&& candidate.getId() != ownerId
+						&& candidate.isAlive() && candidate.canHit()
+						&& !candidate.isSpectator()
+						&& CombatTargeting.isTargetable(candidate),
+				from.squaredDistanceTo(segEnd));
+		if (entityHit != null || blockHit.getType() != HitResult.Type.MISS) {
+			Vec3d hitPos = entityHit != null ? entityHit.getPos() : blockHit.getPos();
+			Vec3d burstPos = hitPos.subtract(dir.multiply(0.35D));
+			Vec3d burstDir = dir;
+			if (mortarTargetPos != null) {
+				Vec3d toTarget = mortarTargetPos.subtract(burstPos);
+				if (toTarget.lengthSquared() > 1.0E-4D) {
+					burstDir = toTarget.normalize();
+				}
+			}
+			if (guidedImpactAction != null) {
+				guidedImpactAction.impact(entityHit == null ? null : entityHit.getEntity(),
+						burstPos, burstDir);
+				guidedImpactAction = null;
+			}
+			discard();
+			return;
+		}
+		int trailSteps = Math.max(1, (int) Math.ceil(v.length() / 0.65D));
+		for (int i = 1; i <= trailSteps; i++) {
+			double f = i / (double) trailSteps;
+			serverWorld.spawnParticles(ParticleTypes.SMOKE,
+					from.x + v.x * f, from.y + v.y * f, from.z + v.z * f,
+					1, 0.02D, 0.02D, 0.02D, 0.0D);
+		}
+		setPosition(next.x, next.y, next.z);
+		setVelocity(com.tk.gun.MortarTrajectory.stepVelocity(v));
+		velocityModified = true;
 	}
 
 	private static Vec3d slerpDirection(Vec3d from, Vec3d to,

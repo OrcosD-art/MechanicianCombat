@@ -10,6 +10,7 @@ import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Direction;
+import org.joml.Vector3f;
 import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.cache.object.GeoCube;
 import software.bernie.geckolib.cache.object.GeoQuad;
@@ -17,14 +18,13 @@ import software.bernie.geckolib.cache.object.GeoVertex;
 import software.bernie.geckolib.renderer.GeoRenderer;
 import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Renders fortress skill effects from their own texture atlas.
- *
- * <p>The rig geometry uses a 64x64 gun texture, so GeckoLib has already
- * divided the authored UVs by 64. The skill cubes reference the embedded
- * 160x160 {@code effects.png} atlas instead. Scaling those UVs by 64/160
- * restores the exact coordinates authored in the bbmodel, including the
- * narrow beam faces and the frames at x=96..128 and x=128..160.</p>
+ * Renders the mortar {@code fire_skill} muzzle-blast bones ({@code step_1..4})
+ * from {@code bowgun_effects.png} using the same additive shadowless
+ * {@link RenderLayer#getEyes} treatment as regular gun {@code fire}.
  */
 public final class BowgunEffectSkillLayer extends GeoRenderLayer<BowgunRig> {
 	private static final Identifier TEXTURE =
@@ -46,12 +46,17 @@ public final class BowgunEffectSkillLayer extends GeoRenderLayer<BowgunRig> {
 							  VertexConsumer buffer, float partialTick, int packedLight,
 							  int packedOverlay) {
 		if (!isSkillEffectBone(bone.getName()) || bone.getCubes().isEmpty()
-				|| !isHitStateActive()) {
+				|| !isMortarFireActive()) {
 			return;
 		}
-
-		RenderLayer effectLayer =
-				RenderLayer.getEntityTranslucentEmissive(TEXTURE, false);
+		if (Math.abs(bone.getScaleX()) < 1.0E-4F
+				|| Math.abs(bone.getScaleY()) < 1.0E-4F
+				|| Math.abs(bone.getScaleZ()) < 1.0E-4F) {
+			return;
+		}
+		// Match regular gun muzzle fire in BowgunGunLayer: additive eyes layer,
+		// full-bright with no directional shading.
+		RenderLayer effectLayer = RenderLayer.getEyes(TEXTURE);
 		VertexConsumer effectBuffer = bufferSource.getBuffer(effectLayer);
 		for (GeoCube cube : bone.getCubes()) {
 			poseStack.push();
@@ -62,7 +67,7 @@ public final class BowgunEffectSkillLayer extends GeoRenderLayer<BowgunRig> {
 		}
 	}
 
-	private boolean isHitStateActive() {
+	private boolean isMortarFireActive() {
 		if (!(this.renderer instanceof BowgunRigRenderer rig)) {
 			return false;
 		}
@@ -70,20 +75,17 @@ public final class BowgunEffectSkillLayer extends GeoRenderLayer<BowgunRig> {
 		GunClientState.Entry entry =
 				entity == null ? null : GunClientState.get(entity.getId());
 		return entry != null && entry.active()
-				&& entry.state == TkGun.State.FORTRESS_SKILL_HIT;
+				&& entry.state == TkGun.State.MORTAR_FIRE;
 	}
 
 	private static GeoCube rescaleUv(GeoCube cube) {
 		GeoQuad[] source = cube.quads();
-		GeoQuad[] scaled = new GeoQuad[source.length];
 		boolean flatPlane = Math.abs(cube.size().z) < 1.0E-4;
-		for (int i = 0; i < source.length; i++) {
-			GeoQuad quad = source[i];
+		List<GeoQuad> quads = new ArrayList<>(source.length + 1);
+		for (GeoQuad quad : source) {
 			if (quad == null) {
 				continue;
 			}
-			// Faces without an assigned texture were exported with placeholder
-			// UVs. Only the authored south face is valid on a flat skill plane.
 			if (flatPlane && quad.direction() != Direction.SOUTH) {
 				continue;
 			}
@@ -95,9 +97,17 @@ public final class BowgunEffectSkillLayer extends GeoRenderLayer<BowgunRig> {
 						vertex.texU() * SOURCE_ATLAS_SCALE,
 						vertex.texV() * SOURCE_ATLAS_SCALE);
 			}
-			scaled[i] = new GeoQuad(rescaled, quad.normal(), quad.direction());
+			quads.add(new GeoQuad(rescaled, quad.normal(), quad.direction()));
+			if (flatPlane && rescaled.length == 4) {
+				// Emit back face so single-plane blast rings stay visible from behind with getEyes culling.
+				GeoVertex[] reversed = new GeoVertex[]{
+						rescaled[3], rescaled[2], rescaled[1], rescaled[0]
+				};
+				Vector3f invNormal = new Vector3f(quad.normal()).negate();
+				quads.add(new GeoQuad(reversed, invNormal, Direction.NORTH));
+			}
 		}
-		return new GeoCube(scaled, cube.pivot(), cube.rotation(), cube.size(),
-				cube.inflate(), cube.mirror());
+		return new GeoCube(quads.toArray(GeoQuad[]::new), cube.pivot(),
+				cube.rotation(), cube.size(), cube.inflate(), cube.mirror());
 	}
 }

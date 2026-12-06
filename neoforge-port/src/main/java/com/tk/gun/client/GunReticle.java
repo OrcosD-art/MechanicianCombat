@@ -93,6 +93,7 @@ public final class GunReticle {
 		reticleVisible = false;
 		if (!TkGun.holdingGun(client.player)
 				|| TkGun.isMeleeWeapon(client.player)
+				|| GunClientState.isMortar(client.player.getId())
 				|| !HelmetClientState.isVisorOccluded(client.player)) {
 			transitionProgress = 0.0F;
 			lastTransitionNanos = 0L;

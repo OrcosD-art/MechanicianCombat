@@ -20,7 +20,6 @@
     "MiddleMouseReloadMixin",
     "AmmoRingMouseInputMixin",
     "AmmoRingKeyboardInputMixin",
-    "ItemCooldownProgressMixin",
     "GunTooltipScreenMixin",
     "GunTooltipBackgroundMixin",
     "InventoryBackpackGuiMixin",

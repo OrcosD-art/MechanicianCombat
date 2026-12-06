@@ -401,7 +401,8 @@ public final class GunCamera {
 			// 翻滚动画疑似倒放并进入腰射状态"）：这两段是整套全身动画，再一边滚一边追准星拧身体，
 			// 画面就像在倒放/抽搐。翻滚结束后（IDLE）再恢复跟准星。
 			GunClientState.Entry actState = GunClientState.get(p.getId());
-			boolean action = actState != null && actState.state.isDodgeMotion();
+			boolean action = actState != null
+					&& (actState.state.isDodgeMotion() || actState.state.isMortar());
 			// 翻滚 / 滑铲期间把渲染插值的上一帧 yaw 钉住当前值：不然战斗翻滚那边把 yaw 改一下，
 			// 这一帧就会从旧朝向**插值甩过去**（用户报的"翻滚后进入 idle 仍然倒转"就是这种甩）。
 			if (action) {

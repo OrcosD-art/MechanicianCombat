@@ -53,6 +53,7 @@ public final class GunClientState {
 		public boolean kineticSwordAccelerationAttack;
 		public boolean kineticSwordRunJump;
 		public boolean kineticSwordExCycloneSpawned;
+		public boolean kineticSwordExHit;
 		/** Thunder Hammer GH-EX hold/release phases mirrored from the server. */
 		public boolean thunderHammerExHolding;
 		public boolean thunderHammerExAttack;
@@ -67,10 +68,6 @@ public final class GunClientState {
 		public boolean dashMeleeReturn;
 		public boolean dashMeleeReturnRun;
 		public boolean meleeHoldOver;
-		/** The fortress load/ready began from the deployed crouch/aim state. */
-		public boolean fortressCrouchedLoad;
-		/** The fortress load began from an active slide. */
-		public boolean fortressSlideLoad;
 		public String lastMeleeAnimation;
 		public int meleeGraceUntil;
 		/** Local melee lifetime ended; wait briefly for the authoritative server state. */
@@ -110,9 +107,6 @@ public final class GunClientState {
 		public int nativeRollReadyAt;
 		/** 滑铲结束后客户端本地屏蔽 Alt 的截止 tick（与服务器 1 秒锁对齐）。 */
 		public int localDodgeLockUntil;
-		/** Keep the final skill-hit pose until the authoritative follow-up arrives. */
-		public int fortressSkillAwaitUntil;
-
 		public boolean active() {
 			return total > 0 && elapsed < total;
 		}
@@ -133,6 +127,7 @@ public final class GunClientState {
 			kineticSwordAccelerationAttack = false;
 			kineticSwordRunJump = false;
 			kineticSwordExCycloneSpawned = false;
+			kineticSwordExHit = false;
 			thunderHammerExHolding = false;
 			thunderHammerExAttack = false;
 			thunderHammerExReturning = false;
@@ -144,12 +139,9 @@ public final class GunClientState {
 			dashMeleeReturn = false;
 			dashMeleeReturnRun = false;
 			meleeHoldOver = false;
-			fortressCrouchedLoad = false;
-			fortressSlideLoad = false;
 			lastMeleeAnimation = null;
 			meleeGraceUntil = 0;
 			meleeAwaitUntil = 0;
-			fortressSkillAwaitUntil = 0;
 			reloading = false;
 			aimLockUntil = 0;
 			nativeRollReadyAt = 0;
@@ -218,13 +210,8 @@ public final class GunClientState {
 		e.dashMeleeReturn = payload.dashMeleeReturn();
 		e.dashMeleeReturnRun = payload.dashMeleeReturnRun();
 		e.meleeHoldOver = payload.meleeHoldOver();
-		e.fortressCrouchedLoad = payload.fortressCrouchedLoad();
-		e.fortressSlideLoad = payload.fortressSlideLoad();
 		if (newState != TkGun.State.MELEE || payload.meleeReturning()) {
 			e.meleeAwaitUntil = 0;
-		}
-		if (newState != TkGun.State.FORTRESS_SKILL_HIT) {
-			e.fortressSkillAwaitUntil = 0;
 		}
 		e.shotIndex = Math.max(1, Math.min(e.maxShotIndex, payload.shotIndex()));
 		e.mag = Math.max(0,
@@ -243,16 +230,24 @@ public final class GunClientState {
 				payload.kineticSwordAccelerationAttack();
 		e.kineticSwordRunJump = payload.kineticSwordRunJump();
 		e.kineticSwordSpecial = Math.max(0,
-				Math.min(6, payload.kineticSwordSpecial()));
+				Math.min(TkGun.KINETIC_SWORD_SPECIAL_EX3,
+						payload.kineticSwordSpecial()));
+		e.kineticSwordExHit = payload.kineticSwordExHit();
 		e.thunderHammerExHolding = payload.thunderHammerExHolding();
 		e.thunderHammerExAttack = payload.thunderHammerExAttack();
 		e.thunderHammerExReturning = payload.thunderHammerExReturning();
 		e.thunderHammerExStage = Math.max(0,
 				Math.min(4, payload.thunderHammerExStage()));
 		if (newShotFrame && newState == TkGun.State.MELEE
-				&& e.kineticSwordSpecial > 0) {
+				&& !payload.meleeReturning()
+				&& e.kineticSwordSpecial > 0
+				&& e.kineticSwordSpecial != TkGun.KINETIC_SWORD_SPECIAL_EX3) {
 			spawnKineticSwordSpecialSpark(payload.playerId(),
 					e.kineticSwordSpecial);
+		}
+		if (newState == TkGun.State.MORTAR_READY
+				&& previousState != TkGun.State.MORTAR_READY) {
+			spawnMortarReadySpark(payload.playerId());
 		}
 		if ((previousState == TkGun.State.SKILL_JUMP
 				|| previousState == TkGun.State.MELEE
@@ -342,8 +337,45 @@ public final class GunClientState {
 		KineticSwordSparkClientState.spawn(entity, position);
 	}
 
+	private static void spawnMortarReadySpark(int entityId) {
+		net.minecraft.client.MinecraftClient client =
+				net.minecraft.client.MinecraftClient.getInstance();
+		if (client.world == null) {
+			return;
+		}
+		net.minecraft.entity.Entity entity =
+				client.world.getEntityById(entityId);
+		if (entity == null) {
+			return;
+		}
+		net.minecraft.util.math.Vec3d position =
+				com.tk.gun.client.rig.BowgunRigRenderer.aimPosition(entityId);
+		if (position == null) {
+			position = com.tk.gun.client.rig.BowgunRigRenderer
+					.locatorPosition(entityId);
+		}
+		if (position == null) {
+			position = entity.getEyePos()
+					.add(entity.getRotationVec(1.0F).multiply(0.9D))
+					.add(0.0D, -0.25D, 0.0D);
+		}
+		SkillSparkClientState.spawn(entity, position, "aim", "Mortar_ready");
+	}
+
 	public static Entry get(int entityId) {
 		return ENTRIES.get(entityId);
+	}
+
+	public static boolean isMortar(int entityId) {
+		Entry e = ENTRIES.get(entityId);
+		return e != null && e.active() && e.state.isMortar();
+	}
+
+	public static boolean isMortarPreviewActive(int entityId) {
+		Entry e = ENTRIES.get(entityId);
+		return e != null && e.active()
+				&& (e.state == TkGun.State.MORTAR_HOLD
+						|| e.state == TkGun.State.MORTAR_FIRE);
 	}
 
 	/** Whether an Alt press may start a real roll or the roll-to-slide follow-up. */
@@ -397,14 +429,13 @@ public final class GunClientState {
 		e.kineticSwordAccelerationAttack = false;
 		e.kineticSwordRunJump = false;
 		e.kineticSwordSpecial = 0;
+		e.kineticSwordExHit = false;
 		e.kineticSwordLandingIdleUntil = 0;
 		e.dashMeleeActive = false;
 		e.meleeReturning = false;
 		e.dashMeleeReturn = false;
 		e.dashMeleeReturnRun = false;
 		e.meleeHoldOver = false;
-		e.fortressCrouchedLoad = false;
-		e.fortressSlideLoad = false;
 		e.dashUntil = 0;
 		e.state = TkGun.State.ROLL;
 		e.total = CombatRollHook.ROLL_STATE_TICKS;
@@ -455,9 +486,14 @@ public final class GunClientState {
 						e.elapsed = 0;
 					}
 				}
-				if (e.state == TkGun.State.FORTRESS_SKILL_LOAD && !e.active()) {
-					e.state = TkGun.State.FORTRESS_SKILL_READY_GATHER;
-					e.total = TkGun.FORTRESS_SKILL_READY_GATHER_TICKS;
+				if (e.state == TkGun.State.MORTAR_READY && !e.active()) {
+					e.state = TkGun.State.MORTAR_HOLD;
+					e.total = TkGun.MORTAR_HOLD_TICKS;
+					e.elapsed = 0;
+				}
+				if (e.state == TkGun.State.MORTAR_FIRE && !e.active()) {
+					e.state = TkGun.State.MORTAR_HOLD;
+					e.total = TkGun.MORTAR_HOLD_TICKS;
 					e.elapsed = 0;
 				}
 				if (e.state == TkGun.State.FIRE && !e.active()) {
@@ -465,24 +501,6 @@ public final class GunClientState {
 					//    那一帧 pick() 会掉进 idle 兜底 → 后面 AIM_HOLD 的 CONTINUE 保住的就成了 idle
 					//    （2026-10-13 实测过一次，日志里能看到打完紧跟一行 `rig -> idle`）。
 					e.holdUntil = ticks + FIRE_HOLD_GRACE;
-				}
-			} else if (e.state == TkGun.State.FORTRESS_SKILL_READY_GATHER) {
-				e.state = TkGun.State.FORTRESS_SKILL_GATHER;
-				e.total = TkGun.FORTRESS_SKILL_GATHER_TICKS;
-				e.elapsed = 0;
-			} else if (e.state == TkGun.State.FORTRESS_SKILL_GATHER) {
-				e.state = TkGun.State.FORTRESS_SKILL_HIT;
-				e.total = TkGun.FORTRESS_SKILL_HIT_TICKS;
-				e.elapsed = 0;
-			} else if (e.state == TkGun.State.FORTRESS_SKILL_HIT) {
-				if (e.fortressSkillAwaitUntil == 0) {
-					e.fortressSkillAwaitUntil = ticks + 6;
-				}
-				if (ticks >= e.fortressSkillAwaitUntil) {
-					e.state = TkGun.State.IDLE;
-					e.total = 0;
-					e.elapsed = 0;
-					e.fortressSkillAwaitUntil = 0;
 				}
 			} else if (e.state == TkGun.State.FIRE) {
 				e.state = TkGun.State.IDLE;
@@ -552,14 +570,14 @@ public final class GunClientState {
 					? "fall" : "idle";
 		}
 		switch (e.state) {
-			case FORTRESS_SKILL_LOAD:
-				return "skill_load";
-			case FORTRESS_SKILL_READY_GATHER:
-				return "ready_gather";
-			case FORTRESS_SKILL_GATHER:
-				return "gather";
-			case FORTRESS_SKILL_HIT:
-				return e.fortressCrouchedLoad ? "focus_hit" : "hit";
+			case MORTAR_READY:
+				return "Mortar_ready";
+			case MORTAR_HOLD:
+				return "Mortar_hold";
+			case MORTAR_FIRE:
+				return "Mortar_fire";
+			case MORTAR_OVER:
+				return "Mortar_over";
 			case SKILL_JUMP:
 				return skillJumpAnimation(entityId);
 			case FALL_ATTACK:

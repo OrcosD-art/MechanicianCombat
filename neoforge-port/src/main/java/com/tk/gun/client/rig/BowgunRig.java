@@ -337,10 +337,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (reportFocusSoundKeyframe(key)) {
 			return;
 		}
-			if (SERVER_TIMED_SOUND_KEYS.contains(key)) {
-				return;
-			}
-		if (SKILL_SOUND_ANIMS.contains(currentAnimationName)) {
+		if (SERVER_TIMED_SOUND_KEYS.contains(key)) {
 			return;
 		}
 		switch (key) {
@@ -367,13 +364,6 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (SERVER_TIMED_SOUND_KEYS.contains(key)) {
 			return;
 		}
-		if ("skill_load_focus".equals(upperBase)) {
-			upperBase = "skill_load";
-		}
-		if (SKILL_SOUND_ANIMS.contains(upperBase)) {
-			// Fortress skill audio is scheduled authoritatively by the server.
-			return;
-		}
 		if (!MELEE_SOUND_ANIMS.contains(upperBase)) {
 			return;
 		}
@@ -394,8 +384,6 @@ public final class BowgunRig implements GeoReplacedEntity {
 			"ATK_3", "ATK_3_to_idle",
 			"ATK_4", "ATK_4_to_idle",
 			"ATK_hold_over", "ATK_holdover_to_idle");
-	private static final Set<String> SKILL_SOUND_ANIMS =
-			Set.of("skill_load", "ready_gather", "gather", "hit", "focus_hit");
 
 	/** **专注那几段**（"照模型引用的音频放"的动画名，见 {@link #reportFocusSoundKeyframe}）。 */
 	private static final Set<String> FOCUS_SOUND_ANIMS = Set.of(
@@ -615,7 +603,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 			boolean enteringBackIdle = false;
 			int step = Math.max(1, Math.min(6, entry.shotIndex));
 			String name = entry.meleeReturning
-					? "GS_ATK_" + step + "_back-idle"
+					? TkGun.kineticSwordBackIdleAnimation(
+							step, entry.kineticSwordSpecial)
 					: entry.kineticSwordSpecial > 0
 							? TkGun.kineticSwordSpecialAnimation(
 									entry.kineticSwordSpecial)
@@ -894,6 +883,12 @@ public final class BowgunRig implements GeoReplacedEntity {
 				return 1.0D;
 			}
 			if (sword != null && sword.state == TkGun.State.MELEE
+					&& !sword.meleeReturning
+					&& sword.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX
+					&& sword.kineticSwordExHit) {
+				return TkGun.KINETIC_SWORD_EX_HIT_ANIM_SPEED;
+			}
+			if (sword != null && sword.state == TkGun.State.MELEE
 					&& sword.kineticSwordSpecial <= 0
 					&& sword.shotIndex >= 2 && sword.shotIndex <= 5) {
 				int baseTicks = TkGun.KINETIC_SWORD_ATTACK_TICKS[
@@ -1057,8 +1052,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (changed) {
 			upperName = play;
 			state.getController().transitionLength(
-					"skill_load_focus_upper".equals(play)
-							|| isHipAimTransition(play) ? 0 : 1);
+					isHipAimTransition(play) ? 0 : 1);
 			return state.setAndContinue(RawAnimation.begin().thenPlayAndHold(play));
 		}
 		if (newShot) {
@@ -1423,11 +1417,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (e.state == TkGun.State.SKILL_JUMP) {
 			return null;
 		}
-		if (e.airborneIdle) {
+		if (e.airborneIdle || e.state.isMortar()) {
 			return null;
-		}
-		if (e.active() && isFortressUpperLayeredSkillState(e.state)) {
-			return fortressSkillUpperAnimation(e);
 		}
 		boolean firing = e.active() && e.state == TkGun.State.FIRE;
 		if (e.state == TkGun.State.MELEE) {
@@ -1541,44 +1532,6 @@ public final class BowgunRig implements GeoReplacedEntity {
 		// Focus/full-body states above still use their authored complete clips.
 		// Non-aiming locomotion deliberately keeps idle_upper for a stable split pose.
 		return null;
-	}
-
-	/** 上半身叠层出场了吗（`pick` 那条只管腿；渲染器也用它决定特效骨显隐）。 */
-	private static boolean isFortressUpperLayeredSkillState(TkGun.State state) {
-		return state != null && state.isFortressSkill();
-	}
-
-	private static String fortressSkillUpperAnimation(GunClientState.Entry entry) {
-		return switch (entry.state) {
-			case FORTRESS_SKILL_LOAD -> entry.fortressCrouchedLoad
-					? "skill_load_focus_upper" : "skill_load_upper";
-			case FORTRESS_SKILL_READY_GATHER -> "ready_gather_upper";
-			case FORTRESS_SKILL_GATHER -> "gather_upper";
-			case FORTRESS_SKILL_HIT -> entry.fortressCrouchedLoad
-					? "focus_hit_upper" : "hit_upper";
-			default -> null;
-		};
-	}
-
-	private static String fortressSkillLowerAnimation(Entity entity,
-			GunClientState.Entry entry) {
-		if (entry == null || !entry.active()) {
-			return null;
-		}
-		return switch (entry.state) {
-			case FORTRESS_SKILL_LOAD -> entry.fortressSlideLoad
-					? "sliding"
-					: entry.fortressCrouchedLoad
-							? "Focus_hold"
-							: TkGunClient.isMoving(entity.getId())
-									? walkOrIdleLower(entity) : "skill_load_lower";
-			case FORTRESS_SKILL_READY_GATHER -> entry.fortressCrouchedLoad
-					? "Focus_hold" : "ready_gather_lower";
-			case FORTRESS_SKILL_GATHER -> "gather_lower";
-			case FORTRESS_SKILL_HIT -> entry.fortressCrouchedLoad
-					? "focus_hit_lower" : "hit_lower";
-			default -> null;
-		};
 	}
 
 	public static boolean upperLayerActive(Entity entity) {
@@ -1847,10 +1800,6 @@ public final class BowgunRig implements GeoReplacedEntity {
 			if (stillAndWasWalking(entity, e)) {
 				return play(state, walkOrIdleLower(entity));
 			}
-			String fortressLower = fortressSkillLowerAnimation(entity, e);
-			if (fortressLower != null) {
-				return play(state, fortressLower);
-			}
 			// ⚠️ 2026-10-17（用户："在奔跑状态下满弹匣装填动画未生效"）：上半身叠层在场时，
 			// 腿这条**只播 `*_lower`**（只含 `body` + 两条腿的派生版本）—— 作者的 `run/walk_*/idle`
 			// 都是全身动画，会把叠层（换弹/端枪）的手臂、枪、胸一起盖掉；奔跑幅度大时尤其明显。
@@ -1929,14 +1878,18 @@ public final class BowgunRig implements GeoReplacedEntity {
 					return play(state, "fall_attack");
 				case FALL_ATTACK_RECOVERY:
 					return play(state, "fall_attack_over_to_idle");
-				case FORTRESS_SKILL_LOAD:
-					return play(state, "skill_load");
-				case FORTRESS_SKILL_READY_GATHER:
-					return play(state, "ready_gather");
-				case FORTRESS_SKILL_GATHER:
-					return play(state, "gather");
-				case FORTRESS_SKILL_HIT:
-					return play(state, "hit");
+				case MORTAR_READY:
+					state.getController().transitionLength(0);
+					return play(state, "Mortar_ready");
+				case MORTAR_HOLD:
+					state.getController().transitionLength(0);
+					return play(state, "Mortar_hold");
+				case MORTAR_FIRE:
+					state.getController().transitionLength(0);
+					return play(state, "Mortar_fire");
+				case MORTAR_OVER:
+					state.getController().transitionLength(0);
+					return play(state, "Mortar_over");
 				case OVER:
 					// Focus_over starts from the crouched posture. A blended
 					// transition from idle_lower briefly shows a standing pose.

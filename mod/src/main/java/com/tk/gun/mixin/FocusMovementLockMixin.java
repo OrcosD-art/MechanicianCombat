@@ -63,29 +63,15 @@ public abstract class FocusMovementLockMixin {
 		boolean fallAttackLock = entry != null
 				&& (entry.state == TkGun.State.FALL_ATTACK
 						|| entry.state == TkGun.State.FALL_ATTACK_RECOVERY);
-		boolean skillLoadOnly = entry != null
-				&& entry.state == TkGun.State.FORTRESS_SKILL_LOAD
-				&& !entry.fortressCrouchedLoad;
-		boolean slideSkillLoadLock = entry != null
-				&& entry.state == TkGun.State.FORTRESS_SKILL_LOAD
-				&& entry.fortressSlideLoad;
-		boolean skillCrouchedLoadLock = entry != null
-				&& entry.state == TkGun.State.FORTRESS_SKILL_LOAD
-				&& entry.fortressCrouchedLoad;
-		boolean skillGatherLock = entry != null
-				&& (entry.state == TkGun.State.FORTRESS_SKILL_READY_GATHER
-						|| entry.state == TkGun.State.FORTRESS_SKILL_GATHER);
-		boolean skillHitLock = entry != null
-				&& entry.state == TkGun.State.FORTRESS_SKILL_HIT;
+		boolean mortarLock = entry != null && entry.state.isMortar();
 		boolean slideLock = GunClientState.slideMovementLocked(playerId);
 		boolean movementLock = focusLock || warBannerLock || soulAnchorGunLock
 				|| soulAnchorDragLock || dashMeleeHold || atk3Lock
 				|| kineticSwordLock
-				|| holdOverLock || skillJumpLock || fallAttackLock || skillGatherLock
-				|| skillHitLock || skillCrouchedLoadLock || slideSkillLoadLock
-				|| slideLock;
+				|| holdOverLock || skillJumpLock || fallAttackLock
+				|| mortarLock || slideLock;
 		KeyboardInput self = (KeyboardInput) (Object) this;
-		if (!movementLock && !skillLoadOnly) {
+		if (!movementLock) {
 			float meleeMultiplier =
 					MeleeMovementSlowdown.inputMultiplier(playerId);
 			self.movementForward *= meleeMultiplier;

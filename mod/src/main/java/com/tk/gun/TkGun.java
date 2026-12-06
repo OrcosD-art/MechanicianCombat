@@ -21,7 +21,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r1403-2026-12-05";
+	public static final String BUILD = "r1421-2026-12-06";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -62,10 +62,14 @@ public final class TkGun {
 		MELEE(16),
 		/** Silent Storm accelerated jump; jump/fall animation follows vertical velocity. */
 		SKILL_JUMP(17),
-		FORTRESS_SKILL_LOAD(18),
-		FORTRESS_SKILL_READY_GATHER(19),
-		FORTRESS_SKILL_GATHER(20),
-		FORTRESS_SKILL_HIT(21),
+		/** Fortress Destroyer Gun mortar mode deploy (0.625 s). */
+		MORTAR_READY(18),
+		/** Fortress Destroyer Gun mortar stance awaiting single-shot fire or exit. */
+		MORTAR_HOLD(19),
+		/** Fortress Destroyer Gun mortar firing clip (0.375 s). */
+		MORTAR_FIRE(20),
+		/** Fortress Destroyer Gun mortar exit recovery (0.5 s). */
+		MORTAR_OVER(21),
 		/** Silent Storm's queued dive attack after the jump apex. */
 		FALL_ATTACK(22),
 		/** Authored fall_attack_over_to_idle recovery with movement locked. */
@@ -115,17 +119,9 @@ public final class TkGun {
 			return isRolling() || isSliding();
 		}
 
-		public boolean isFortressSkill() {
-			return this == FORTRESS_SKILL_LOAD
-					|| this == FORTRESS_SKILL_READY_GATHER
-					|| this == FORTRESS_SKILL_GATHER
-					|| this == FORTRESS_SKILL_HIT;
-		}
-
-		public boolean isFortressSkillCharging() {
-			return this == FORTRESS_SKILL_LOAD
-					|| this == FORTRESS_SKILL_READY_GATHER
-					|| this == FORTRESS_SKILL_GATHER;
+		public boolean isMortar() {
+			return this == MORTAR_READY || this == MORTAR_HOLD
+					|| this == MORTAR_FIRE || this == MORTAR_OVER;
 		}
 
 		public boolean isFallAttack() {
@@ -142,36 +138,32 @@ public final class TkGun {
 
 		/** Authored complete full-body clips that must not receive hip-aim upper overlays. */
 		public boolean isFullBodyClip() {
-			return isDodgeMotion() || isSkillAirborne() || isFortressSkill()
+			return isDodgeMotion() || isSkillAirborne() || isMortar()
 					|| this == OVERHEAT || this == OVER || this == INSPECT;
 		}
 
 		public boolean blocksFire() {
-			return isDodgeMotion() || isSkillAirborne() || isFortressSkill()
+			return isDodgeMotion() || isSkillAirborne()
+					|| this == MORTAR_READY || this == MORTAR_FIRE || this == MORTAR_OVER
 					|| this == OVERHEAT || this == RELOAD || this == OVER
 					|| this == MELEE;
 		}
 
 		public boolean blocksReload() {
-			return isDodgeMotion() || isSkillAirborne() || isFortressSkill()
+			return isDodgeMotion() || isSkillAirborne() || isMortar()
 					|| this == MELEE;
 		}
 
-		/**
-		 * States that lock right-click hip-aim input.
-		 * Note: FORTRESS_SKILL_READY_GATHER and FORTRESS_SKILL_GATHER are intentionally
-		 * excluded so right-click can aim the camera during charge.
-		 */
+		/** States that lock right-click hip-aim input. */
 		public boolean blocksAimInput() {
-			return isDodgeMotion() || isSkillAirborne()
+			return isDodgeMotion() || isSkillAirborne() || isMortar()
 					|| this == OVERHEAT || this == OVER || this == INSPECT
-					|| this == MELEE || this == FORTRESS_SKILL_LOAD
-					|| this == FORTRESS_SKILL_HIT;
+					|| this == MELEE;
 		}
 
 		public boolean blocksDodgeUnconditionally() {
 			return isAimDeploy() || isDodgeMotion() || isSkillAirborne()
-					|| isFortressSkillCharging();
+					|| this == MORTAR_READY || this == MORTAR_OVER;
 		}
 
 		public final byte id;
@@ -257,52 +249,24 @@ public final class TkGun {
 			MELEE_HOLD_OVER_STRIKE_FADE_END_TICK - 5;
 	public static final int MELEE_HOLD_OVER_MOTION_END_TICK =
 			MELEE_HOLD_OVER_STRIKE_FADE_END_TICK;
-	public static final int FORTRESS_SKILL_COOLDOWN_TICKS = 30 * 20;
-	/** Each focused shot removes half a second from an active skill cooldown. */
-	public static final int FORTRESS_SKILL_FOCUS_COOLDOWN_REDUCTION_TICKS = 10;
-	public static final int FORTRESS_SKILL_LOAD_TICKS =
-			(int) Math.ceil(0.875D * 20.0D) + 1;
-	public static final int FORTRESS_SKILL_READY_GATHER_TICKS =
-			(int) Math.ceil(0.375D * 20.0D) + 1;
-	public static final int FORTRESS_SKILL_GATHER_TICKS =
-			(int) Math.ceil(2.0D * 20.0D) + 1;
-	public static final int FORTRESS_SKILL_GATHER_LEVEL_1_TICK = 10;
-	public static final int FORTRESS_SKILL_GATHER_LEVEL_2_TICK = 20;
-	public static final int FORTRESS_SKILL_GATHER_LEVEL_3_TICK = 30;
-	public static final int FORTRESS_SKILL_HIT_TICKS =
-			(int) Math.ceil(2.25D * 20.0D) + 1;
-	public static final int FORTRESS_SKILL_HIT_DODGE_TICK = 10;
-	/** Peak retreat speed occurs at 0.625 s, between the hit frame and 0.63 s. */
-	public static final int FORTRESS_SKILL_HIT_PEAK_TICK = 12;
-	/** The retreat reaches zero in 1.4 s, before the authored 2.25 s hit clip ends. */
-	public static final int FORTRESS_SKILL_HIT_MOVE_TICKS = 28;
-	public static final double FORTRESS_SKILL_HIT_DISTANCE = 5.0D;
-	public static final float FORTRESS_SKILL_BASE_DAMAGE = 10.0F;
-	public static final float FORTRESS_SKILL_LEVEL_MULTIPLIER = 1.5F;
-	public static final double FORTRESS_SKILL_KNOCKBACK_DISTANCE = 15.0D;
-	public static final double FORTRESS_SKILL_PATH_DAMAGE_MULTIPLIER = 1.5D;
-	/** Initial contact damage before the charged hit is released at knockback end. */
-	public static final float FORTRESS_SKILL_IMPACT_DAMAGE = 5.0F;
-	public static final int[] FORTRESS_SKILL_LOAD_SOUND_TICKS = {0, 8, 12, 14};
-	public static final String[] FORTRESS_SKILL_LOAD_SOUND_KEYS = {
-			"skill_spark", "reload2", "double_axe_swing01", "mag"
+	/** Fortress Destroyer Gun mortar mode defaults and authored clip timings. */
+	public static final int MORTAR_AMMO_COST = 8;
+	public static final double MORTAR_AIRBURST_HEIGHT = 10.0D;
+	public static final double MORTAR_SCATTER_CONE_HALF_DEG = 22.5D;
+	public static final float MORTAR_TURN_DEG_PER_TICK = 8.0F;
+	public static final int MORTAR_READY_TICKS = (int) Math.ceil(0.625D * 20.0D);
+	public static final int MORTAR_HOLD_TICKS = 600;
+	public static final int MORTAR_FIRE_TICKS = (int) Math.ceil(0.375D * 20.0D);
+	public static final int MORTAR_FIRE_SHOT_TICK = 1;
+	public static final int MORTAR_OVER_TICKS = (int) Math.ceil(0.5D * 20.0D);
+	public static final int[] MORTAR_READY_SOUND_TICKS = {0, 7, 8};
+	public static final String[] MORTAR_READY_SOUND_KEYS = {
+			"double_axe_swing01", "mag", "double_axe_swing01"
 	};
-	public static final String FORTRESS_SKILL_READY_SOUND_KEY = "double_axe_swing01";
-	public static final int[] FORTRESS_SKILL_GATHER_SOUND_TICKS = {0, 10, 20, 30};
-	public static final String[] FORTRESS_SKILL_GATHER_SOUND_KEYS = {
-			"current", "imp1", "imp1", "imp1"
-	};
-	public static final int[] FORTRESS_SKILL_HIT_SOUND_TICKS = {0, 1, 10, 12, 33, 35};
-	public static final String[] FORTRESS_SKILL_HIT_SOUND_KEYS = {
-			"smash_ground4", "explosion1", "double_axe_swing01",
-			"vent", "reload", "reload2"
-	};
-
-	public static float fortressSkillDamage(int level) {
-		return FORTRESS_SKILL_BASE_DAMAGE
-				* (float) Math.pow(FORTRESS_SKILL_LEVEL_MULTIPLIER,
-						Math.max(1, Math.min(3, level)) - 1);
-	}
+	public static final int[] MORTAR_FIRE_SOUND_TICKS = {1};
+	public static final String[] MORTAR_FIRE_SOUND_KEYS = {"gunshot3"};
+	public static final int[] MORTAR_OVER_SOUND_TICKS = {5, 8};
+	public static final String[] MORTAR_OVER_SOUND_KEYS = {"reload", "reload2"};
 	public static final int[] MELEE_HOLD_OVER_SOUND_TICKS = {3, 10, 16, 18};
 	public static final String[] MELEE_HOLD_OVER_SOUND_KEYS = {
 			"glaive_slash02", "imp1", "imp1", "imp1"
@@ -513,9 +477,19 @@ public final class TkGun {
 						combo - 1))];
 	}
 
+	public static final int KINETIC_SWORD_SPECIAL_EX = 6;
+	public static final int KINETIC_SWORD_SPECIAL_EX2 = 7;
+	public static final int KINETIC_SWORD_SPECIAL_EX3 = 8;
+
 	public static int kineticSwordSpecialTicks(int startStep) {
-		if (startStep == 6) {
+		if (startStep == KINETIC_SWORD_SPECIAL_EX) {
 			return KINETIC_SWORD_EX_TICKS;
+		}
+		if (startStep == KINETIC_SWORD_SPECIAL_EX2) {
+			return KINETIC_SWORD_EX2_TICKS;
+		}
+		if (startStep == KINETIC_SWORD_SPECIAL_EX3) {
+			return KINETIC_SWORD_EX3_MAX_TICKS;
 		}
 		return KINETIC_SWORD_SPECIAL_ATTACK_TICKS[
 				Math.max(0, Math.min(
@@ -524,8 +498,12 @@ public final class TkGun {
 	}
 
 	public static int[] kineticSwordSpecialDamageTicks(int startStep) {
-		if (startStep == 6) {
+		if (startStep == KINETIC_SWORD_SPECIAL_EX) {
 			return KINETIC_SWORD_EX_DAMAGE_TICKS;
+		}
+		if (startStep == KINETIC_SWORD_SPECIAL_EX2
+				|| startStep == KINETIC_SWORD_SPECIAL_EX3) {
+			return KINETIC_SWORD_EMPTY_DAMAGE_TICKS;
 		}
 		return KINETIC_SWORD_SPECIAL_DAMAGE_TICKS[
 				Math.max(0, Math.min(
@@ -534,10 +512,24 @@ public final class TkGun {
 	}
 
 	public static String kineticSwordSpecialAnimation(int startStep) {
-		if (startStep == 6) {
+		if (startStep == KINETIC_SWORD_SPECIAL_EX) {
 			return "GS_ATK_6_EX";
 		}
+		if (startStep == KINETIC_SWORD_SPECIAL_EX2) {
+			return "GS_ATK_6_EX2";
+		}
+		if (startStep == KINETIC_SWORD_SPECIAL_EX3) {
+			return "GS_ATK_6_EX3";
+		}
 		return "GS_ATK_" + startStep + "-5";
+	}
+
+	public static String kineticSwordBackIdleAnimation(int step, int special) {
+		if (special == KINETIC_SWORD_SPECIAL_EX3) {
+			return "GS_ATK_6_EX3_back-idle";
+		}
+		int clamped = Math.max(1, Math.min(6, step));
+		return "GS_ATK_" + clamped + "_back-idle";
 	}
 	/** A click must stay down for at least 0.25 s to branch into ATK_3. */
 	public static final int MELEE_LONG_PRESS_TICKS = 5;
@@ -579,13 +571,36 @@ public final class TkGun {
 	/** GS_ATK_6_EX reaches its authored top marker on tick 13. */
 	public static final int KINETIC_SWORD_EX_TOP_TICK =
 			(int) Math.ceil(0.625D * 20.0D);
+	/** Authored GS_ATK_6_EX animation duration (1.0 s = 20 ticks). */
+	public static final int KINETIC_SWORD_EX_ANIM_TICKS = 20;
+	/** Playback speed multiplier for GS_ATK_6_EX after dealing damage (+25%). */
+	public static final double KINETIC_SWORD_EX_HIT_ANIM_SPEED = 1.25D;
+	/** Effective GS_ATK_6_EX end tick at 1.25x speed (20 / 1.25 = 16 ticks). */
+	public static final int KINETIC_SWORD_EX_HIT_ANIM_TICKS = 16;
 	/** Safety lifetime while the EX tail pose waits for a real collision. */
 	public static final int KINETIC_SWORD_EX_TICKS = 60;
+	/** Authored GS_ATK_6_EX2 zero-gravity windup (0.25 s = 5 ticks). */
+	public static final int KINETIC_SWORD_EX2_TICKS = 5;
+	/** Authored GS_ATK_6_EX3 slam duration (0.375 s = 8 ticks). */
+	public static final int KINETIC_SWORD_EX3_TICKS = 8;
+	/** Safety cap if GS_ATK_6_EX3 is triggered over a deep drop. */
+	public static final int KINETIC_SWORD_EX3_MAX_TICKS = 80;
+	/** Authored GS_ATK_6_EX3_back-idle recovery (0.5 s = 10 ticks). */
+	public static final int KINETIC_SWORD_EX3_BACK_IDLE_TICKS = 10;
+	public static final float KINETIC_SWORD_EX3_DAMAGE = 20.0F;
+	/** Calibrated for a 6.0-block vertical launch against LivingEntity gravity/drag. */
+	public static final double KINETIC_SWORD_EX3_LAUNCH_VERTICAL_SPEED = 1.007461D;
+	public static final double KINETIC_SWORD_EX3_INITIAL_FALL_SPEED = 0.85D;
+	public static final double KINETIC_SWORD_EX3_FALL_ACCEL = 0.35D;
+	public static final double KINETIC_SWORD_EX3_MAX_FALL_SPEED = 2.4D;
 	/** Calibrated for the 10-tick ascent from tick 3 through the top at tick 13. */
 	public static final double KINETIC_SWORD_EX_INITIAL_VERTICAL_SPEED = 0.56249D;
 	public static final double KINETIC_SWORD_EX_GRAVITY_MULTIPLIER = -0.35907D;
+	/** Extended ascent after EX6 deals damage: rises smoothly through tick 16. */
+	public static final double KINETIC_SWORD_EX_MULTI_PULL_GRAVITY_MULTIPLIER = -0.57449D;
 	public static final double KINETIC_SWORD_EX_RADIUS = 9.0D;
 	private static final int[] KINETIC_SWORD_EX_DAMAGE_TICKS = {3};
+	private static final int[] KINETIC_SWORD_EMPTY_DAMAGE_TICKS = {};
 	/** Sprint leap preserves its long horizontal arc with a 2-block apex. */
 	public static final double KINETIC_SWORD_RUN_JUMP_HORIZONTAL_SPEED = 1.4267D;
 	public static final double KINETIC_SWORD_RUN_JUMP_VERTICAL_SPEED = 0.544852D;
@@ -1026,6 +1041,10 @@ public final class TkGun {
 	public static final Identifier SND_SMASH_GROUND2 = id("smash_ground2");
 	/** Updated Veritas close-combat spark cue (`skill_spark.ogg`). */
 	public static final Identifier SND_SKILL_SPARK = id("skill_spark");
+	/** Kinetic Sword EX2 trigger cue (`breeze_idle_air4.ogg`). */
+	public static final Identifier SND_BREEZE_IDLE_AIR4 = id("breeze_idle_air4");
+	/** Kinetic Sword EX3 landing cue (`breeze_wind_burst2.ogg`). */
+	public static final Identifier SND_BREEZE_WIND_BURST2 = id("breeze_wind_burst2");
 	/** Kinetic Sword authored overhead slash cue. */
 	public static final Identifier SND_GREAT_SWORD_SLASH = id("great_sword_slash");
 	/** Updated ATK_3 0.375 s airflow cue, packaged as mono OGG. */
@@ -1087,6 +1106,7 @@ public final class TkGun {
 	public static final Map<String, KeyframeSound> KEYFRAME_SOUNDS = Map.ofEntries(
 			Map.entry("bolt", new KeyframeSound(SND_BOLT, 1.0F, 1.0F)),       // 栓声.ogg
 			Map.entry("reload", new KeyframeSound(SND_RELOAD, 1.0F, 1.0F)),   // 换弹.ogg
+			Map.entry("gunshot3", new KeyframeSound(SND_SHOT3, 1.0F, 1.0F)),  // 枪击3.ogg
 			Map.entry("reload2", new KeyframeSound(SND_RELOAD2, 1.0F, 1.0F)), // 换弹2.ogg
 			Map.entry("vent", new KeyframeSound(SND_VENT, 1.0F, 1.0F)),       // 散热.ogg
 			Map.entry("mag", new KeyframeSound(SND_MAG, 1.0F, 1.0F)),         // 弹匣.ogg

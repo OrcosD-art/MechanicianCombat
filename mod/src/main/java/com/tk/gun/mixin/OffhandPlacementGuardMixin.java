@@ -32,6 +32,17 @@ public abstract class OffhandPlacementGuardMixin {
 
 		Slot clicked = handler.getSlot(slotIndex);
 		if (actionType == SlotActionType.QUICK_MOVE
+				&& button == 1
+				&& !clicked.hasStack()) {
+			ItemStack cursor = handler.getCursorStack();
+			if (com.tk.gun.item.FortressCapsuleBindingData.unbindInContainer(
+					player, cursor)) {
+				handler.sendContentUpdates();
+				ci.cancel();
+				return;
+			}
+		}
+		if (actionType == SlotActionType.QUICK_MOVE
 				&& handler instanceof PlayerScreenHandler playerHandler
 				&& isMechanicianEquipment(clicked.getStack())) {
 			if (!isPlayerArmorSlot(clicked, player)) {

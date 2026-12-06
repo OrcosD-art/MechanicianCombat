@@ -47,7 +47,8 @@ public abstract class FocusInputLockMixin {
 		}
 		if (client.player != null && client.currentScreen == null
 				&& TkGun.holdingGun(client.player)
-				&& GunClientState.focusish(client.player.getId())
+				&& (GunClientState.focusish(client.player.getId())
+						|| GunClientState.isMortar(client.player.getId()))
 				&& !TkGunClient.isRollTriggerTick(client)) {
 			// Cancelling handleInputEvents() prevents the slot change, but vanilla
 			// keeps the press queued in KeyBinding.timesPressed. Consume every

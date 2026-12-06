@@ -217,8 +217,10 @@ public final class AmmoInfoHud {
 				+ GunAmmoData.SIZE + "] " + shortAmmoName(selected);
 		int capacity = GunClientState.capacity(client.player.getId());
 		int loaded = GunClientState.roundsLeft(client.player.getId());
-		String status = "匣" + loaded + "/" + capacity
-				+ " 存" + selectedAmmoTotal(items, selected);
+		String status = GunClientState.isMortar(client.player.getId())
+				? "迫击 存" + selectedAmmoTotal(items, selected)
+				: "匣" + loaded + "/" + capacity
+						+ " 存" + selectedAmmoTotal(items, selected);
 		int left = x + 30;
 		int maxWidth = 61;
 		context.enableScissor(left, y + 69, x + 93, y + 90);

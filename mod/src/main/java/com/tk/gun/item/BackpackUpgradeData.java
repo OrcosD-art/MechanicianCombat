@@ -37,6 +37,8 @@ public final class BackpackUpgradeData {
 			"mechaniciancombat_backpack_fortress_capsule_gun_uuid";
 	private static final String FORTRESS_CAPSULE_GUN_CODE =
 			"mechaniciancombat_backpack_fortress_capsule_gun_code";
+	private static final String FORTRESS_CAPSULE_GUN_VARIANT =
+			"mechaniciancombat_backpack_fortress_capsule_gun_variant";
 	private static final String WORKSTATION_BINDING =
 			"mechaniciancombat_backpack_workstation_binding";
 
@@ -89,6 +91,16 @@ public final class BackpackUpgradeData {
 			return "";
 		}
 		return customData(backpack).getString(FORTRESS_CAPSULE_GUN_CODE);
+	}
+
+	public static int fortressCapsuleVariant(ItemStack backpack) {
+		if (!isBackpack(backpack)) {
+			return FortressCapsuleBindingData.VARIANT_FORTRESS;
+		}
+		int v = customData(backpack).getInt(FORTRESS_CAPSULE_GUN_VARIANT);
+		return v == FortressCapsuleBindingData.VARIANT_SILENT_STORM
+				|| v == FortressCapsuleBindingData.VARIANT_VERITAS
+				? v : FortressCapsuleBindingData.VARIANT_FORTRESS;
 	}
 
 	public static UUID workstationBinding(ItemStack backpack) {
@@ -217,6 +229,7 @@ public final class BackpackUpgradeData {
 				nbt.remove(FORTRESS_CAPSULE_SLOT);
 				nbt.remove(FORTRESS_CAPSULE_GUN_UUID);
 				nbt.remove(FORTRESS_CAPSULE_GUN_CODE);
+				nbt.remove(FORTRESS_CAPSULE_GUN_VARIANT);
 			} else {
 				nbt.putBoolean(LAUNCHER, true);
 				int encoded = switch (type) {
@@ -280,6 +293,7 @@ public final class BackpackUpgradeData {
 				nbt.remove(FORTRESS_CAPSULE_SLOT);
 				nbt.remove(FORTRESS_CAPSULE_GUN_UUID);
 				nbt.remove(FORTRESS_CAPSULE_GUN_CODE);
+				nbt.remove(FORTRESS_CAPSULE_GUN_VARIANT);
 			} else {
 				nbt.remove(GOLEM_CAPSULE);
 				nbt.remove(GOLEM_CAPSULE_SLOT);
@@ -305,6 +319,7 @@ public final class BackpackUpgradeData {
 				nbt.remove(FORTRESS_CAPSULE_SLOT);
 				nbt.remove(FORTRESS_CAPSULE_GUN_UUID);
 				nbt.remove(FORTRESS_CAPSULE_GUN_CODE);
+				nbt.remove(FORTRESS_CAPSULE_GUN_VARIANT);
 			}
 		});
 	}
@@ -315,16 +330,28 @@ public final class BackpackUpgradeData {
 
 	public static void setFortressCapsuleBinding(ItemStack backpack,
 												 UUID gunUuid, String code) {
+		setFortressCapsuleBinding(backpack, gunUuid, code,
+				FortressCapsuleBindingData.VARIANT_FORTRESS);
+	}
+
+	public static void setFortressCapsuleBinding(ItemStack backpack,
+												 UUID gunUuid, String code,
+												 int variant) {
 		if (!isBackpack(backpack)) {
 			return;
 		}
+		int clampedVariant = variant == FortressCapsuleBindingData.VARIANT_SILENT_STORM
+				|| variant == FortressCapsuleBindingData.VARIANT_VERITAS
+				? variant : FortressCapsuleBindingData.VARIANT_FORTRESS;
 		NbtComponent.set(DataComponentTypes.CUSTOM_DATA, backpack, nbt -> {
 			if (gunUuid == null || code == null || code.isEmpty()) {
 				nbt.remove(FORTRESS_CAPSULE_GUN_UUID);
 				nbt.remove(FORTRESS_CAPSULE_GUN_CODE);
+				nbt.remove(FORTRESS_CAPSULE_GUN_VARIANT);
 			} else {
 				nbt.putUuid(FORTRESS_CAPSULE_GUN_UUID, gunUuid);
 				nbt.putString(FORTRESS_CAPSULE_GUN_CODE, code);
+				nbt.putInt(FORTRESS_CAPSULE_GUN_VARIANT, clampedVariant);
 			}
 		});
 	}

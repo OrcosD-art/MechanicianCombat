@@ -44,40 +44,46 @@ import java.util.UUID;
  * Invulnerable drop pod summoned by the Summon Antenna with a Fortress Dispatch
  * Capsule installed.
  *
- * <p>Plays the authored {@code landing} animation (3.16667 s = 64 ticks), fires
+ * <p>Plays the authored {@code landing} animation (3.25 s = 65 ticks), fires
  * the Molten Golem landing blast at the authored 0.125 s damage/impact keyframe,
  * then allows an empty-handed player to right-click to retrieve the stored
  * Fortress Destroyer Gun. Upon retrieval the {@code gun} bone group hides
  * immediately, the pod plays the 2-second {@code recycle} takeoff animation
  * (40 ticks), and fades out over the final 1 second (20 ticks) before discarding.
+ * All authored sounds are played as detached world-positioned sound events so
+ * they always finish playing even after an animation completes or the pod discards.
  */
 public final class FortressDropPodEntity extends Entity implements GeoEntity {
-	public static final int LANDING_TICKS = 64;
+	public static final int LANDING_TICKS = 65;
 	public static final int DAMAGE_TICK = 3;
 	public static final int RECYCLE_TICKS = 40;
 	public static final int RECYCLE_FADE_TICKS = 20;
 	public static final int RECYCLE_FADE_START_TICK =
 			RECYCLE_TICKS - RECYCLE_FADE_TICKS;
 	public static final int FADE_TICKS = RECYCLE_TICKS;
+	private static final double LANDING_DAMAGE_RADIUS = 6.0D;
+	private static final float LANDING_BURN_DAMAGE = 4.0F;
+	private static final float LANDING_IGNITE_SECONDS = 4.0F;
+	private static final int LANDING_BURN_INTERVAL_TICKS = 10;
+	private static final double RECYCLE_KNOCKBACK_RADIUS = 6.0D;
 	private static final double PUSH_OUT_RADIUS = 5.0D;
 	private static final double PUSH_TARGET_RADIUS = 5.5D;
 	private static final int PUSH_TICKS = 6;
 	private static final int SOUND_EXPLOSION_TICK = 2;
 	private static final int SOUND_DRILLING_TICK = 3;
-	private static final int SOUND_STEAM_TICK = 45;
-	private static final int SOUND_CHARGE_TICK = 53;
-	private static final int SOUND_RELOAD2_TICK = 56;
+	private static final int SOUND_MECH4_TICK = 40;
+	private static final int SOUND_STEAM_TICK = 52;
 	private static final int SOUND_RECYCLE_ROCKET1_TICK = 1;
 	private static final int SOUND_RECYCLE_ROCKET2_TICK = 13;
 
 	private static final SoundEvent EXPLOSION_SOUND =
-			SoundEvent.of(TkGun.id("golem_explosion"));
+			SoundEvent.of(TkGun.SND_EXPLOSION1);
 	private static final SoundEvent DRILLING_SOUND =
 			SoundEvent.of(TkGun.id("drop_pod_drilling"));
+	private static final SoundEvent MECH4_SOUND =
+			SoundEvent.of(TkGun.SND_HUNTER_MECH4);
 	private static final SoundEvent STEAM_SOUND =
 			SoundEvent.of(TkGun.id("helmet_steam_hiss"));
-	private static final SoundEvent CHARGE_SOUND =
-			SoundEvent.of(TkGun.id("armor_dressing_charge"));
 	private static final SoundEvent RELOAD2_SOUND =
 			SoundEvent.of(TkGun.id("reload2"));
 	private static final SoundEvent ROCKET1_SOUND =
@@ -95,6 +101,9 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 			DataTracker.registerData(FortressDropPodEntity.class,
 					TrackedDataHandlerRegistry.BOOLEAN);
 	private static final TrackedData<Integer> FADE_PROGRESS =
+			DataTracker.registerData(FortressDropPodEntity.class,
+					TrackedDataHandlerRegistry.INTEGER);
+	private static final TrackedData<Integer> GUN_VARIANT =
 			DataTracker.registerData(FortressDropPodEntity.class,
 					TrackedDataHandlerRegistry.INTEGER);
 
@@ -159,6 +168,12 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 	public void setStoredGun(ItemStack stack) {
 		this.storedGun = stack == null || stack.isEmpty()
 				? ItemStack.EMPTY : stack.copyWithCount(1);
+		dataTracker.set(GUN_VARIANT,
+				com.tk.gun.item.FortressCapsuleBindingData.gunVariant(this.storedGun));
+	}
+
+	public int gunVariant() {
+		return dataTracker.get(GUN_VARIANT);
 	}
 
 	public UUID storedGunUuid() {
@@ -182,7 +197,8 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 			return ItemStack.EMPTY;
 		}
 		ItemStack result = storedGun.isEmpty()
-				? new ItemStack(TkGunServer.BOWGUN)
+				? new ItemStack(com.tk.gun.item.FortressCapsuleBindingData
+						.itemForVariant(gunVariant()))
 				: storedGun.copyWithCount(1);
 		storedGun = ItemStack.EMPTY;
 		dataTracker.set(GUN_TAKEN, true);
@@ -210,6 +226,8 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 		builder.add(LANDED, false);
 		builder.add(GUN_TAKEN, false);
 		builder.add(FADE_PROGRESS, 0);
+		builder.add(GUN_VARIANT,
+				com.tk.gun.item.FortressCapsuleBindingData.VARIANT_FORTRESS);
 	}
 
 	@Override
@@ -235,6 +253,9 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 			if (!impactTriggered && landingElapsed >= DAMAGE_TICK) {
 				impactTriggered = true;
 				performLandingExplosion();
+			} else if (impactTriggered && landingElapsed > DAMAGE_TICK
+					&& (landingElapsed - DAMAGE_TICK) % LANDING_BURN_INTERVAL_TICKS == 0) {
+				applyLandingBurnZone();
 			}
 			if (landingElapsed >= LANDING_TICKS) {
 				dataTracker.set(LANDED, true);
@@ -249,14 +270,11 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 		if (landingElapsed >= SOUND_DRILLING_TICK && markSound(1)) {
 			playPodSound(DRILLING_SOUND, 1.0F, 1.0F);
 		}
-		if (landingElapsed >= SOUND_STEAM_TICK && markSound(2)) {
+		if (landingElapsed >= SOUND_MECH4_TICK && markSound(2)) {
+			playPodSound(MECH4_SOUND, 1.0F, 1.0F);
+		}
+		if (landingElapsed >= SOUND_STEAM_TICK && markSound(3)) {
 			playPodSound(STEAM_SOUND, 1.0F, 1.0F);
-		}
-		if (landingElapsed >= SOUND_CHARGE_TICK && markSound(3)) {
-			playPodSound(CHARGE_SOUND, 1.0F, 1.0F);
-		}
-		if (landingElapsed >= SOUND_RELOAD2_TICK && markSound(4)) {
-			playPodSound(RELOAD2_SOUND, 1.0F, 1.0F);
 		}
 	}
 
@@ -294,7 +312,7 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 			// Vanilla mace smash dust-pillar effect on the impact block.
 			serverWorld.syncWorldEvent(2013, getSteppingPos(), 750);
 		}
-		double radius = 6.0D;
+		double radius = LANDING_DAMAGE_RADIUS;
 		Box area = Box.of(center, radius * 2.0D, radius * 2.0D, radius * 2.0D);
 		PlayerEntity owner = ownerPlayer();
 		for (LivingEntity target : getWorld().getEntitiesByClass(LivingEntity.class, area,
@@ -308,6 +326,7 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 			}
 			double falloff = 1.0D - distance / radius;
 			float damage = (float) (20.0D * falloff);
+			target.setOnFireFor(LANDING_IGNITE_SECONDS);
 			if (damage > 0.0F) {
 				DamageSource source = owner != null
 						? getDamageSources().explosion(this, owner)
@@ -332,8 +351,57 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 						target.getUuid(), horizontal, speedPerTick,
 						PUSH_TICKS - 1));
 			} else {
-				target.takeKnockback(1.4D * falloff, horizontal.x, horizontal.z);
+				target.takeKnockback(1.4D * falloff, -horizontal.x, -horizontal.z);
 			}
+		}
+	}
+
+	/** Periodically ignites and burns hostile entities inside the landing damage zone. */
+	private void applyLandingBurnZone() {
+		Vec3d center = getPos().add(0.0D, 1.0D, 0.0D);
+		double radius = LANDING_DAMAGE_RADIUS;
+		Box area = Box.of(center, radius * 2.0D, radius * 2.0D, radius * 2.0D);
+		PlayerEntity owner = ownerPlayer();
+		DamageSource burnSource = getDamageSources().inFire();
+		for (LivingEntity target : getWorld().getEntitiesByClass(LivingEntity.class, area,
+				entity -> entity.isAlive() && !entity.isSpectator()
+						&& !CombatTargeting.isGolem(entity)
+						&& !isOwnerAllied(entity, owner))) {
+			if (target.getBoundingBox().getCenter().distanceTo(center) > radius) {
+				continue;
+			}
+			target.setOnFireFor(LANDING_IGNITE_SECONDS);
+			target.damage(burnSource, LANDING_BURN_DAMAGE);
+		}
+	}
+
+	/** Triggers a single dust-pillar burst and knocks back surrounding entities on recycle start. */
+	private void performRecycleBlast() {
+		if (getWorld() instanceof ServerWorld serverWorld) {
+			serverWorld.syncWorldEvent(2013, getSteppingPos(), 750);
+		}
+		Vec3d center = getPos().add(0.0D, 1.0D, 0.0D);
+		double radius = RECYCLE_KNOCKBACK_RADIUS;
+		Box area = Box.of(center, radius * 2.0D, radius * 2.0D, radius * 2.0D);
+		PlayerEntity owner = ownerPlayer();
+		for (LivingEntity target : getWorld().getEntitiesByClass(LivingEntity.class, area,
+				entity -> entity.isAlive() && !entity.isSpectator()
+						&& !CombatTargeting.isGolem(entity)
+						&& !isOwnerAllied(entity, owner))) {
+			Vec3d targetCenter = target.getBoundingBox().getCenter();
+			double distance = targetCenter.distanceTo(center);
+			if (distance > radius) {
+				continue;
+			}
+			double dx = targetCenter.x - getX();
+			double dz = targetCenter.z - getZ();
+			double horizDist = Math.hypot(dx, dz);
+			double nx = horizDist < 1.0E-4D ? 1.0D : dx / horizDist;
+			double nz = horizDist < 1.0E-4D ? 0.0D : dz / horizDist;
+			double falloff = 1.0D - distance / radius;
+			double strength = 0.5D + 1.3D * falloff;
+			target.takeKnockback(strength, -nx, -nz);
+			target.velocityModified = true;
 		}
 	}
 
@@ -398,7 +466,8 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 			return ActionResult.SUCCESS;
 		}
 		ItemStack reward = storedGun.isEmpty()
-				? new ItemStack(TkGunServer.BOWGUN)
+				? new ItemStack(com.tk.gun.item.FortressCapsuleBindingData
+						.itemForVariant(gunVariant()))
 				: storedGun.copyWithCount(1);
 		storedGun = ItemStack.EMPTY;
 		player.setStackInHand(Hand.MAIN_HAND, reward);
@@ -410,6 +479,7 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 		dataTracker.set(GUN_TAKEN, true);
 		fadeElapsed = 0;
 		dataTracker.set(FADE_PROGRESS, 0);
+		performRecycleBlast();
 		TkGun.LOGGER.info("[mechaniciancombat] 玩家 {} 从破垒重炮空降仓取出了破垒重炮 -> 隐藏枪体并播放 recycle 回收动画（尾段 1 秒淡出）",
 				player.getName().getString());
 		return ActionResult.SUCCESS;
@@ -468,6 +538,10 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 		} else {
 			storedGun = ItemStack.EMPTY;
 		}
+		int variant = storedGun.isEmpty()
+				? nbt.getInt("GunVariant")
+				: com.tk.gun.item.FortressCapsuleBindingData.gunVariant(storedGun);
+		dataTracker.set(GUN_VARIANT, variant);
 	}
 
 	@Override
@@ -482,6 +556,7 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 		nbt.putBoolean("Landed", isLanded());
 		nbt.putBoolean("GunTaken", isGunTaken());
 		nbt.putInt("FadeElapsed", fadeElapsed);
+		nbt.putInt("GunVariant", gunVariant());
 		if (!storedGun.isEmpty()) {
 			nbt.put("StoredGun", storedGun.encode(getRegistryManager()));
 		}

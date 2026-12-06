@@ -85,8 +85,7 @@ public final class GunStateMachine {
 	/**
 	 * 统一的闪避（Alt）动作状态门槛，服务端与客户端共用同一规则：
 	 * <ul>
-	 *   <li>{@code AIM*} 过门 / 翻滚 / 滑铲 / 空中技能 / 破垒蓄力：一律不允许；</li>
-	 *   <li>{@code FORTRESS_SKILL_HIT}：仅在 {@link TkGun#FORTRESS_SKILL_HIT_DODGE_TICK} 之后允许打断；</li>
+	 *   <li>{@code AIM*} 过门 / 翻滚 / 滑铲 / 空中技能：一律不允许；</li>
 	 *   <li>{@code MELEE}：仅允许冲刺攻击收势阶段打断。</li>
 	 * </ul>
 	 */
@@ -97,9 +96,6 @@ public final class GunStateMachine {
 		}
 		if (state.blocksDodgeUnconditionally()) {
 			return true;
-		}
-		if (state == TkGun.State.FORTRESS_SKILL_HIT) {
-			return elapsedTicks < TkGun.FORTRESS_SKILL_HIT_DODGE_TICK;
 		}
 		return state == TkGun.State.MELEE && !dashMeleeRecovery;
 	}

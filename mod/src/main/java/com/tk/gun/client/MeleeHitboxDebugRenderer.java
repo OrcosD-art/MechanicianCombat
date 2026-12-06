@@ -137,7 +137,12 @@ public final class MeleeHitboxDebugRenderer {
 		Vec3d feet = player.getLerpedPos(tickDelta);
 
 		if (TkGun.isKineticSword(player)) {
-			if (entry.kineticSwordSpecial == 6) {
+			if (entry.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX2) {
+				return null;
+			}
+			if (entry.kineticSwordSpecial == 6
+					|| entry.kineticSwordSpecial
+							== TkGun.KINETIC_SWORD_SPECIAL_EX3) {
 				return new HitVolume(Shape.SPHERE,
 						player.getBoundingBox().getCenter(),
 						new Vec3d(1.0D, 0.0D, 0.0D),
@@ -149,7 +154,10 @@ public final class MeleeHitboxDebugRenderer {
 						net.minecraft.text.Text.translatable(
 								"item.mechaniciancombat.kinetic_sword")
 								.getString()
-								+ " EX6 9-block radius centered");
+								+ (entry.kineticSwordSpecial
+										== TkGun.KINETIC_SWORD_SPECIAL_EX3
+										? " EX3 9-block radius centered"
+										: " EX6 9-block radius centered"));
 			}
 			int step = kineticSwordStep(entry);
 			boolean finisher = entry.kineticSwordSpecial <= 0
@@ -287,7 +295,7 @@ public final class MeleeHitboxDebugRenderer {
 		if (entry.kineticSwordSpecial <= 0) {
 			return step;
 		}
-		if (entry.kineticSwordSpecial == 6) {
+		if (entry.kineticSwordSpecial >= 6) {
 			return 6;
 		}
 		int currentStep = entry.kineticSwordSpecial;

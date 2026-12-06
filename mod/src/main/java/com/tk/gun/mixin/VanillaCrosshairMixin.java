@@ -22,7 +22,9 @@ public abstract class VanillaCrosshairMixin {
 		MinecraftClient client = MinecraftClient.getInstance();
 		if (client.player != null && TkGun.holdingGun(client.player)
 				&& !TkGun.isMeleeWeapon(client.player)
-				&& HelmetClientState.isVisorOccluded(client.player)) {
+				&& (HelmetClientState.isVisorOccluded(client.player)
+						|| com.tk.gun.client.GunClientState.isMortar(
+								client.player.getId()))) {
 			ci.cancel();
 		}
 	}

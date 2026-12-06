@@ -11,18 +11,15 @@ import net.minecraft.client.render.entity.EntityRenderer;
 import net.minecraft.client.render.entity.EntityRendererFactory;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.util.Identifier;
-import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 /**
- * **子弹**（`mechaniciancombat:bullet`）的渲染器：一张永远面向摄像机的贴图，逐帧翻页。
- *
- * <p>贴图 = 素材 `粒子/bullet.png`（48x144 = **3 帧 48x48**，作者那套 Bedrock 粒子就是按这个切的，
- * 见 `粒子/bullet.particle.json` 里的 flipbook：size_UV 48x48 / step_UV (0,48)）。
- * 帧率照粒子 json 的 9 fps，三帧循环。
- *
- * <p>面朝相机：直接用 {@code dispatcher.getRotation()}（就是原版粒子/名牌那套 billboard 的相机朝向），
- * 所以从任何角度看都是一颗完整的子弹，不需要模型。
+ * Renders {@code mechaniciancombat:bullet}: animated billboard projectiles for
+ * standard ammo, plus the authored 3D {@code 迫击弹} shell model aligned tip-to-tail
+ * along the parabolic trajectory for mortar shells.
  */
 public class BulletRenderer extends EntityRenderer<BulletEntity> {
 	private static final Identifier TEXTURE = Identifier.of("mechaniciancombat", "textures/entity/bullet.png");
@@ -34,11 +31,10 @@ public class BulletRenderer extends EntityRenderer<BulletEntity> {
 			Identifier.of("mechaniciancombat", "textures/entity/grapeshot.png");
 	private static final Identifier ROSE_QUARTZ_TEXTURE =
 			Identifier.of("mechaniciancombat", "textures/entity/rose_quartz_bullet.png");
-	/** 贴图是一列 3 帧 */
+	private static final Identifier MORTAR_SHELL_TEXTURE =
+			Identifier.of("mechaniciancombat", "textures/entity/mortar_shell.png");
 	private static final int FRAMES = 4;
 	private static final float FRAMES_PER_SECOND = 12.0F;
-	/** 画多大（格，1/16 格为单位的话这把枪整体比例下看着合适） */
-	/** 用户定义：2×2 方块；1 方块 = 16 像素单位，所以渲染边长是 2 格。 */
 	private static final float SIZE = 3.0F;
 
 	public BulletRenderer(EntityRendererFactory.Context context) {
@@ -53,6 +49,10 @@ public class BulletRenderer extends EntityRenderer<BulletEntity> {
 		}
 		int style = entity.bulletStyle();
 		if (style == BulletEntity.STYLE_TRAIL) {
+			return;
+		}
+		if (style == BulletEntity.STYLE_MORTAR_SHELL) {
+			renderMortarShell(entity, tickDelta, matrices, vertexConsumers, light);
 			return;
 		}
 		Identifier texture = switch (style) {
@@ -77,7 +77,6 @@ public class BulletRenderer extends EntityRenderer<BulletEntity> {
 		float half = renderSize / 2.0F;
 
 		matrices.push();
-		// 面向摄像机（和原版名牌/粒子一致的做法）
 		MatrixStack.Entry entry = matrices.peek();
 		entry.getPositionMatrix().rotate(this.dispatcher.getRotation());
 		Matrix4f m = entry.getPositionMatrix();
@@ -97,8 +96,96 @@ public class BulletRenderer extends EntityRenderer<BulletEntity> {
 		matrices.pop();
 	}
 
+	/**
+	 * Renders the authored 2-cube mortar shell model ({@code down} tail at -Y,
+	 * {@code top} tip at +Y) aligned head-to-tail along the parabolic velocity.
+	 */
+	private static void renderMortarShell(BulletEntity entity, float tickDelta,
+										  MatrixStack matrices,
+										  VertexConsumerProvider vertexConsumers,
+										  int light) {
+		Vec3d dir = entity.mortarTangent(tickDelta);
+		Quaternionf rotation = new Quaternionf().rotateTo(
+				new Vector3f(0.0F, 1.0F, 0.0F),
+				new Vector3f((float) dir.x, (float) dir.y, (float) dir.z));
+
+		matrices.push();
+		matrices.multiply(rotation);
+		MatrixStack.Entry entry = matrices.peek();
+		VertexConsumer vc = vertexConsumers.getBuffer(
+				RenderLayer.getEntityCutoutNoCull(MORTAR_SHELL_TEXTURE));
+		float inv64 = 1.0F / 64.0F;
+		float halfW = 1.5F / 16.0F;
+
+		// Cube "down": from (6.5, 0, 6.5) to (9.5, 6, 9.5) centered at (8, 4, 8)
+		float downY0 = -4.0F / 16.0F;
+		float downY1 = 2.0F / 16.0F;
+		drawBox(entry, vc, -halfW, downY0, -halfW, halfW, downY1, halfW,
+				1.0F * inv64, 47.0F * inv64, 4.0F * inv64, 53.0F * inv64,
+				1.0F * inv64, 44.0F * inv64, 4.0F * inv64, 47.0F * inv64,
+				1.0F * inv64, 47.0F * inv64, 4.0F * inv64, 50.0F * inv64,
+				true, true, light);
+
+		// Cube "top": from (6.5, 6, 6.5) to (9.5, 8, 9.5) centered at (8, 4, 8)
+		float topY0 = 2.0F / 16.0F;
+		float topY1 = 4.0F / 16.0F;
+		drawBox(entry, vc, -halfW, topY0, -halfW, halfW, topY1, halfW,
+				1.0F * inv64, 44.0F * inv64, 4.0F * inv64, 46.0F * inv64,
+				1.0F * inv64, 44.0F * inv64, 4.0F * inv64, 47.0F * inv64,
+				0.0F, 0.0F, 0.0F, 0.0F,
+				true, false, light);
+		matrices.pop();
+	}
+
+	private static void drawBox(MatrixStack.Entry entry, VertexConsumer vc,
+								float x0, float y0, float z0,
+								float x1, float y1, float z1,
+								float su0, float sv0, float su1, float sv1,
+								float uu0, float uv0, float uu1, float uv1,
+								float du0, float dv0, float du1, float dv1,
+								boolean drawUp, boolean drawDown, int light) {
+		// North (-Z)
+		quad(entry, vc, x1, y1, z0, x0, y1, z0, x0, y0, z0, x1, y0, z0,
+				su0, sv0, su1, sv1, 0.0F, 0.0F, -1.0F, light);
+		// South (+Z)
+		quad(entry, vc, x0, y1, z1, x1, y1, z1, x1, y0, z1, x0, y0, z1,
+				su0, sv0, su1, sv1, 0.0F, 0.0F, 1.0F, light);
+		// West (-X)
+		quad(entry, vc, x0, y1, z0, x0, y1, z1, x0, y0, z1, x0, y0, z0,
+				su0, sv0, su1, sv1, -1.0F, 0.0F, 0.0F, light);
+		// East (+X)
+		quad(entry, vc, x1, y1, z1, x1, y1, z0, x1, y0, z0, x1, y0, z1,
+				su0, sv0, su1, sv1, 1.0F, 0.0F, 0.0F, light);
+		if (drawUp) {
+			quad(entry, vc, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1,
+					uu0, uv0, uu1, uv1, 0.0F, 1.0F, 0.0F, light);
+		}
+		if (drawDown) {
+			quad(entry, vc, x0, y0, z1, x1, y0, z1, x1, y0, z0, x0, y0, z0,
+					du0, dv0, du1, dv1, 0.0F, -1.0F, 0.0F, light);
+		}
+	}
+
+	private static void quad(MatrixStack.Entry entry, VertexConsumer vc,
+							 float x0, float y0, float z0,
+							 float x1, float y1, float z1,
+							 float x2, float y2, float z2,
+							 float x3, float y3, float z3,
+							 float u0, float v0, float u1, float v1,
+							 float nx, float ny, float nz, int light) {
+		vc.vertex(entry, x0, y0, z0).color(255, 255, 255, 255).texture(u0, v0)
+				.overlay(OverlayTexture.DEFAULT_UV).light(light).normal(entry, nx, ny, nz);
+		vc.vertex(entry, x1, y1, z1).color(255, 255, 255, 255).texture(u1, v0)
+				.overlay(OverlayTexture.DEFAULT_UV).light(light).normal(entry, nx, ny, nz);
+		vc.vertex(entry, x2, y2, z2).color(255, 255, 255, 255).texture(u1, v1)
+				.overlay(OverlayTexture.DEFAULT_UV).light(light).normal(entry, nx, ny, nz);
+		vc.vertex(entry, x3, y3, z3).color(255, 255, 255, 255).texture(u0, v1)
+				.overlay(OverlayTexture.DEFAULT_UV).light(light).normal(entry, nx, ny, nz);
+	}
+
 	@Override
 	public Identifier getTexture(BulletEntity entity) {
-		return TEXTURE;
+		return entity.bulletStyle() == BulletEntity.STYLE_MORTAR_SHELL
+				? MORTAR_SHELL_TEXTURE : TEXTURE;
 	}
 }

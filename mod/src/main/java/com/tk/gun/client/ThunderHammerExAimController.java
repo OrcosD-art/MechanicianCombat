@@ -47,8 +47,11 @@ public final class ThunderHammerExAimController {
 		if (phase == Phase.TURNING && !justStarted) {
 			float desiredYaw = cameraYaw(client);
 			currentYaw = TkGun.turnTowardsYaw(currentYaw, desiredYaw,
-					TkGun.MELEE_ATTACK_TURN_DEG_PER_TICK);
+					turnSpeed(entry));
 		}
+		client.player.prevYaw = previousYaw;
+		client.player.prevBodyYaw = previousYaw;
+		client.player.prevHeadYaw = previousYaw;
 		client.player.setYaw(currentYaw);
 		client.player.setBodyYaw(currentYaw);
 		client.player.setHeadYaw(currentYaw);
@@ -82,7 +85,7 @@ public final class ThunderHammerExAimController {
 			inputAnchorYaw = tracked ? currentYaw : player.prevYaw;
 		}
 		float limited = TkGun.turnTowardsYaw(inputAnchorYaw,
-				player.getYaw(), TkGun.MELEE_ATTACK_TURN_DEG_PER_TICK);
+				player.getYaw(), turnSpeed(entry));
 		player.setYaw(limited);
 		player.setBodyYaw(limited);
 		player.setHeadYaw(limited);
@@ -118,12 +121,22 @@ public final class ThunderHammerExAimController {
 				&& !entry.thunderHammerExReturning) {
 			return Phase.FROZEN;
 		}
+		if (entry.state.isMortar() && entry.state != TkGun.State.MORTAR_OVER) {
+			return Phase.TURNING;
+		}
 		if (entry.state == TkGun.State.MELEE
 				&& !entry.meleeReturning
 				&& !entry.thunderHammerExReturning) {
 			return Phase.TURNING;
 		}
 		return Phase.NONE;
+	}
+
+	private static float turnSpeed(GunClientState.Entry entry) {
+		if (entry != null && entry.state.isMortar()) {
+			return TkGun.MORTAR_TURN_DEG_PER_TICK;
+		}
+		return TkGun.MELEE_ATTACK_TURN_DEG_PER_TICK;
 	}
 
 	private static float cameraYaw(MinecraftClient client) {
