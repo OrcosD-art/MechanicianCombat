@@ -12,7 +12,7 @@
 必须遵守以下规则：
 
 1. **不要执行 `git reset --hard`、`git checkout --`、全仓清理或覆盖式合并。**
-2. 当前构建与测试端版本：NeoForge 为 `r1465`（Fabric 暂停更新，保持在 `r1421`；Git `main` 同步至 `r1465`）。
+2. 当前构建与测试端版本：NeoForge 为 `r1467`（Fabric 暂停更新，保持在 `r1421`；Git `main` 同步至 `r1467`）。
 3. Fabric 与 NeoForge 是两套源码。**当前 Fabric 端已暂停更新（停留在 `r1421`）**，后续迭代仅修改、构建并部署 NeoForge 端（`D:\codex\mod\rebuild\neoforge-port`），直至用户要求恢复双端同步。
 4. 修改源码使用补丁工具，避免格式化整个仓库。
 5. 非启动崩溃、视觉、手感和游戏内功能验证由用户手动测试。Agent 只可对构建、日志、Mixin 崩溃、资源引用等可机器验证事项下结论。
@@ -39,14 +39,14 @@ Fabric:
 D:\Game\mc\测试端\.minecraft\versions\1.21.1-Fabric 0.18.2\mods\MechanicianCombat-r1421.jar (暂停更新)
 
 NeoForge:
-D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods\MechanicianCombat-1.21.1-neoforge-r1465.jar
+D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods\MechanicianCombat-1.21.1-neoforge-r1467.jar
 ```
 
-旧版 `r1387` 备份位于 `D:\codex\mod\rebuild\backups\r1387-before-state-machine-refactor-20261205`（含双端源码与 jar）；测试端旧包分别保存在 `mods\.mod-backups\pre-r1388`～`pre-r1465`。
+旧版 `r1387` 备份位于 `D:\codex\mod\rebuild\backups\r1387-before-state-machine-refactor-20261205`（含双端源码与 jar）；测试端旧包分别保存在 `mods\.mod-backups\pre-r1388`～`pre-r1467`。
 
 注意：
 
-- `r1465` 是本地构建/迭代标识，不等于 Git 提交或正式 release。
+- `r1467` 是本地构建/迭代标识，不等于 Git 提交或正式 release。
 - Fabric 构建脚本仍把 `fabric.mod.json` 内的 `${version}` 写成 `1.0.0`。
 - NeoForge 的 `neoforge.mods.toml` 版本为 `1.0.0-neoforge`。
 - “测试端已安装”只表示文件已部署，不表示最新视觉、手感和多人表现已经由用户验收。

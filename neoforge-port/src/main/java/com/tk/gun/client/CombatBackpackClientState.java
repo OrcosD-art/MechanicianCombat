@@ -145,17 +145,9 @@ public final class CombatBackpackClientState {
 			}
 			updateAnimationPhase(pair.getKey(), state);
 			updateMissileAnimationPhase(pair.getKey(), state);
-			if (state.launcherType
-					== BackpackUpgradeData.LauncherType.BATTLE_BANNER) {
-				state.openSoundAt = -1;
-				state.closeSoundAt = -1;
-			}
 			boolean suppressMechanismSounds =
 					state.launcherType == BackpackUpgradeData.LauncherType.BATTLE_BANNER
-					|| (client.player != null
-							&& TkGun.holdingGun(client.player)
-							&& state.launcherType
-									== BackpackUpgradeData.LauncherType.JUMP_THRUSTER);
+					|| state.launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER;
 			if (suppressMechanismSounds) {
 				state.openSoundAt = -1;
 				state.closeSoundAt = -1;
@@ -434,13 +426,22 @@ public final class CombatBackpackClientState {
 
 	private static void updateAnimationPhase(int playerId, Entry entry) {
 		CombatBackpackAnimation.Phase next = animationPhase(entry);
-		if (entry.animationInitialized && next == entry.animationPhase) {
+		boolean wasInitialized = entry.animationInitialized;
+		if (wasInitialized && next == entry.animationPhase) {
 			return;
 		}
 		entry.animationInitialized = true;
 		CombatBackpackAnimation.Phase previous = entry.animationPhase;
 		entry.animationPhase = next;
-		entry.animationStartedAt = ticks;
+		// Start newly-loaded jump backpacks cleanly at the held last frame of CD
+		// (retracted), and only animate retraction when closing from active flight.
+		if (!wasInitialized
+				&& entry.launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER
+				&& next == CombatBackpackAnimation.Phase.CD) {
+			entry.animationStartedAt = ticks - 100;
+		} else {
+			entry.animationStartedAt = ticks;
+		}
 		CombatBackpackAnimation.setPhase(playerId, next);
 		if (entry.launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
 			TkGun.LOGGER.info("[mechaniciancombat] jump backpack animation {} -> {} player={}",
@@ -448,25 +449,14 @@ public final class CombatBackpackClientState {
 		}
 		entry.openSoundAt = -1;
 		entry.closeSoundAt = -1;
-		if (entry.launcherType
-				== BackpackUpgradeData.LauncherType.BATTLE_BANNER
+		if (entry.launcherType == BackpackUpgradeData.LauncherType.BATTLE_BANNER
+				|| entry.launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER
 				|| playerId != localPlayerId()) {
-			return;
-		}
-		MinecraftClient client = MinecraftClient.getInstance();
-		if (client.player != null && TkGun.holdingGun(client.player)
-				&& entry.launcherType
-						== BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
 			return;
 		}
 		if (next == CombatBackpackAnimation.Phase.READY) {
 			playBackpackSound("open");
 			entry.closeSoundAt = ticks + 6;
-		} else if (next == CombatBackpackAnimation.Phase.READY_TO_FLY) {
-			playBackpackSound("open");
-			entry.closeSoundAt = ticks + 6;
-		} else if (next == CombatBackpackAnimation.Phase.CLOSE) {
-			playBackpackSound("close");
 		} else if (next == CombatBackpackAnimation.Phase.CD) {
 			entry.openSoundAt = ticks + 1;
 			entry.closeSoundAt = ticks + 7;
@@ -646,14 +636,12 @@ public final class CombatBackpackClientState {
 	private static CombatBackpackAnimation.Phase animationPhase(Entry entry) {
 		if (entry.launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
 			return switch (entry.phase) {
-				case CombatBackpackStatusPayload.PHASE_READY_TO_FLY ->
-						CombatBackpackAnimation.Phase.READY_TO_FLY;
-				case CombatBackpackStatusPayload.PHASE_FLYING,
+				case CombatBackpackStatusPayload.PHASE_READY_TO_FLY,
+						CombatBackpackStatusPayload.PHASE_FLYING,
 						CombatBackpackStatusPayload.PHASE_FALLING ->
 						CombatBackpackAnimation.Phase.FLYING;
-				case CombatBackpackStatusPayload.PHASE_CLOSE ->
-						CombatBackpackAnimation.Phase.CLOSE;
-				case CombatBackpackStatusPayload.PHASE_COOLDOWN ->
+				case CombatBackpackStatusPayload.PHASE_CLOSE,
+						CombatBackpackStatusPayload.PHASE_COOLDOWN ->
 						CombatBackpackAnimation.Phase.CD;
 				default -> CombatBackpackAnimation.Phase.CD;
 			};

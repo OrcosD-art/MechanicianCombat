@@ -311,7 +311,11 @@ public final class JumpBackpackClientState {
 						forwardSpeed / TkGun.JUMP_BACKPACK_HORIZONTAL_SPEED, -1.0D, 1.0D);
 				double normRight = MathHelper.clamp(
 						rightSpeed / TkGun.JUMP_BACKPACK_HORIZONTAL_SPEED, -1.0D, 1.0D);
-				targetPitch = (float) (normFwd * MAX_PITCH_TILT_RAD);
+				// In PlayerAnimator setupRotations (+Y up, -Z forward, +X right),
+				// Axis.XP(+theta) tilts the head toward +Z (backward), so negate
+				// forward speed: forward flight leans forward (-22.5 deg), backward
+				// flight leans backward (+22.5 deg).
+				targetPitch = (float) (-normFwd * MAX_PITCH_TILT_RAD);
 				targetRoll = (float) (-normRight * MAX_ROLL_TILT_RAD);
 			} else {
 				entry.flyingBackward = false;

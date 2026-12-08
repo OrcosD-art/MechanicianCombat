@@ -41,18 +41,23 @@ public final class CombatBackpackPoseAnimation {
 
 	public static String clipName(CombatBackpackAnimation.Phase phase,
 			boolean jumpThruster) {
-		if (jumpThruster && (phase == CombatBackpackAnimation.Phase.CD
-				|| phase == CombatBackpackAnimation.Phase.READY)) {
-			return "jump_cooldown";
+		if (jumpThruster) {
+			return switch (phase) {
+				case READY_TO_FLY, FLYING -> "jump_fly";
+				case CLOSE, CD, READY -> "jump_cd";
+				case MAINTENANCE -> "Maintenance";
+				case MISSILE_AIM -> "misslie_aim";
+				case MISSILE_CD -> "misslie_CD";
+				default -> "jump_cd";
+			};
 		}
 		return switch (phase) {
 			case AIM -> "aim";
 			case CD -> "CD";
 			case READY -> "ready";
 			case MAINTENANCE -> "Maintenance";
-			case READY_TO_FLY -> "ready_to_fly";
-			case FLYING -> "flying";
-			case CLOSE -> "close";
+			case READY_TO_FLY, FLYING -> "jump_fly";
+			case CLOSE -> "jump_cd";
 			case MISSILE_AIM -> "misslie_aim";
 			case MISSILE_CD -> "misslie_CD";
 			// The replacement War Banner backpack is a static model with no

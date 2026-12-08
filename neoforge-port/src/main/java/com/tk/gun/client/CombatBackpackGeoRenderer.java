@@ -509,7 +509,7 @@ public final class CombatBackpackGeoRenderer
 				CombatBackpackPoseAnimation.apply(bone,
 						posePhase, seconds,
 						jumpThruster);
-				if ("B".equals(bone.getName())) {
+				if (!jumpThruster && "B".equals(bone.getName())) {
 					bone.setScaleX(1.0F);
 					bone.setScaleY(1.0F);
 					bone.setScaleZ(1.0F);
@@ -543,6 +543,7 @@ public final class CombatBackpackGeoRenderer
 			}
 		}
 		switch (bone.getName()) {
+			case "A", "B" -> bone.setHidden(jumpThruster);
 			case "core" -> bone.setHidden(!coreInstalled);
 			case "C1", "C2", "C3" ->
 					bone.setHidden(!launcherInstalled || autoLauncher
@@ -553,7 +554,7 @@ public final class CombatBackpackGeoRenderer
 					bone.setHidden(!autoLauncher);
 			case "summon_C1", "summon_C2", "summon_C3", "summon_locator" ->
 					bone.setHidden(!summonLauncher);
-			case "jet_F", "jet_F2", "jet_right", "jet_left" ->
+			case "jet_bar", "jet_F", "jet_F2", "jet_right", "jet_left" ->
 					bone.setHidden(!jumpThruster);
 			case "jet_F2_flame", "jet_right_flame", "jet_left_flame" ->
 					bone.setHidden(!jumpThruster);
@@ -631,6 +632,13 @@ public final class CombatBackpackGeoRenderer
 		}
 		if (autoLauncher && "auto_C3".equals(bone.getName())
 				&& !allowAutoAimCubeRender) {
+			return;
+		}
+		if (jumpThruster && ("A".equals(bone.getName())
+				|| "B".equals(bone.getName()))) {
+			return;
+		}
+		if (!jumpThruster && "jet_bar".equals(bone.getName())) {
 			return;
 		}
 		if ((autoLauncher || summonLauncher || jumpThruster || battleBanner)
