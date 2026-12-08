@@ -44,6 +44,9 @@ public final class TkGunParticles {
 	public static final SimpleParticleType SLASH_HIT_1 = FabricParticleTypes.simple(true);
 	public static final SimpleParticleType SLASH_HIT_2 = FabricParticleTypes.simple(true);
 	public static final SimpleParticleType SLASH_HIT_3 = FabricParticleTypes.simple(true);
+	/** Authored 4-frame 48x48 melee-kill slash spark (kill_spark.gif). */
+	public static final SimpleParticleType KILL_SPARK = FabricParticleTypes.simple(true);
+	public static final int KILL_SPARK_EFFECT_ID = 3;
 	public static final SimpleParticleType[] MELEE_HIT_EFFECTS = {
 			SLASH_HIT_1, SLASH_HIT_2, SLASH_HIT_3
 	};
@@ -77,6 +80,9 @@ public final class TkGunParticles {
 	public static final SimpleParticleType SKILL_SPARK = FabricParticleTypes.simple(true);
 	/** Fortress mortar shell mid-air cluster burst (6 frames from mortar.gif). */
 	public static final SimpleParticleType MORTAR_AIRBURST = FabricParticleTypes.simple(true);
+	/** Kinetic Sword EX-3 landing dust pillar tinted with the 3 EX pull colors. */
+	public static final SimpleParticleType KINETIC_SWORD_EX3_DUST_PILLAR =
+			FabricParticleTypes.simple(true);
 
 	public static void register() {
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("heat_vent"), HEAT_VENT);
@@ -94,6 +100,7 @@ public final class TkGunParticles {
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("slash_hit_1"), SLASH_HIT_1);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("slash_hit_2"), SLASH_HIT_2);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("slash_hit_3"), SLASH_HIT_3);
+		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("kill_spark"), KILL_SPARK);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("rose_quartz_explo"), ROSE_QUARTZ_IMPACT);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("rose_quartz_trail"), ROSE_QUARTZ_TRAIL);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("thunder"), THUNDER);
@@ -111,6 +118,9 @@ public final class TkGunParticles {
 				SKILL_SPARK);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("mortar_airburst"),
 				MORTAR_AIRBURST);
+		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE,
+				TkGun.id("kinetic_sword_ex3_dust_pillar"),
+				KINETIC_SWORD_EX3_DUST_PILLAR);
 		TkGun.LOGGER.info("[mechaniciancombat] 粒子已注册: {} / {} / {} / {} / {} / {} / {} / {} / {} / {} / {}", TkGun.id("heat_vent"),
 				TkGun.id("energy_converge"), TkGun.id("energy_xplo"), TkGun.id("shell_boost"),
 				TkGun.id("muzzle_glow"), TkGun.id("sonic_boom"), TkGun.id("grapeshot_impact"),

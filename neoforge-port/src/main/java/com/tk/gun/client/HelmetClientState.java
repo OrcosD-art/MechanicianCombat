@@ -74,19 +74,25 @@ public final class HelmetClientState {
 	 */
 	public static boolean isVisorOccluded(LivingEntity entity) {
 		State state = entity == null ? null : STATES.get(entity.getUuid());
-		if (state == null || !state.expanded()) {
+		if (state == null) {
 			return false;
 		}
 		if (state.durationTicks() <= 0) {
-			return true;
+			return state.expanded();
 		}
 		MinecraftClient client = MinecraftClient.getInstance();
 		if (client.world == null) {
-			return false;
+			return state.expanded();
 		}
 		float tickDelta = client.getRenderTickCounter().getTickDelta(false);
-		return client.world.getTime() + tickDelta
-				>= state.startedAt() + state.durationTicks();
+		float elapsed = (client.world.getTime() + tickDelta) - state.startedAt();
+		if (elapsed >= state.durationTicks()) {
+			return state.expanded();
+		}
+		float progress = Math.max(0.0F, elapsed / state.durationTicks());
+		return state.expanded()
+				? progress >= HelmetScreenCoverAnimation.CLOSE_HUD_SWITCH_PROGRESS
+				: progress < HelmetScreenCoverAnimation.OPEN_HUD_SWITCH_PROGRESS;
 	}
 
 	/**

@@ -51,6 +51,7 @@ public class MoltenTridentEntity extends TridentEntity {
 	private final Set<UUID> mechaniciancombat$hitEntities = new HashSet<>();
 	private UUID turretOwnerUuid;
 	private long turretExpireAt;
+	private boolean mortarSubProjectile;
 
 	public MoltenTridentEntity(EntityType<? extends MoltenTridentEntity> type, World world) {
 		super(type, world);
@@ -73,6 +74,10 @@ public class MoltenTridentEntity extends TridentEntity {
 
 	public boolean isStopped() {
 		return this.getDataTracker().get(STOPPED);
+	}
+
+	public void setMortarSubProjectile(boolean mortarSubProjectile) {
+		this.mortarSubProjectile = mortarSubProjectile;
 	}
 
 	public void setTurretProjectile(ServerPlayerEntity owner) {
@@ -101,7 +106,7 @@ public class MoltenTridentEntity extends TridentEntity {
 		super.onBlockHit(blockHitResult);
 		setStopped(true);
 		if (firstBlockHit) {
-			sendGunHitMarker();
+			sendGunHitMarker(false);
 		}
 		if (isTurretProjectile()) {
 			// Turret ammunition is transient and must never turn into a
@@ -146,7 +151,7 @@ public class MoltenTridentEntity extends TridentEntity {
 			this.mechaniciancombat$hitEntities.add(entity.getUuid());
 			Vec3d velocity = this.getVelocity();
 			this.onEntityHit(new EntityHitResult(entity, entity.getBoundingBox().getCenter()));
-			sendGunHitMarker();
+			sendGunHitMarker(true);
 			if (isTurretProjectile()
 					&& getWorld() instanceof ServerWorld serverWorld) {
 				Vec3d impact = entity.getBoundingBox().getCenter();
@@ -188,10 +193,22 @@ public class MoltenTridentEntity extends TridentEntity {
 				Math.abs(projectileChunkZ - ownerChunkZ)) > viewDistance;
 	}
 
-	private void sendGunHitMarker() {
-		if (!getWorld().isClient && isGunFired()
-				&& getOwner() instanceof ServerPlayerEntity owner) {
-			ServerPlayNetworking.send(owner, new com.tk.gun.net.GunHitMarkerPayload());
+	private void sendGunHitMarker(boolean entityHit) {
+		if (getWorld().isClient
+				|| !(getOwner() instanceof ServerPlayerEntity owner)) {
+			return;
+		}
+		if (isGunFired()) {
+			if (entityHit) {
+				TkGunServer.sendHitConfirmation(owner, true,
+						SoundEvents.ITEM_TRIDENT_HIT.getId(), 1.0F, 2.0F);
+			} else {
+				TkGunServer.sendHitConfirmation(owner, true, null, 0.0F, 1.0F);
+			}
+		} else if (entityHit && !isTurretProjectile()
+				&& this.squaredDistanceTo(owner) > 100.0D) {
+			TkGunServer.sendHitConfirmation(owner, false,
+					SoundEvents.ITEM_TRIDENT_HIT.getId(), 1.0F, 1.0F);
 		}
 	}
 
@@ -275,6 +292,9 @@ public class MoltenTridentEntity extends TridentEntity {
 		Entity hitEntity = result.getEntity();
 		if (!CombatTargeting.isTargetable(hitEntity)) {
 			return;
+		}
+		if (mortarSubProjectile && hitEntity instanceof LivingEntity living) {
+			living.timeUntilRegen = 0;
 		}
 		float totalHealthBefore = hitEntity instanceof LivingEntity living
 				? living.getHealth() + living.getAbsorptionAmount() : Float.NaN;

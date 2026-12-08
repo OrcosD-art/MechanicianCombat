@@ -49,7 +49,7 @@ public final class MechanicianArmorRenderer implements ArmorRenderer {
 			case HELMET -> {
 			}
 			case LEGGINGS, BOOTS -> MechanicianArmorGeometry.render(
-					item.piece(), matrices, consumers, baseModel, light, entity,
+					item.piece(), stack, matrices, consumers, baseModel, light, entity,
 					limbAngle, limbDistance, headYaw,
 					MechanicianArmorGeometry.Part.RIGHT_LEG,
 					MechanicianArmorGeometry.Part.LEFT_LEG);

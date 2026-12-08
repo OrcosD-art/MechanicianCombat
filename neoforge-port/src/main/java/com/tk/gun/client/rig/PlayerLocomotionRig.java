@@ -41,6 +41,8 @@ public final class PlayerLocomotionRig implements GeoReplacedEntity {
 	private String lastSelected;
 	private boolean initialized;
 	private boolean wasAirborne;
+	private long lastAirborneSampleTick = Long.MIN_VALUE;
+	private int airborneTicks;
 	private long fallBackUntil;
 
 	public PlayerLocomotionRig(AbstractClientPlayerEntity player) {
@@ -82,11 +84,20 @@ public final class PlayerLocomotionRig implements GeoReplacedEntity {
 		}
 		long now = current.getWorld().getTime();
 		boolean airborne = GunAirborneRules.isOrdinaryAirborne(current);
-		if (initialized && wasAirborne && !airborne && current.isOnGround()) {
-			fallBackUntil = now + LAND_RECOVERY_TICKS;
+		if (now != lastAirborneSampleTick) {
+			lastAirborneSampleTick = now;
+			if (airborne) {
+				airborneTicks++;
+			} else {
+				if (initialized && wasAirborne && airborneTicks >= 4
+						&& current.isOnGround()) {
+					fallBackUntil = now + LAND_RECOVERY_TICKS;
+				}
+				airborneTicks = 0;
+			}
+			initialized = true;
+			wasAirborne = airborne;
 		}
-		initialized = true;
-		wasAirborne = airborne;
 
 		String selected;
 		if (airborne) {

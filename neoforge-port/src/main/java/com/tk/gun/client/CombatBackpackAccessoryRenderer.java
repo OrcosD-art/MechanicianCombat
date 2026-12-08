@@ -9,11 +9,20 @@ import net.minecraft.client.render.entity.model.PlayerEntityModel;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.math.RotationAxis;
 
-/** Accessories renderer for players still using the vanilla player renderer. */
+/**
+ * Accessories renderer for players using the vanilla player renderer.
+ *
+ * <p>Uses the same pure rigid-body waist-relative transform as
+ * {@link FortressBackFeatureRenderer} (no negative scaling or item-centering
+ * offsets), so the unified waist-relative backpack model aligns identically on
+ * both vanilla and custom-rig players.</p>
+ */
 public final class CombatBackpackAccessoryRenderer implements AccessoryRenderer {
 	private static final java.util.Set<String> ATTACH_DIAGNOSTICS =
 			new java.util.HashSet<>();
+
 	@Override
 	@SuppressWarnings({"rawtypes", "unchecked"})
 	public <M extends LivingEntity> void render(ItemStack stack, SlotReference reference,
@@ -21,8 +30,7 @@ public final class CombatBackpackAccessoryRenderer implements AccessoryRenderer 
 												 VertexConsumerProvider consumers, int light,
 												 float limbAngle, float limbDistance, float tickDelta,
 												 float animationProgress, float headYaw, float headPitch) {
-		// Holding a gun renders the backpack from CombatBackpackRigLayer.
-		// Rendering the Accessories copy as well causes a second antenna C3.
+		// Holding a gun/melee rig renders the backpack from CombatBackpackRigLayer.
 		if (reference.entity() instanceof net.minecraft.entity.player.PlayerEntity player
 				&& TkGun.holdingGun(player)) {
 			return;
@@ -44,12 +52,13 @@ public final class CombatBackpackAccessoryRenderer implements AccessoryRenderer 
 		}
 		matrices.push();
 		try {
-			AccessoryRenderer.translateToChest(matrices, playerModel, reference.entity());
-			// translateToChest already applies the 1/16 player-model scale. Offsets below
-			// are therefore skin pixels, not blocks.
-			matrices.translate(0.5D, 0.75D, -0.25D);
-			matrices.scale(-2.0F, 2.0F, -2.0F);
-			CombatBackpackGeoRenderer.getAccessory(
+			// Vanilla body pivot is at shoulders (y=24 Bedrock) with +Y down;
+			// translate 12 px down to waist (y=12) and rotate Z by 180 deg so
+			// coordinates match Bedrock chest-relative space 1:1 with positive scale.
+			playerModel.body.rotate(matrices);
+			matrices.translate(0.0F, 12.0F / 16.0F, 0.0F);
+			matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(180.0F));
+			CombatBackpackGeoRenderer.get(
 					CombatBackpackGeoRenderer.usesBannerBackpack(stack)).renderAttached(
 					stack, reference.entity(), matrices, consumers, light, tickDelta);
 		} finally {

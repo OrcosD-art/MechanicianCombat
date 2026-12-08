@@ -66,13 +66,6 @@ public abstract class OffhandPlacementGuardMixin {
 			return;
 		}
 		boolean clickedOffhand = isOffhand(clicked, player);
-		boolean bannerInstalled =
-				BackpackLauncherRules.isBattleBannerInstalled(player);
-		if (bannerInstalled && (clickedOffhand
-				|| (actionType == SlotActionType.SWAP && button == 40))) {
-			ci.cancel();
-			return;
-		}
 		if (clickedOffhand
 				&& BackpackLauncherRules.isVirtualBattleBanner(clicked.getStack())) {
 			ci.cancel();
@@ -80,13 +73,6 @@ public abstract class OffhandPlacementGuardMixin {
 		}
 		if (actionType == SlotActionType.SWAP && button == 40
 				&& hasVirtualBattleBannerOffhand(handler, player)) {
-			ci.cancel();
-			return;
-		}
-		if (BackpackLauncherRules.usesAmmoStorage(player)
-				&& (clickedOffhand
-						|| (actionType == SlotActionType.SWAP && button == 40))) {
-			// Ammunition belongs to the dedicated inventory slot at 77,44.
 			ci.cancel();
 			return;
 		}
@@ -109,13 +95,8 @@ public abstract class OffhandPlacementGuardMixin {
 		if (!targetsOffhand || staged.isEmpty()) {
 			return;
 		}
-		if (TkGun.isGun(staged)) {
-			ci.cancel();
-			return;
-		}
-		if (BackpackLauncherRules.hasActiveLauncher(player)
-				&& !BackpackLauncherRules.isLaunchable(staged)
-				&& !BackpackLauncherRules.isLaunchable(handler.getCursorStack())) {
+		// 仅禁止纯近战武器（动能剑/雷霆重锤）放入副手；三把重炮与普通物品均可放入副手槽。
+		if (TkGun.isMeleeWeapon(staged)) {
 			ci.cancel();
 		}
 	}

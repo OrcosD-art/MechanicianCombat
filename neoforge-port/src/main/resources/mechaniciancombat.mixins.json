@@ -26,7 +26,8 @@
     "KineticSwordProjectileGuardMixin",
     "GunCrouchPoseGuardMixin",
     "OffhandUseGuardMixin",
-    "LivingEntityBannerTotemMixin"
+    "LivingEntityBannerTotemMixin",
+    "HelmetOxygenPauseMixin"
   ],
   "client": [
     "ArmorIntegratedHudMixin",

@@ -54,6 +54,11 @@ public final class TkGunMolang {
 		set(MolangQueries.BODY_X_ROTATION, TkGunMolang::bodyXRotation);
 		set(MolangQueries.HEAD_Y_ROTATION, TkGunMolang::headYRotation);
 		set(MolangQueries.BODY_Y_ROTATION, TkGunMolang::bodyYRotation);
+		set(MolangQueries.GROUND_SPEED, TkGunMolang::groundSpeed);
+		set("query.fortress_back_pitch", TkGunMolang::fortressBackPitch);
+		set("query.fortress_back_comp_y", TkGunMolang::fortressBackCompY);
+		set("query.fortress_back_roll", TkGunMolang::fortressBackRoll);
+		set("query.fortress_back_sag", TkGunMolang::fortressBackSag);
 		TkGun.LOGGER.info("[mechaniciancombat] 视角 Molang 已接管：query.head_x/head_y/body_x/body_y_rotation 对 mechaniciancombat rig "
 				+ "会按「被替换的那个玩家」求值（原先对 GeoReplacedEntity 一律返回 0 并刷错误日志）");
 	}
@@ -88,6 +93,36 @@ public final class TkGunMolang {
 	private static final java.util.Map<String, Long> PROBE_TICK = new java.util.HashMap<>();
 
 	/** 这个 animatable 是不是"被 mechaniciancombat rig 替换的玩家"（是就用玩家的值，不是就走 GeckoLib 原逻辑）。 */
+	private static double groundSpeed(MolangQueries.Actor<?> actor) {
+		if (actor.animatable() instanceof FortressBackAnimatable back) {
+			return back.smoothedGroundSpeed();
+		}
+		if (actor.animatable() instanceof Entity entity) {
+			return entity.getVelocity().horizontalLength() * 20.0D;
+		}
+		return 0.0D;
+	}
+
+	private static double fortressBackPitch(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.primaryPitchDeg() : 0.0D;
+	}
+
+	private static double fortressBackCompY(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.compYDeg() : 0.0D;
+	}
+
+	private static double fortressBackRoll(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.rollDeg() : 0.0D;
+	}
+
+	private static double fortressBackSag(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.sagPx() : 0.0D;
+	}
+
 	private static LivingEntity rigPlayer(MolangQueries.Actor<?> actor) {
 		if (!(actor.animatable() instanceof BowgunRig)) {
 			return null;

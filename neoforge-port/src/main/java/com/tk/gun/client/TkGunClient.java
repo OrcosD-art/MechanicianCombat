@@ -71,6 +71,7 @@ public class TkGunClient implements ClientModInitializer {
 	/** Z（或改键后的那个键）上一 tick 是否按着 —— 自己做边沿检测，不依赖原版 KeyBinding。 */
 	private static boolean focusKeyDown = false;
 	private static boolean jumpKeyDown = false;
+	private static int lastBasicCombatGroundedTick = -100;
 	private static boolean kineticSwordMoveInput = false;
 	private static boolean kineticSwordBackwardInput = false;
 	private static int kineticSwordSpecialPacketShotSeq = -1;
@@ -130,10 +131,16 @@ public class TkGunClient implements ClientModInitializer {
 		}
 	}
 
-	/** Key-press frame used to let Combat Roll read the intended direction before focus locks input. */
+	/**
+	 * Key-press frame used to let Combat Roll read the intended direction before
+	 * focus locks input. Gated on an actual available Combat Roll charge so
+	 * pressing Alt while on cooldown cannot leak a sneaky movement step.
+	 */
 	public static boolean isRollTriggerTick(MinecraftClient client) {
 		return client.player != null && readRollKeyDown(client) && !rollKeyDown
-				&& GunClientState.canTriggerDodge(client.player.getId());
+				&& GunClientState.canTriggerDodge(client.player.getId())
+				&& com.tk.gun.CombatRollClientCooldown.hasAvailableRollCharge(
+						client.player);
 	}
 
 	private static boolean isInputDown(MinecraftClient client, InputUtil.Key key) {
@@ -620,6 +627,7 @@ public class TkGunClient implements ClientModInitializer {
 	}
 	/** 手持弩炮强制**越肩视角**：记住进枪之前是什么视角，枪一离手就还原。 */
 	private static boolean thirdPersonForced = false;
+	private static boolean restoringPerspective = false;
 	/**
 	 * 进枪之前玩家自己是什么视角（枪离手时还原 —— 别硬改成第一人称：
 	 * 这个整合包装了 ShoulderSurfing，玩家的默认视角是它自己的 `SHOULDER_SURFING`，
@@ -769,11 +777,19 @@ public class TkGunClient implements ClientModInitializer {
 		return e != null && e.active() && e.state == TkGun.State.ROLL;
 	}
 
+	public static void markReloadKeyConsumedThisTick() {
+		reloadKeyDown = true;
+	}
+
 	private static boolean canUseStandingMelee(MinecraftClient client) {
 		if (client.player == null || client.currentScreen != null
-				|| client.player.isUsingItem()
-				|| !TkGun.isGun(client.player.getMainHandStack())
-				|| !TkGun.supportsManualMelee(client.player.getMainHandStack())
+				|| client.player.isUsingItem()) {
+			return false;
+		}
+		net.minecraft.item.ItemStack activeWeapon =
+				TkGun.activeWeaponStack(client.player);
+		if (!TkGun.isGun(activeWeapon)
+				|| !TkGun.supportsManualMelee(activeWeapon)
 				|| GunClientState.focusish(client.player.getId())) {
 			return false;
 		}
@@ -887,6 +903,37 @@ public class TkGunClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		com.tk.gun.item.TooltipDetails.setShiftChecker(
 				net.minecraft.client.gui.screen.Screen::hasShiftDown);
+		TkGun.setClientHeavyGunResolver(
+				player -> GunClientState.heavyGunActive(player.getId()));
+		com.tk.gun.item.BowgunItem.setClientAimAllowed(user -> {
+			MinecraftClient mc = MinecraftClient.getInstance();
+			return user != mc.player || GunCamera.aimAllowed(mc);
+		});
+		com.tk.gun.item.KineticSwordFpaItem.setClientBridge(
+				KineticSwordFirstPersonState::animationTick,
+				KineticSwordFirstPersonState::animationName,
+				KineticSwordFirstPersonState::animationSpeed);
+		com.tk.gun.item.ThunderHammerFpaItem.setClientBridge(
+				ThunderHammerFirstPersonState::animationTick,
+				ThunderHammerFirstPersonState::animationName,
+				ThunderHammerFirstPersonState::animationSpeed,
+				(effect, locator) -> {
+					MinecraftClient mc = MinecraftClient.getInstance();
+					if (mc.player == null) {
+						return;
+					}
+					String animation = ThunderHammerFirstPersonState.animationName();
+					boolean stage34Impact = "thunder_big".equals(effect)
+							&& "GH-EX_ATK_stage3/4".equals(animation);
+					if (!stage34Impact
+							&& ("thunder".equals(effect)
+									|| "thunder_big".equals(effect))
+							&& animation != null
+							&& animation.startsWith("GH-EX_ATK")) {
+						return;
+					}
+					ThunderHammerParticleEvents.play(mc.player, effect, locator);
+				});
 		com.tk.gun.client.rig.BowgunPlayerAnimatorPose.register();
 		com.tk.gun.client.rig.PlayerLocomotionPoseBridge.register();
 		PlayerLocomotionAnimation.register();
@@ -1039,7 +1086,19 @@ public class TkGunClient implements ClientModInitializer {
 				(payload, context) -> context.client().execute(() ->
 						MeleeImpactClientState.apply(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(com.tk.gun.net.GunHitMarkerPayload.ID,
-				(payload, context) -> context.client().execute(GunReticle::triggerHitMarker));
+				(payload, context) -> context.client().execute(() -> {
+					if (payload.showReticle()) {
+						GunReticle.triggerHitMarker();
+					}
+					if (payload.soundId() != null
+							&& context.client().getSoundManager() != null) {
+						context.client().getSoundManager().play(
+								net.minecraft.client.sound.PositionedSoundInstance.master(
+										net.minecraft.sound.SoundEvent.of(payload.soundId()),
+										payload.pitch(),
+										payload.volume()));
+					}
+				}));
 		ClientPlayNetworking.registerGlobalReceiver(
 				com.tk.gun.net.ArmorAbilityPayload.ID,
 					(payload, context) -> context.client().execute(
@@ -1236,6 +1295,7 @@ public class TkGunClient implements ClientModInitializer {
 		ThunderHammerFirstPersonState.reset();
 		ThunderHammerExAimController.reset();
 		MortarTrajectoryRenderer.clear();
+		FortressBackAnimatable.clearSession();
 	}
 
 	private static void tick(MinecraftClient client) {
@@ -1372,13 +1432,55 @@ public class TkGunClient implements ClientModInitializer {
 						.equals(TkGun.id("kinetic_sword"));
 		boolean basicCombatWeapon = holdingGunNow
 				&& TkGun.isBasicCombatWeapon(client.player);
+		GunClientState.Entry jumpCurState = GunClientState.get(client.player.getId());
+		if (basicCombatWeapon && client.player.isOnGround()
+				&& (jumpCurState == null
+						|| jumpCurState.state != TkGun.State.SKILL_JUMP)) {
+			lastBasicCombatGroundedTick = ticks;
+		}
 		if (jumpDown && !jumpKeyDown
 				&& (silentStorm || fortress || basicCombatWeapon)) {
 			ClientPlayNetworking.send(new GunJumpPayload(true));
+			// Instant client-side launch prediction for melee leaps (grounded or
+			// within 2-tick coyote time) removes the 1-2 tick RTT takeoff delay.
+			if (basicCombatWeapon
+					&& (client.player.isOnGround()
+							|| ticks - lastBasicCombatGroundedTick
+									<= TkGun.BASIC_COMBAT_JUMP_COYOTE_TICKS)
+					&& (jumpCurState == null
+							|| jumpCurState.state == TkGun.State.IDLE
+							|| jumpCurState.state == TkGun.State.RUN
+							|| jumpCurState.state == TkGun.State.ROLL_TO_IDLE
+							|| jumpCurState.state == TkGun.State.ROLL_TO_RUN)) {
+				boolean sprintJump = client.player.isSprinting()
+						|| GunClientState.dashing(client.player.getId());
+				double yawRad = Math.toRadians(client.player.getYaw());
+				var curVel = client.player.getVelocity();
+				double launchX = sprintJump
+						? -Math.sin(yawRad) * TkGun.KINETIC_SWORD_RUN_JUMP_HORIZONTAL_SPEED
+						: curVel.x;
+				double launchZ = sprintJump
+						? Math.cos(yawRad) * TkGun.KINETIC_SWORD_RUN_JUMP_HORIZONTAL_SPEED
+						: curVel.z;
+				double launchY = sprintJump
+						? TkGun.KINETIC_SWORD_RUN_JUMP_VERTICAL_SPEED
+						: TkGun.KINETIC_SWORD_JUMP_VERTICAL_SPEED;
+				client.player.setVelocity(launchX, launchY, launchZ);
+				lastBasicCombatGroundedTick = -100;
+			}
 			TkGun.LOGGER.info("[mechaniciancombat] jump key -> request held gun skill");
 		} else if (!jumpDown && jumpKeyDown && basicCombatWeapon) {
 			ClientPlayNetworking.send(
 					new GunJumpPayload(false));
+			if (jumpCurState != null
+					&& jumpCurState.state == TkGun.State.SKILL_JUMP) {
+				var curVel = client.player.getVelocity();
+				if (curVel.y > 0.0D) {
+					client.player.setVelocity(curVel.x,
+							curVel.y * TkGun.BASIC_COMBAT_JUMP_RELEASE_VY_MULTIPLIER,
+							curVel.z);
+				}
+			}
 		}
 		boolean kineticMoveInput = kineticSword
 				&& hasMovementInput(client.player.getId());
@@ -1436,7 +1538,7 @@ public class TkGunClient implements ClientModInitializer {
 		// 抢同一个键、注册时机不对）都会让这次按键**静默丢掉**，而且看不出来。
 		// 现在直接读**当前绑定的键码**做边沿检测：绑在哪个键上就认哪个键（默认 Z），不经过原版那套。
 		// KeyBinding 仍然注册（照旧出现在"选项 → 按键设置"里、能改键、能看冲突）。
-		boolean sneakDown = client.options.sneakKey.isPressed();
+		boolean sneakDown = keyDown(client, client.options.sneakKey);
 		boolean focusDown = sneakDown && client.currentScreen == null;
 		// **Z = 切换专注**（用户 2026-10-17："将 z 的长按专注回调为切换"）：**只在按下那一下发一包**，
 		// 服务端按当前是否已专注决定进（`Focus_ready`）/ 出（`Focus_over`）。
@@ -1495,6 +1597,22 @@ public class TkGunClient implements ClientModInitializer {
 					// **按下蹲射键 → 强制把朝向拧到指针（准星）所指方向**（用户 2026-10-17）。
 					client.player.setYaw(GunCamera.lookYaw());
 					client.player.setHeadYaw(GunCamera.lookYaw());
+					boolean canPreLock = !sliding && !dodgeCombo
+							&& client.player.isOnGround()
+							&& !GunClientState.overheated(client.player.getId())
+							&& (focusState == null
+									|| !com.tk.gun.GunStateMachine.blocksFocus(
+											focusState.state));
+					if (canPreLock) {
+						// 0-tick local pre-lock eliminates the 1-2 tick RTT slide window.
+						GunClientState.beginLocalFocus(client.player.getId());
+						client.player.setSprinting(false);
+						clearMovingHold(client.player.getId());
+						var v = client.player.getVelocity();
+						if (v.x * v.x + v.z * v.z > 1.0E-6D) {
+							client.player.setVelocity(v.x * 0.2D, v.y, v.z * 0.2D);
+						}
+					}
 				}
 				TkGun.LOGGER.info("[mechaniciancombat] 下蹲/专注键 -> 切换专注（当前{}，闪避组合={}）",
 						entering ? "未专注 → 进" : "已专注 → 出（Focus_over）", dodgeCombo);
@@ -1791,10 +1909,12 @@ public class TkGunClient implements ClientModInitializer {
 	}
 
 	private static void tickSoulAnchorInput(MinecraftClient client) {
+		// Poll physical key state directly so vanilla Toggle Sprint / Toggle Sneak
+		// latches never trap Soul Anchor in ready/cancel state.
 		boolean down = client.currentScreen == null
-				&& client.options.sprintKey.isPressed();
+				&& keyDown(client, client.options.sprintKey);
 		boolean sneakDown = client.currentScreen == null
-				&& client.options.sneakKey.isPressed();
+				&& keyDown(client, client.options.sneakKey);
 		boolean sprintingBeforeAnchor =
 				down && client.player.isSprinting();
 		if (sneakDown && !soulAnchorSneakDown
@@ -1835,6 +1955,33 @@ public class TkGunClient implements ClientModInitializer {
 		}
 	}
 
+	/**
+	 * Heavy cannons (Fortress / Silent Storm / Veritas) have no first-person rig
+	 * or animation; keep them out of FIRST_PERSON while active. Melee weapons
+	 * (Kinetic Sword / Thunder Hammer) have dedicated first-person renderers and
+	 * remain free to toggle into first person.
+	 */
+	public static boolean isHeavyCannonPerspectiveLocked(MinecraftClient client) {
+		return !restoringPerspective
+				&& client != null
+				&& client.player != null
+				&& TkGun.holdingGun(client.player)
+				&& !TkGun.isMeleeWeapon(client.player);
+	}
+
+	/** Skips FIRST_PERSON cleanly back to over-the-shoulder / third-person back. */
+	public static void redirectHeavyCannonFromFirstPerson(MinecraftClient client) {
+		if (client == null || client.options == null) {
+			return;
+		}
+		boolean redirected = net.fabricmc.loader.api.FabricLoader.getInstance()
+				.isModLoaded("shouldersurfing")
+				&& ShoulderSurfBridge.skipFirstPersonToOverShoulder();
+		if (!redirected) {
+			client.options.setPerspective(Perspective.THIRD_PERSON_BACK);
+		}
+	}
+
 	private static void forceOverShoulder(MinecraftClient client) {
 		if (TkGun.holdingGun(client.player)) {
 			if (!thirdPersonForced) {
@@ -1850,18 +1997,27 @@ public class TkGunClient implements ClientModInitializer {
 				}
 				TkGun.LOGGER.info("[mechaniciancombat] 手持弩炮 -> 越肩视角（ShoulderSurfing {}）",
 						surfAvailable ? "接管" : "没装，退回原版第三人称");
+			} else if (isHeavyCannonPerspectiveLocked(client)
+					&& client.options.getPerspective().isFirstPerson()) {
+				// Safety net for dimension changes, respawns, or external camera resets.
+				redirectHeavyCannonFromFirstPerson(client);
 			}
 		} else if (thirdPersonForced) {
 			thirdPersonForced = false;
 			CameraPerspectiveTransition.beginUnequip(client);
 			FallbackShoulderCamera.leave(client);
-			applyShoulderSurf(false);
-			// Always restore the vanilla perspective that was active before the gun.
-			// ShoulderSurfing can otherwise leave its decoupled state behind after
-			// switching items and re-entering first person.
-			if (perspectiveBeforeGun != null
-					&& client.options.getPerspective() != perspectiveBeforeGun) {
-				client.options.setPerspective(perspectiveBeforeGun);
+			restoringPerspective = true;
+			try {
+				applyShoulderSurf(false);
+				// Always restore the vanilla perspective that was active before the gun.
+				// ShoulderSurfing can otherwise leave its decoupled state behind after
+				// switching items and re-entering first person.
+				if (perspectiveBeforeGun != null
+						&& client.options.getPerspective() != perspectiveBeforeGun) {
+					client.options.setPerspective(perspectiveBeforeGun);
+				}
+			} finally {
+				restoringPerspective = false;
 			}
 			GunCamera.resetVanillaState();
 			surfAvailable = false;

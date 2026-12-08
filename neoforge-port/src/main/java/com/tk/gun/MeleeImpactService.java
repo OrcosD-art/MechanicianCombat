@@ -2,10 +2,13 @@ package com.tk.gun;
 
 import com.tk.gun.net.CameraShakePayload;
 import com.tk.gun.net.MeleeImpactPayload;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvent;
 import net.minecraft.util.Identifier;
@@ -29,8 +32,77 @@ public final class MeleeImpactService {
 	public static final int CRIT_BONUS_TICKS = 2;
 	public static final int MAX_FEEDBACK_TICKS = 8;
 	public static final double KNOCKBACK_STRENGTH = 0.35D;
+	private static boolean registered;
 
 	private MeleeImpactService() {
+	}
+
+	/** Registers the server death hook that emits kill_spark on any player kill. */
+	public static void register() {
+		if (registered) {
+			return;
+		}
+		registered = true;
+		ServerLivingEntityEvents.AFTER_DEATH.register(
+				MeleeImpactService::onLivingDeath);
+	}
+
+	private static void onLivingDeath(LivingEntity entity, DamageSource source) {
+		if (entity == null || !(entity.getWorld() instanceof ServerWorld world)) {
+			return;
+		}
+		ServerPlayerEntity killer = resolveKillerPlayer(entity, source);
+		if (killer == null) {
+			return;
+		}
+		sendKillSpark(world, killer, entity);
+	}
+
+	/**
+	 * Resolves the player credited for killing {@code entity} under any damage
+	 * type (melee, guns, mortar, turrets, explosions, knockback/fire, tames).
+	 */
+	private static ServerPlayerEntity resolveKillerPlayer(LivingEntity entity,
+			DamageSource source) {
+		if (source != null) {
+			if (source.getAttacker() instanceof ServerPlayerEntity player) {
+				return player;
+			}
+			if (source.getSource() instanceof ServerPlayerEntity player) {
+				return player;
+			}
+			if (source.getAttacker() instanceof net.minecraft.entity.Tameable tameable
+					&& tameable.getOwner() instanceof ServerPlayerEntity owner) {
+				return owner;
+			}
+		}
+		if (entity.getPrimeAdversary() instanceof ServerPlayerEntity adversary) {
+			return adversary;
+		}
+		if (entity.getAttacker() instanceof ServerPlayerEntity attacker) {
+			return attacker;
+		}
+		return null;
+	}
+
+	/** Broadcasts the authored kill_spark slash effect for a melee kill. */
+	public static void sendKillSpark(ServerWorld world, Entity attacker,
+			LivingEntity target) {
+		if (world == null || target == null) {
+			return;
+		}
+		int attackerId = attacker == null ? -1 : attacker.getId();
+		MeleeImpactPayload payload = new MeleeImpactPayload(
+				attackerId,
+				new int[]{target.getId()},
+				new int[]{TkGunParticles.KILL_SPARK_EFFECT_ID},
+				0, false, false);
+		for (ServerPlayerEntity viewer : world.getPlayers()) {
+			if (viewer == attacker
+					|| viewer.squaredDistanceTo(target) <= 96.0D * 96.0D) {
+				ServerPlayNetworking.send(viewer, payload);
+			}
+		}
 	}
 
 	public static int ticksForStep(int step) {
@@ -113,7 +185,7 @@ public final class MeleeImpactService {
 		for (int index = 0; index < targets.size(); index++) {
 			Entity target = targets.get(index);
 			targetIds[index] = target.getId();
-			effectIds[index] = slashHitEffects
+			effectIds[index] = slashHitEffects && target.isAlive()
 					? attacker.getRandom().nextInt(
 							TkGunParticles.MELEE_HIT_EFFECTS.length)
 					: -1;
@@ -133,19 +205,17 @@ public final class MeleeImpactService {
 			if (!impactSoundPlayed) {
 				impactSoundPlayed = true;
 				boolean hammerHit = TkGun.SND_HAMMER_HIT.equals(impactSound);
+				// Bystanders hear the spatial impact at the target; the attacker
+				// always receives a non-positional hit-confirmation sound directly.
 				attacker.getServerWorld().playSound(
-						hammerHit ? attacker : null, impactPos.x,
+						attacker, impactPos.x,
 						impactPos.y, impactPos.z,
 						SoundEvent.of(impactSound),
 						hammerHit ? SoundCategory.MASTER
 								: SoundCategory.PLAYERS,
 						impactVolume, impactPitch);
-				if (hammerHit) {
-					attacker.getServerWorld().playSound(null,
-							attacker.getX(), attacker.getY(), attacker.getZ(),
-							SoundEvent.of(impactSound),
-							SoundCategory.MASTER, 1.0F, impactPitch);
-				}
+				TkGunServer.sendHitConfirmation(attacker, false,
+						impactSound, 1.0F, impactPitch);
 			}
 			if (applyKnockback && target instanceof LivingEntity living) {
 				// LivingEntity#takeKnockback subtracts this vector, so pass the

@@ -205,6 +205,20 @@ public class EnergyParticle extends SpriteBillboardParticle {
 		}
 	}
 
+	/** Authored four-frame kill spark (48x48 px @ 16 px/block = 3.0 blocks full size, 20 FPS). */
+	public record KillSparkFactory(SpriteProvider provider)
+			implements ParticleFactory<SimpleParticleType> {
+		private static final float HALF_EXTENT_BLOCKS = (48.0F / 16.0F) * 0.5F;
+
+		@Override
+		public EnergyParticle createParticle(SimpleParticleType type, ClientWorld world,
+											 double x, double y, double z,
+											 double vx, double vy, double vz) {
+			return new EnergyParticle(world, x, y, z, this.provider, 4,
+					HALF_EXTENT_BLOCKS, false);
+		}
+	}
+
 	public record RoseQuartzImpactFactory(SpriteProvider provider) implements ParticleFactory<SimpleParticleType> {
 		@Override
 		public EnergyParticle createParticle(SimpleParticleType type, ClientWorld world,

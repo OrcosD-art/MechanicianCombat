@@ -94,12 +94,30 @@ public final class ShoulderSurfBridge {
 		}
 	}
 
+	/**
+	 * Redirects back to ShoulderSurfing's over-the-shoulder perspective when F5
+	 * attempts to cycle into first person while wielding a heavy cannon, without
+	 * overwriting the saved {@link #previous} perspective restored on unequip.
+	 */
+	public static boolean skipFirstPersonToOverShoulder() {
+		try {
+			IShoulderSurfing api = ShoulderSurfing.getInstance();
+			if (api == null) {
+				return false;
+			}
+			api.changePerspective(Perspective.SHOULDER_SURFING);
+			return true;
+		} catch (Throwable t) {
+			return false;
+		}
+	}
+
 	/** 枪离手：把我们切走的那次视角还回去（没切过就什么都不做）。 */
 	public static boolean leaveOverShoulder() {
 		try {
 			IShoulderSurfing api = ShoulderSurfing.getInstance();
 			if (api != null && previous != null
-					&& Perspective.current() == Perspective.SHOULDER_SURFING) {
+					&& Perspective.current() != previous) {
 				api.changePerspective(previous);
 			}
 			previous = null;

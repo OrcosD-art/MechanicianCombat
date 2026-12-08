@@ -59,10 +59,13 @@ public final class GunClientState {
 		public boolean thunderHammerExAttack;
 		public boolean thunderHammerExReturning;
 		public int thunderHammerExStage;
+		public boolean heavyGunActive;
 		/** Authored special branch start (2=ATK2-5, 3=ATK3-5, 4=ATK4-5). */
 		public int kineticSwordSpecial;
 		/** Keep the Kinetic Sword's fall-to-landing recovery pose before idle resumes. */
 		public int kineticSwordLandingIdleUntil;
+		/** True when landing from a boosted sprint jump (selects run_fall_back-idle). */
+		public boolean kineticSwordLandingFromRunJump;
 		public boolean dashMeleeActive;
 		public boolean meleeReturning;
 		public boolean dashMeleeReturn;
@@ -101,6 +104,8 @@ public final class GunClientState {
 		/** 客户端镜像的循环意图：true = 下一次 Alt 应进入滑铲。 */
 		public boolean nextDodgeSlide;
 		public long localSlidePendingUntil;
+		/** Local 0-tick movement pre-lock between pressing Z and receiving the server AIM packet. */
+		public int localFocusPendingUntil;
 		/** Client-side deadline of the roll movement bonus, used only for Alt prediction. */
 		public int dashUntil;
 		/** Server-authoritative native roll cooldown, mirrored onto the client tick clock. */
@@ -108,7 +113,7 @@ public final class GunClientState {
 		/** 滑铲结束后客户端本地屏蔽 Alt 的截止 tick（与服务器 1 秒锁对齐）。 */
 		public int localDodgeLockUntil;
 		public boolean active() {
-			return total > 0 && elapsed < total;
+			return state.isSustainedHold() || (total > 0 && elapsed < total);
 		}
 
 		/** Clears all transient action/camera/melee/dodge flags while keeping magazine & heat HUD data. */
@@ -134,6 +139,7 @@ public final class GunClientState {
 			thunderHammerExStage = 0;
 			kineticSwordSpecial = 0;
 			kineticSwordLandingIdleUntil = 0;
+			kineticSwordLandingFromRunJump = false;
 			dashMeleeActive = false;
 			meleeReturning = false;
 			dashMeleeReturn = false;
@@ -150,6 +156,7 @@ public final class GunClientState {
 			holdUntil = 0;
 			nextDodgeSlide = false;
 			localSlidePendingUntil = 0;
+			localFocusPendingUntil = 0;
 			dashUntil = 0;
 			localDodgeLockUntil = 0;
 		}
@@ -197,6 +204,11 @@ public final class GunClientState {
 			e.elapsed = 0;
 			e.effectElapsed = 0;
 			e.shotSeq = payload.shotSeq();
+		} else if (newState.isSustainedHold() && payload.ticks() > 0) {
+			// Server periodic refresh of AIM_HOLD / MORTAR_HOLD keeps the same
+			// state & shotSeq; renew the local window without replaying clips.
+			e.total = Math.max(e.total, payload.ticks());
+			e.elapsed = 0;
 		}
 		e.heat = payload.heat();
 		e.hipMagazineCapacity = Math.max(1, payload.hipMagazineCapacity());
@@ -218,6 +230,7 @@ public final class GunClientState {
 				Math.min(payload.focus() ? e.focusMagazineCapacity : e.hipMagazineCapacity, payload.mag()));
 		e.reloading = payload.reloading();
 		e.focus = payload.focus();
+		e.localFocusPendingUntil = 0;
 		if (e.focus) {
 			e.localDodgeLockUntil = 0;
 			e.nextDodgeSlide = false;
@@ -228,6 +241,7 @@ public final class GunClientState {
 		e.kineticSwordDraft = payload.kineticSwordDraft();
 		e.kineticSwordAccelerationAttack =
 				payload.kineticSwordAccelerationAttack();
+		boolean previousKineticSwordRunJump = e.kineticSwordRunJump;
 		e.kineticSwordRunJump = payload.kineticSwordRunJump();
 		e.kineticSwordSpecial = Math.max(0,
 				Math.min(TkGun.KINETIC_SWORD_SPECIAL_EX3,
@@ -238,6 +252,7 @@ public final class GunClientState {
 		e.thunderHammerExReturning = payload.thunderHammerExReturning();
 		e.thunderHammerExStage = Math.max(0,
 				Math.min(4, payload.thunderHammerExStage()));
+		e.heavyGunActive = payload.heavyGunActive();
 		if (newShotFrame && newState == TkGun.State.MELEE
 				&& !payload.meleeReturning()
 				&& e.kineticSwordSpecial > 0
@@ -254,9 +269,15 @@ public final class GunClientState {
 						&& previousKineticSwordSpecial == 6
 						&& payload.kineticSwordExLanded())
 				&& newState == TkGun.State.IDLE) {
-			e.kineticSwordLandingIdleUntil = ticks + 6;
+			e.kineticSwordLandingFromRunJump =
+					previousState == TkGun.State.SKILL_JUMP
+							&& previousKineticSwordRunJump;
+			// Use TkGunClient.ticks() to match the exact clock checked by
+			// BowgunRig and FirstPersonState.
+			e.kineticSwordLandingIdleUntil = TkGunClient.ticks() + 6;
 		} else if (newState == TkGun.State.SKILL_JUMP) {
 			e.kineticSwordLandingIdleUntil = 0;
+			e.kineticSwordLandingFromRunJump = false;
 		}
 		e.dashUntil = payload.dashTicks() > 0 ? ticks + payload.dashTicks() : 0;
 		e.magAmmo = payload.magAmmo();
@@ -371,6 +392,32 @@ public final class GunClientState {
 		return e != null && e.active() && e.state.isMortar();
 	}
 
+	public static boolean heavyGunActive(int entityId) {
+		Entry e = ENTRIES.get(entityId);
+		return e != null && e.heavyGunActive;
+	}
+
+	public static void setLocalHeavyGunActive(int entityId, boolean active) {
+		Entry e = ENTRIES.computeIfAbsent(entityId, k -> new Entry());
+		e.heavyGunActive = active;
+	}
+
+	/**
+	 * True while an active weapon action is running and hotbar number keys 1-9
+	 * must stay locked until the action completes.
+	 */
+	public static boolean locksHotbarSwitch(int entityId) {
+		Entry e = ENTRIES.get(entityId);
+		if (e == null) {
+			return false;
+		}
+		if (focusish(entityId) || isMortar(entityId) || e.reloading
+				|| holdingShotFire(entityId) || ticks < e.meleeGraceUntil) {
+			return true;
+		}
+		return e.active() && e.state != TkGun.State.IDLE;
+	}
+
 	public static boolean isMortarPreviewActive(int entityId) {
 		Entry e = ENTRIES.get(entityId);
 		return e != null && e.active()
@@ -423,6 +470,7 @@ public final class GunClientState {
 			return;
 		}
 		e.nextDodgeSlide = false;
+		e.localFocusPendingUntil = 0;
 		e.dashing = false;
 		e.kineticSwordBoost = false;
 		e.kineticSwordDraft = false;
@@ -431,6 +479,7 @@ public final class GunClientState {
 		e.kineticSwordSpecial = 0;
 		e.kineticSwordExHit = false;
 		e.kineticSwordLandingIdleUntil = 0;
+		e.kineticSwordLandingFromRunJump = false;
 		e.dashMeleeActive = false;
 		e.meleeReturning = false;
 		e.dashMeleeReturn = false;
@@ -457,6 +506,15 @@ public final class GunClientState {
 			ENTRIES.keySet().removeIf(id -> client.world.getEntityById(id) == null);
 		}
 		ENTRIES.forEach((entityId, e) -> {
+			if (e.state.isSustainedHold()) {
+				// Indefinite stance hold (AIM_HOLD / MORTAR_HOLD): remain active
+				// until the server explicitly transitions out of the stance.
+				if (e.total <= 0) {
+					e.total = TkGun.MORTAR_HOLD_TICKS;
+				}
+				e.elapsed = Math.min(e.elapsed + 1, Math.max(1, e.total - 1));
+				return;
+			}
 			if (e.active()) {
 				if (e.state == TkGun.State.MELEE) {
 					e.effectElapsed++;
@@ -609,8 +667,7 @@ public final class GunClientState {
 			case SLIDE:
 				return "sliding";
 			case SLIDE_READY:
-				// ⚠️ 新素材（BG261013 v2）把 `sliding_ready` 删了，换成同样 0.667 秒的 `fast_ready`
-				return "fast_ready";
+				return "sliding_fast_ready";
 			case OVER:
 				return "Focus_over";                 // 进入强化：把炮抬到肩上（1 秒）
 			case RELOAD:
@@ -642,6 +699,13 @@ public final class GunClientState {
 	 */
 	/** The authored jump clip covers ascent; fall covers the descent. */
 	public static String skillJumpAnimation(int entityId) {
+		Entry entry = ENTRIES.get(entityId);
+		// During the first 2 ticks after SKILL_JUMP starts, the upward velocity
+		// packet may still be in flight; never flash a falling pose on launch.
+		if (entry != null && entry.state == TkGun.State.SKILL_JUMP
+				&& entry.elapsed <= 2) {
+			return "jump";
+		}
 		net.minecraft.client.MinecraftClient client =
 				net.minecraft.client.MinecraftClient.getInstance();
 		if (client.world == null) {
@@ -651,8 +715,27 @@ public final class GunClientState {
 		return entity != null && entity.getVelocity().y > 0.01D ? "jump" : "fall";
 	}
 
-	/** Kinetic Sword sprint leaps use their authored ascent and descent poses. */
+	/**
+	 * Kinetic Sword jump/fall selector:
+	 * <ul>
+	 *   <li>Boosted sprint jump ({@code runJump == true}): {@code GS_run_jump} -> {@code GS_run_fall}.</li>
+	 *   <li>Unboosted jump/airborne ({@code runJump == false}): {@code jump} -> {@code GS_fall}.</li>
+	 * </ul>
+	 */
 	public static String kineticSwordJumpAnimation(int entityId,
+			boolean runJump) {
+		String animation = skillJumpAnimation(entityId);
+		if (!runJump) {
+			return "fall".equals(animation) ? "GS_fall" : animation;
+		}
+		if ("jump".equals(animation)) {
+			return "GS_run_jump";
+		}
+		return "fall".equals(animation) ? "GS_run_fall" : animation;
+	}
+
+	/** Thunder Hammer jump/fall selector using its authored jump/fall/GS_run_* clips. */
+	public static String thunderHammerJumpAnimation(int entityId,
 			boolean runJump) {
 		String animation = skillJumpAnimation(entityId);
 		if (!runJump) {
@@ -753,6 +836,25 @@ public final class GunClientState {
 			return false;
 		}
 		return e.focus || TkGun.State.isAiming(e.state);
+	}
+
+	/** Starts a short client-side pre-lock on the Z-press tick until the server confirms AIM. */
+	public static void beginLocalFocus(int entityId) {
+		Entry e = ENTRIES.computeIfAbsent(entityId, k -> new Entry());
+		e.localFocusPendingUntil = ticks + 4;
+	}
+
+	/**
+	 * True whenever focus movement locking should suppress client input:
+	 * authoritative focus state OR the 0-tick local pre-lock right after pressing Z.
+	 */
+	public static boolean focusMovementLocked(int entityId) {
+		Entry e = ENTRIES.get(entityId);
+		if (e == null || e.predictedRoll) {
+			return false;
+		}
+		return e.focus || TkGun.State.isAiming(e.state)
+				|| ticks < e.localFocusPendingUntil;
 	}
 
 	/**

@@ -10,6 +10,9 @@ public interface CombatRollCooldownMixin extends CombatRollCooldownAccess {
 	@Accessor(value = "maxRolls", remap = false)
 	int mechaniciancombat$maxRolls();
 
+	@Accessor(value = "availableRolls", remap = false)
+	int mechaniciancombat$availableRolls();
+
 	@Accessor(value = "timeSinceLastRoll", remap = false)
 	void mechaniciancombat$setTimeSinceLastRoll(int ticks);
 

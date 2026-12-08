@@ -39,7 +39,8 @@
     "OffhandStorageFirstPersonMixin",
     "OffhandStorageThirdPersonMixin",
     "HelmetScreenHudMixin",
-    "HelmetScreenGuiMixin"
+    "HelmetScreenGuiMixin",
+    "HeavyCannonPerspectiveGuardMixin"
   ],
   "injectors": {
     "defaultRequire": 1

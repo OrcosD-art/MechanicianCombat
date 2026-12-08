@@ -11,7 +11,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Rejects vanilla offhand swaps when the main hand holds this mod's gun. */
+/**
+ * Rejects vanilla offhand swaps when the offhand holds a heavy cannon (where F
+ * activates or reloads the cannon) or when the main hand holds a melee-only weapon.
+ */
 @Mixin(ServerPlayNetworkHandler.class)
 public abstract class OffhandSwapGuardMixin {
 	@Shadow
@@ -23,12 +26,10 @@ public abstract class OffhandSwapGuardMixin {
 			return;
 		}
 		var mainHand = field_14140.getMainHandStack();
-		if (BackpackLauncherRules.isBattleBannerInstalled(field_14140)
-				|| BackpackLauncherRules.isVirtualBattleBanner(
-				field_14140.getOffHandStack())
-				|| TkGun.isGun(mainHand)
-				|| (BackpackLauncherRules.hasActiveLauncher(field_14140)
-				&& !BackpackLauncherRules.isLaunchable(mainHand))) {
+		var offHand = field_14140.getOffHandStack();
+		if (BackpackLauncherRules.isVirtualBattleBanner(offHand)
+				|| TkGun.isHeavyCannon(offHand)
+				|| TkGun.isMeleeWeapon(mainHand)) {
 			ci.cancel();
 		}
 	}

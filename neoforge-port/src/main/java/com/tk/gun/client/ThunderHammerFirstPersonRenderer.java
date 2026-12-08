@@ -54,8 +54,14 @@ public final class ThunderHammerFirstPersonRenderer
 		ThunderHammerFirstPersonState.update(snapshot);
 		ItemStack stack = new ItemStack(item);
 		instance.currentItemStack = stack;
-		if (!snapshot.animation().equals(lastAnimation)
-				|| snapshot.revision() != lastRevision) {
+		boolean animationChanged = !snapshot.animation().equals(lastAnimation);
+		boolean actionClip = snapshot.animation().startsWith("GH_ATK_")
+				|| snapshot.animation().startsWith("GH-EX_")
+				|| snapshot.animation().startsWith("GS_ATK_")
+				|| "jump".equals(snapshot.animation())
+				|| "GS_run_jump".equals(snapshot.animation());
+		if (animationChanged
+				|| (actionClip && snapshot.revision() != lastRevision)) {
 			boolean gallopTransition =
 					"idle_to_idle-gallop".equals(snapshot.animation())
 					|| "idle-gallop_to_idle".equals(snapshot.animation())

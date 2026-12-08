@@ -310,19 +310,26 @@ public class BulletEntity extends Entity {
 	}
 
 	private void tickMortarBallistic() {
-		if (age > com.tk.gun.MortarTrajectory.MAX_FLIGHT_TICKS) {
-			discard();
-			return;
-		}
 		if (!(getWorld() instanceof ServerWorld serverWorld)) {
 			discard();
 			return;
 		}
 		Vec3d from = getPos();
 		Vec3d v = getVelocity();
-		Vec3d next = from.add(v);
 		Vec3d dir = v.lengthSquared() < 1.0E-6D
 				? new Vec3d(0.0D, -1.0D, 0.0D) : v.normalize();
+		if (age > com.tk.gun.MortarTrajectory.MAX_FLIGHT_TICKS) {
+			if (guidedImpactAction != null) {
+				Vec3d burstDir = mortarTargetPos != null
+						&& mortarTargetPos.subtract(from).lengthSquared() > 1.0E-4D
+						? mortarTargetPos.subtract(from).normalize() : dir;
+				guidedImpactAction.impact(null, from, burstDir);
+				guidedImpactAction = null;
+			}
+			discard();
+			return;
+		}
+		Vec3d next = from.add(v);
 
 		// Airburst at 10 blocks height above the solved landing point on descent.
 		if (mortarTargetPos != null && v.y <= 0.0D) {

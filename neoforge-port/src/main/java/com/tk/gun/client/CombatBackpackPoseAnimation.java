@@ -67,13 +67,6 @@ public final class CombatBackpackPoseAnimation {
 		apply(bone, phase, seconds, false);
 	}
 
-	private static boolean usesPreNegatedSigns(String clipName) {
-		return "ready_to_fly".equals(clipName)
-				|| "flying".equals(clipName)
-				|| "close".equals(clipName)
-				|| "jump_cooldown".equals(clipName);
-	}
-
 	public static void apply(GeoBone bone, CombatBackpackAnimation.Phase phase,
 			double seconds, boolean jumpThruster) {
 		BoneSnapshot initial = bone.getInitialSnapshot();
@@ -101,20 +94,19 @@ public final class CombatBackpackPoseAnimation {
 		Vec3 rotation = sample(channels.rotation(), seconds);
 		Vec3 position = sample(channels.position(), seconds);
 		Vec3 scale = sample(channels.scale(), seconds);
-		// Blockbench-exported clips (ready, CD, aim, Maintenance) store raw
-		// Bedrock signs whose X/Y rotations and X translations must be negated
-		// to match GeckoLib's bone space; jump clips were pre-negated on export.
-		float xySign = usesPreNegatedSigns(name) ? 1.0F : -1.0F;
+		// Standard Bedrock/GeckoLib convention across all backpack clips:
+		// negate X/Y rotation into GeckoLib radians (keep Z); keep position X
+		// un-negated because RenderUtil.translateMatrixToBone applies -posX/16.
 		if (rotation != null) {
 			float baseX = initial == null ? 0.0F : initial.getRotX();
 			float baseY = initial == null ? 0.0F : initial.getRotY();
 			float baseZ = initial == null ? 0.0F : initial.getRotZ();
-			bone.setRotX(baseX + xySign * (float) Math.toRadians(rotation.x()));
-			bone.setRotY(baseY + xySign * (float) Math.toRadians(rotation.y()));
+			bone.setRotX(baseX - (float) Math.toRadians(rotation.x()));
+			bone.setRotY(baseY - (float) Math.toRadians(rotation.y()));
 			bone.setRotZ(baseZ + (float) Math.toRadians(rotation.z()));
 		}
 		if (position != null) {
-			bone.setPosX(xySign * position.x());
+			bone.setPosX(position.x());
 			bone.setPosY(position.y());
 			bone.setPosZ(position.z());
 		}
@@ -150,8 +142,8 @@ public final class CombatBackpackPoseAnimation {
 			float baseX = initial == null ? 0.0F : initial.getRotX();
 			float baseY = initial == null ? 0.0F : initial.getRotY();
 			float baseZ = initial == null ? 0.0F : initial.getRotZ();
-			bone.setRotX(baseX + (float) Math.toRadians(rotation.x()));
-			bone.setRotY(baseY + (float) Math.toRadians(rotation.y()));
+			bone.setRotX(baseX - (float) Math.toRadians(rotation.x()));
+			bone.setRotY(baseY - (float) Math.toRadians(rotation.y()));
 			bone.setRotZ(baseZ + (float) Math.toRadians(rotation.z()));
 		}
 		if (position != null) {

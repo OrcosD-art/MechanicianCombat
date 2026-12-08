@@ -122,6 +122,17 @@ public final class CombatBackpackClientState {
 
 	public static void tick(MinecraftClient client) {
 		ticks++;
+		if (ticks % 40 == 0 && client != null && client.world != null) {
+			ENTRIES.keySet().removeIf(id -> {
+				if (client.world.getEntityById(id) == null) {
+					CombatBackpackAnimation.clear(id);
+					CombatBackpackGeoRenderer.evictPlayer(id);
+					return true;
+				}
+				return false;
+			});
+			CombatBackpackGeoRenderer.pruneMissingEntities(client);
+		}
 		for (Map.Entry<Integer, Entry> pair : ENTRIES.entrySet()) {
 			Entry state = pair.getValue();
 			if (state.remainingTicks > 0) {
@@ -410,7 +421,7 @@ public final class CombatBackpackClientState {
 	public static void reset(int playerId) {
 		ENTRIES.remove(playerId);
 		CombatBackpackAnimation.clear(playerId);
-		com.tk.gun.client.rig.CombatBackpackRigLayer.clearCachedStack(playerId);
+		CombatBackpackGeoRenderer.evictPlayer(playerId);
 	}
 
 	public static void resetAll() {
@@ -418,7 +429,7 @@ public final class CombatBackpackClientState {
 		ticks = 0;
 		nextViewSyncAt = 0;
 		CombatBackpackAnimation.clearAll();
-		com.tk.gun.client.rig.CombatBackpackRigLayer.clearAllCachedStacks();
+		CombatBackpackGeoRenderer.clearSessionCaches();
 	}
 
 	private static void updateAnimationPhase(int playerId, Entry entry) {

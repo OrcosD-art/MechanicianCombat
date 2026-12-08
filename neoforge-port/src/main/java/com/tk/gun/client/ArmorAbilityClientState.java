@@ -8,6 +8,7 @@ public final class ArmorAbilityClientState {
 	private static boolean shieldInstalled;
 	private static boolean totemInstalled;
 	private static boolean soulChainInstalled;
+	private static boolean bootSlowFallActive;
 	private static boolean initialized;
 	private static int shieldCharges;
 	private static int shieldRechargeKills;
@@ -26,6 +27,7 @@ public final class ArmorAbilityClientState {
 		shieldInstalled = payload.shieldInstalled();
 		totemInstalled = payload.totemInstalled();
 		soulChainInstalled = payload.soulChainInstalled();
+		bootSlowFallActive = payload.bootSlowFallActive();
 		shieldCharges = payload.shieldCharges();
 		shieldRechargeKills = payload.shieldRechargeKills();
 		shieldRechargeWindowTicks = payload.shieldRechargeWindowTicks();
@@ -59,6 +61,7 @@ public final class ArmorAbilityClientState {
 		shieldInstalled = false;
 		totemInstalled = false;
 		soulChainInstalled = false;
+		bootSlowFallActive = false;
 		initialized = false;
 		shieldCharges = 0;
 		shieldRechargeKills = 0;
@@ -80,6 +83,10 @@ public final class ArmorAbilityClientState {
 
 	public static boolean soulChainInstalled() {
 		return soulChainInstalled;
+	}
+
+	public static boolean bootSlowFallActive() {
+		return bootSlowFallActive;
 	}
 
 	public static int shieldCharges() {

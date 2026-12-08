@@ -7,6 +7,7 @@
     "item.mechaniciancombat.undying_totem":  "守护图腾",
     "item.mechaniciancombat.soul_chain":  "灵魂锁链",
     "item.mechaniciancombat.soul_anchor":  "灵魂之锚",
+    "item.mechaniciancombat.boot_thruster":  "F1靴部推进器",
     "item.mechaniciancombat.infused_leather":  "浸魔皮革",
     "item.mechaniciancombat.rose_alloy_cycle_battery":  "玫瑰合金循环电池",
     "item.mechaniciancombat.rose_quartz_solution":  "玫瑰石英溶液",
@@ -22,6 +23,8 @@
     "tooltip.mechaniciancombat.armor_part.c3.effect":  "攻击 40% 连锁 10 格内目标（70% / 50% 伤害）",
     "tooltip.mechaniciancombat.armor_part.t1":  "腿甲 T1 槽 · 需安装灵魂锁链",
     "tooltip.mechaniciancombat.armor_part.t1.effect":  "长按冲刺键蓄力投锚牵引，潜行可收回",
+    "tooltip.mechaniciancombat.armor_part.f1":  "战靴 F1 槽 · 同类限装 1 枚",
+    "tooltip.mechaniciancombat.armor_part.f1.effect":  "高空下坠自动反推缓冲免摔伤；配推进器背包取消限高且能耗降为 1/3",
     "tooltip.mechaniciancombat.soul_chain.chain":  "攻击 40% 连锁 10 格内目标（70% / 50% 伤害）",
     "message.mechaniciancombat.shield_blocked":  "左肩盾已格挡，进入 2 秒冷却",
     "message.mechaniciancombat.shield_depleted":  "左肩盾已耗尽，进入 30 秒冷却；耗尽后 10 秒内击杀 3 个实体可立即恢复",
@@ -229,7 +232,7 @@
     "tooltip.mechaniciancombat.fortress_capsule.slot":  "槽位：召唤天线附属位 · 冷却 20 秒",
     "tooltip.mechaniciancombat.fortress_capsule.summary":  "空投绑定重炮空降仓并引发着陆冲击",
     "tooltip.mechaniciancombat.fortress_capsule.install":  "安装于召唤天线下方槽位（冷却 20 秒）",
-    "tooltip.mechaniciancombat.fortress_capsule.summon":  "若背包已有绑定重炮，将其瞬移重新投放并保留数据",
+    "tooltip.mechaniciancombat.fortress_capsule.summon":  "可从背包、背包内潜影盒或末影箱瞬移重投已绑定重炮并保留数据",
     "tooltip.mechaniciancombat.fortress_capsule.pickup":  "空降结束后，空手右键空降仓取出重炮",
     "tooltip.mechaniciancombat.fortress_capsule.unbind":  "潜行右键空槽可解除胶囊或重炮绑定",
     "tooltip.mechaniciancombat.fortress_capsule.bound":  "已绑定重炮：%s",
@@ -238,7 +241,8 @@
     "message.mechaniciancombat.fortress_capsule.bound":  "遣迫胶囊已绑定重炮 [%s]",
     "message.mechaniciancombat.fortress_capsule.unbound":  "已解除空降绑定 [%s]",
     "message.mechaniciancombat.fortress_capsule.not_bound":  "通用重炮遣迫胶囊尚未绑定重炮",
-    "message.mechaniciancombat.fortress_capsule.gun_missing":  "未在背包中找到已绑定的重炮 [%s]",
+    "message.mechaniciancombat.fortress_capsule.gun_missing":  "未在背包、潜影盒或末影箱中找到已绑定的重炮 [%s]",
     "message.mechaniciancombat.fortress_drop_pod.returned":  "旧空降仓内未取出的重炮已退回背包",
-    "message.mechaniciancombat.fortress_drop_pod.dropped":  "背包已满，旧空降仓内未取出的重炮已掉落在原仓位置"
+    "message.mechaniciancombat.fortress_drop_pod.dropped":  "背包已满，旧空降仓内未取出的重炮已掉落在原仓位置",
+    "screen.mechaniciancombat.hud_layout":  "HUD 布局编辑"
 }

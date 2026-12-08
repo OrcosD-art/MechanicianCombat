@@ -124,7 +124,7 @@ public final class BackpackModificationTableScreen
 					(float) Math.toRadians(FIXED_PITCH),
 					(float) Math.toRadians(FIXED_YAW),
 					0.0F));
-			CombatBackpackGeoRenderer.getPreview(
+			CombatBackpackGeoRenderer.get(
 					CombatBackpackGeoRenderer.usesBannerBackpack(stack))
 					.renderMaintenancePreview(
 					stack,

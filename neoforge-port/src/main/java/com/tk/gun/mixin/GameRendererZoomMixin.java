@@ -2,6 +2,7 @@ package com.tk.gun.mixin;
 
 import com.tk.gun.client.GunCamera;
 import com.tk.gun.client.CameraPerspectiveTransition;
+import com.tk.gun.client.JumpBackpackClientState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.Camera;
 import net.minecraft.client.render.GameRenderer;
@@ -36,6 +37,7 @@ public abstract class GameRendererZoomMixin {
 					frame, Math.round(scale * 1000) / 1000.0, Math.round(cir.getReturnValueD() * 100.0) / 100.0);
 		}
 		double result = cir.getReturnValueD() * (double) scale;
+		result *= JumpBackpackClientState.fovScale(client);
 		result = CameraPerspectiveTransition.blendFov(result);
 		cir.setReturnValue(result);
 		GunCamera.recordRenderedFov(result);

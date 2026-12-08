@@ -54,11 +54,32 @@ public final class MechanicianArmorGeometry {
 	}
 
 	public enum Feature {
-		C1, C2, C3, T1
+		C1, C2, C3, T1, F1
 	}
 
 	private static final Map<MechanicianArmorPiece, Geometry> CACHE =
 			new EnumMap<>(MechanicianArmorPiece.class);
+	private static final Identifier SHOULDER_SHIELD_MODEL =
+			Identifier.of("mechaniciancombat",
+					"armor_models/chestplate_shoulder_shield.bbmodel");
+	private static final Identifier SHOULDER_SHIELD_TEXTURE =
+			Identifier.of("mechaniciancombat",
+					"textures/entity/mechanician_chestplate_shoulder_shield.png");
+	private static final Identifier BOOTS_THRUSTER_MODEL =
+			Identifier.of("mechaniciancombat",
+					"armor_models/boots_thruster.bbmodel");
+	private static final Identifier BOOTS_THRUSTER_TEXTURE =
+			Identifier.of("mechaniciancombat",
+					"textures/entity/mechanician_boots_thruster.png");
+	private static final Identifier BOOTS_THRUSTER_EFFECT_TEXTURE =
+			Identifier.of("mechaniciancombat",
+					"textures/entity/mechanician_boots_thruster_effect.png");
+	/** blaze.png in F1推进鞋.bbmodel is 16x48 (3 frames of 16x16) played at 8 FPS (125 ms/frame). */
+	private static final int BOOTS_EFFECT_FRAME_COUNT = 3;
+	private static final int BOOTS_EFFECT_FRAME_HEIGHT = 16;
+	private static final long BOOTS_EFFECT_FRAME_MS = 125L;
+	private static Geometry shoulderShieldGeometry;
+	private static Geometry bootsThrusterGeometry;
 	// The bbmodel's metadata still says 16x16, but its face UVs and the authored
 	// downsuit.png image both use a 64x64 atlas.
 	private static final int TEXTURE_WIDTH = 64;
@@ -70,6 +91,8 @@ public final class MechanicianArmorGeometry {
 
 	public static void clearCache() {
 		CACHE.clear();
+		shoulderShieldGeometry = null;
+		bootsThrusterGeometry = null;
 	}
 
 	public static void renderAll(MechanicianArmorPiece piece, MatrixStack matrices,
@@ -123,16 +146,21 @@ public final class MechanicianArmorGeometry {
 		for (Feature feature : Feature.values()) {
 			ArmorPartItem.Kind kind =
 					ArmorPartItem.Kind.valueOf(feature.name());
-			ItemStack ownerStack = feature == Feature.T1
-					&& entity instanceof PlayerEntity player
-					? player.getEquippedStack(EquipmentSlot.LEGS) : stack;
+			ItemStack ownerStack;
+			if (feature == Feature.T1 && entity instanceof PlayerEntity player) {
+				ownerStack = player.getEquippedStack(EquipmentSlot.LEGS);
+			} else if (feature == Feature.F1 && entity instanceof PlayerEntity player) {
+				ownerStack = player.getEquippedStack(EquipmentSlot.FEET);
+			} else {
+				ownerStack = stack;
+			}
 			boolean hasPart = ArmorUpgradeData.hasPart(ownerStack, kind);
 			if (entity == MinecraftClient.getInstance().player) {
 				hasPart = switch (feature) {
 					case C1 -> ArmorAbilityClientState.totemInstalled();
 					case C2 -> ArmorAbilityClientState.shieldInstalled();
 					case C3 -> ArmorAbilityClientState.soulChainInstalled();
-					case T1 -> ArmorUpgradeData.hasPart(ownerStack, kind);
+					case T1, F1 -> ArmorUpgradeData.hasPart(ownerStack, kind);
 				};
 			}
 			if (hasPart) {
@@ -149,9 +177,29 @@ public final class MechanicianArmorGeometry {
 							   LivingEntity entity, float limbAngle,
 							   float limbDistance, float headYaw,
 							   Set<Feature> installed, Part... parts) {
-		Geometry geometry = get(piece);
+		Geometry baseGeometry = get(piece);
+		boolean replaceLeftArmWithShield =
+				piece == MechanicianArmorPiece.CHESTPLATE
+						&& installed.contains(Feature.C2);
+		boolean replaceBootsWithThruster =
+				piece == MechanicianArmorPiece.BOOTS
+						&& installed.contains(Feature.F1);
 		for (Part part : parts) {
-			renderPart(geometry, part, matrices, consumers, baseModel, light,
+			// In Blockbench coordinates the negative-X "左臂" group maps to
+			// vanilla Part.RIGHT_ARM. Equipping the shoulder shield (C2) swaps
+			// that entire arm group to chestplate_shoulder_shield.bbmodel.
+			// Equipping the F1 boot thruster replaces both boot legs with
+			// boots_thruster.bbmodel (F1推进鞋.bbmodel).
+			Geometry targetGeometry;
+			if (replaceLeftArmWithShield && part == Part.RIGHT_ARM) {
+				targetGeometry = getShoulderShield();
+			} else if (replaceBootsWithThruster
+					&& (part == Part.RIGHT_LEG || part == Part.LEFT_LEG)) {
+				targetGeometry = getBootsThruster();
+			} else {
+				targetGeometry = baseGeometry;
+			}
+			renderPart(targetGeometry, part, matrices, consumers, baseModel, light,
 					entity, limbAngle, limbDistance, headYaw, installed, null);
 		}
 	}
@@ -184,6 +232,9 @@ public final class MechanicianArmorGeometry {
 				if (cube.feature != null && !installed.contains(cube.feature)) {
 					continue;
 				}
+				if (cube.effectCube && !isBootThrusterEffectVisible(entity)) {
+					continue;
+				}
 				if (!isBoneChainVisible(geometry, cube, animation)) {
 					continue;
 				}
@@ -195,6 +246,38 @@ public final class MechanicianArmorGeometry {
 		} finally {
 			matrices.pop();
 		}
+	}
+
+	private static boolean isBootThrusterEffectVisible(LivingEntity entity) {
+		if (entity == null) {
+			return false;
+		}
+		int entityId = entity.getId();
+		// 1. Jump thruster backpack actively thrusting (regular flight or special thrust)
+		JumpBackpackClientState.Phase jumpPhase =
+				JumpBackpackClientState.phase(entityId);
+		if (jumpPhase == JumpBackpackClientState.Phase.READY_TO_FLY
+				|| jumpPhase == JumpBackpackClientState.Phase.FLYING) {
+			return true;
+		}
+		com.tk.gun.item.CombatBackpackAnimation.Phase backpackPhase =
+				com.tk.gun.item.CombatBackpackAnimation.phase(entityId);
+		if (backpackPhase == com.tk.gun.item.CombatBackpackAnimation.Phase.READY_TO_FLY
+				|| backpackPhase == com.tk.gun.item.CombatBackpackAnimation.Phase.FLYING) {
+			return true;
+		}
+		// 2. Player in swimming pose
+		if (entity.isSwimming()
+				|| entity.getPose() == net.minecraft.entity.EntityPose.SWIMMING) {
+			return true;
+		}
+		// 3. Boot thruster passive 2s slow-fall cushioning active
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client != null && entity == client.player) {
+			return ArmorAbilityClientState.bootSlowFallActive();
+		}
+		return !entity.isOnGround()
+				&& entity.hasStatusEffect(net.minecraft.entity.effect.StatusEffects.SLOW_FALLING);
 	}
 
 	private static ModelPart part(BipedEntityModel<?> model, Part part) {
@@ -412,14 +495,27 @@ public final class MechanicianArmorGeometry {
 			Face face = entryFace.getValue();
 			String[] order = vertexOrder(direction,
 					cube.topFaceXFlip && "UP".equals(direction));
-			float[][] uvs = faceUvs(face,
-					geometry.uvWidth(face.textureIndex),
-					geometry.uvHeight(face.textureIndex));
+			float[][] uvs;
+			if (cube.effectCube) {
+				int frame = (int) ((net.minecraft.util.Util.getMeasuringTimeMs()
+						/ BOOTS_EFFECT_FRAME_MS) % BOOTS_EFFECT_FRAME_COUNT);
+				uvs = faceUvsFlipbook(face,
+						geometry.uvWidth(face.textureIndex),
+						BOOTS_EFFECT_FRAME_HEIGHT * BOOTS_EFFECT_FRAME_COUNT,
+						frame * (float) BOOTS_EFFECT_FRAME_HEIGHT);
+			} else {
+				uvs = faceUvs(face,
+						geometry.uvWidth(face.textureIndex),
+						geometry.uvHeight(face.textureIndex));
+			}
 			float[] normal = normalOf(direction);
 			Identifier texture = geometry.texture(face.textureIndex);
 			RenderLayer layer;
+			boolean fullBright = cube.feature == Feature.C3 || cube.effectCube;
 			if (cube.feature == Feature.C3) {
 				AnimatableTexture.setAndUpdate(texture);
+				layer = RenderLayer.getEntityCutoutNoCull(texture);
+			} else if (cube.effectCube) {
 				layer = RenderLayer.getEntityCutoutNoCull(texture);
 			} else {
 				layer = RenderLayer.getArmorCutoutNoCull(texture);
@@ -431,12 +527,30 @@ public final class MechanicianArmorGeometry {
 						.color(255, 255, 255, 255)
 						.texture(uvs[i][0], uvs[i][1])
 						.overlay(OverlayTexture.DEFAULT_UV)
-						.light(cube.feature == Feature.C3
+						.light(fullBright
 								? LightmapTextureManager.MAX_LIGHT_COORDINATE
 								: light)
 						.normal(entry, normal[0], normal[1], normal[2]);
 			}
 		}
+	}
+
+	private static float[][] faceUvsFlipbook(Face face, int width, int totalHeight,
+											 float vOffsetPixels) {
+		float u0 = face.u0 / width;
+		float v0 = (face.v0 + vOffsetPixels) / totalHeight;
+		float u1 = face.u1 / width;
+		float v1 = (face.v1 + vOffsetPixels) / totalHeight;
+		float[][] out = {{u1, v0}, {u0, v0}, {u0, v1}, {u1, v1}};
+		if (face.rotation == 0.0F) {
+			return out;
+		}
+		int quarterTurns = Math.floorMod(Math.round(face.rotation / 90.0F), 4);
+		float[][] rotated = new float[4][];
+		for (int index = 0; index < 4; index++) {
+			rotated[index] = out[(index + quarterTurns) % 4];
+		}
+		return rotated;
 	}
 
 	private static float[][] faceUvs(Face face, int width, int height) {
@@ -516,11 +630,29 @@ public final class MechanicianArmorGeometry {
 	}
 
 	private static Geometry get(MechanicianArmorPiece piece) {
-		return CACHE.computeIfAbsent(piece, MechanicianArmorGeometry::load);
+		return CACHE.computeIfAbsent(piece,
+				p -> load(p.modelLocation(), p.textureLocation()));
 	}
 
-	private static Geometry load(MechanicianArmorPiece piece) {
-		JsonObject document = read(piece);
+	private static Geometry getShoulderShield() {
+		if (shoulderShieldGeometry == null) {
+			shoulderShieldGeometry = load(
+					SHOULDER_SHIELD_MODEL, SHOULDER_SHIELD_TEXTURE);
+		}
+		return shoulderShieldGeometry;
+	}
+
+	private static Geometry getBootsThruster() {
+		if (bootsThrusterGeometry == null) {
+			bootsThrusterGeometry = load(
+					BOOTS_THRUSTER_MODEL, BOOTS_THRUSTER_TEXTURE);
+		}
+		return bootsThrusterGeometry;
+	}
+
+	private static Geometry load(Identifier modelLocation,
+								 Identifier defaultTexture) {
+		JsonObject document = read(modelLocation);
 		Map<String, JsonObject> elements = new HashMap<>();
 		for (JsonElement element : document.getAsJsonArray("elements")) {
 			JsonObject cube = element.getAsJsonObject();
@@ -529,11 +661,24 @@ public final class MechanicianArmorGeometry {
 				elements.put(cube.get("uuid").getAsString(), cube);
 			}
 		}
+		// Blockbench 5.0+ stores group metadata (name/origin) in a top-level
+		// "groups" array while "outliner" nodes hold only uuid + children.
+		Map<String, JsonObject> groups = new HashMap<>();
+		if (document.has("groups") && document.get("groups").isJsonArray()) {
+			for (JsonElement groupElement : document.getAsJsonArray("groups")) {
+				if (groupElement.isJsonObject()) {
+					JsonObject group = groupElement.getAsJsonObject();
+					if (group.has("uuid")) {
+						groups.put(group.get("uuid").getAsString(), group);
+					}
+				}
+			}
+		}
 		Map<Part, List<Cube>> cubes = new EnumMap<>(Part.class);
 		for (JsonElement topLevel : document.getAsJsonArray("outliner")) {
 			if (topLevel.isJsonObject()) {
 				walkBone(topLevel.getAsJsonObject(), null, null, null,
-						null, 0.0F, 0.0F, 0.0F, elements, cubes,
+						null, 0.0F, 0.0F, 0.0F, elements, groups, cubes,
 						List.of());
 			}
 		}
@@ -548,7 +693,8 @@ public final class MechanicianArmorGeometry {
 						"textures/entity/mechanician_soul_chain.png");
 				case "灵魂之锚.png" -> Identifier.of("mechaniciancombat",
 						"textures/entity/soul_anchor_armor.png");
-				default -> piece.textureLocation();
+				case "blaze.png" -> BOOTS_THRUSTER_EFFECT_TEXTURE;
+				default -> defaultTexture;
 			};
 			textures.put(index, new TextureInfo(texture,
 					sourceTexture.has("uv_width")
@@ -643,12 +789,20 @@ public final class MechanicianArmorGeometry {
 								 float inheritedPivotY,
 								 float inheritedPivotZ,
 								 Map<String, JsonObject> elements,
+								 Map<String, JsonObject> groups,
 								 Map<Part, List<Cube>> cubes,
 								 List<BoneLink> inheritedChain) {
-		String name = bone.has("name") ? bone.get("name").getAsString() : "";
+		JsonObject meta = bone;
+		if (!bone.has("name") && bone.has("uuid")) {
+			JsonObject resolved = groups.get(bone.get("uuid").getAsString());
+			if (resolved != null) {
+				meta = resolved;
+			}
+		}
+		String name = meta.has("name") ? meta.get("name").getAsString() : "";
 		String boneName = name.isEmpty() ? inheritedBoneName : name;
 		float[] boneOrigin = vector(
-				bone.has("origin") ? bone.getAsJsonArray("origin") : null,
+				meta.has("origin") ? meta.getAsJsonArray("origin") : null,
 				inheritedPivotX, inheritedPivotY, inheritedPivotZ);
 		float bonePivotX = boneOrigin[0];
 		float bonePivotY = 24.0F - boneOrigin[1];
@@ -661,7 +815,6 @@ public final class MechanicianArmorGeometry {
 			part = inheritedPart;
 		}
 		Feature feature = switch (name) {
-			case "pauldorn_left" -> Feature.C2;
 			case "undying_totem", "totem" -> Feature.C1;
 			case "soul_chain" -> Feature.C3;
 			case "灵魂之锚" -> Feature.T1;
@@ -669,7 +822,7 @@ public final class MechanicianArmorGeometry {
 		};
 		Cloth cloth = inheritedCloth;
 		if ("F1".equals(name) || "F2".equals(name)) {
-			float[] pivot = vector(bone.getAsJsonArray("origin"), 0, 0, 0);
+			float[] pivot = vector(meta.getAsJsonArray("origin"), 0, 0, 0);
 			cloth = new Cloth("F2".equals(name), pivot[0], 24.0F - pivot[1],
 					pivot[2]);
 		}
@@ -690,7 +843,7 @@ public final class MechanicianArmorGeometry {
 						? childBone.get("type").getAsString() : "bone")) {
 					walkBone(childBone, part, cloth, feature, boneName,
 							bonePivotX, bonePivotY, bonePivotZ,
-							elements, cubes, boneChain);
+							elements, groups, cubes, boneChain);
 				}
 			}
 		}
@@ -730,6 +883,8 @@ public final class MechanicianArmorGeometry {
 			faces.put(direction,
 					new Face(u0, v0, u1, v1, uvRotation, textureIndex));
 		}
+		boolean effectCube = element.has("name")
+				&& "effect".equals(element.get("name").getAsString());
 		return new Cube(
 				Math.min(from[0], to[0]), 24.0F - Math.max(from[1], to[1]),
 				Math.min(from[2], to[2]),
@@ -738,7 +893,8 @@ public final class MechanicianArmorGeometry {
 				pivot[0], 24.0F - pivot[1], pivot[2],
 				rotation[0], rotation[1], rotation[2],
 				Math.abs(rotation[2]) >= 89.0F, faces, cloth, feature,
-				boneName, bonePivotX, bonePivotY, bonePivotZ, boneChain);
+				effectCube, boneName, bonePivotX, bonePivotY, bonePivotZ,
+				boneChain);
 	}
 
 	private static Part partFor(String name) {
@@ -748,14 +904,14 @@ public final class MechanicianArmorGeometry {
 			// The authored negative-X limb is the vanilla right limb.
 			case "\u5de6\u81c2" -> Part.RIGHT_ARM;
 			case "\u53f3\u81c2" -> Part.LEFT_ARM;
-			case "\u5de6\u817f" -> Part.RIGHT_LEG;
-			case "\u53f3\u817f" -> Part.LEFT_LEG;
+			case "\u5de6\u817f", "\u63a8\u8fdb\u5de6\u817f" -> Part.RIGHT_LEG;
+			case "\u53f3\u817f", "\u63a8\u8fdb\u53f3\u817f" -> Part.LEFT_LEG;
 			default -> null;
 		};
 	}
 
-	private static JsonObject read(MechanicianArmorPiece piece) {
-		String path = "/assets/mechaniciancombat/" + piece.modelLocation().getPath();
+	private static JsonObject read(Identifier modelLocation) {
+		String path = "/assets/mechaniciancombat/" + modelLocation.getPath();
 		try (InputStream stream = MechanicianArmorGeometry.class
 				.getResourceAsStream(path)) {
 			if (stream == null) {
@@ -846,7 +1002,7 @@ public final class MechanicianArmorGeometry {
 						float rotationX, float rotationY, float rotationZ,
 						boolean topFaceXFlip,
 						Map<String, Face> faces, Cloth cloth,
-						Feature feature, String boneName,
+						Feature feature, boolean effectCube, String boneName,
 						float bonePivotX, float bonePivotY,
 						float bonePivotZ, List<BoneLink> boneChain) {
 	}

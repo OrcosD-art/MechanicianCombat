@@ -56,10 +56,14 @@ public final class KineticSwordFirstPersonRenderer
 		KineticSwordFirstPersonState.update(snapshot);
 		ItemStack stack = new ItemStack(item);
 		instance.currentItemStack = stack;
-		if (!snapshot.animation().equals(lastAnimation)
-				|| snapshot.revision() != lastRevision) {
-			boolean blendRecovery = !snapshot.animation()
-					.equals(lastAnimation)
+		boolean animationChanged = !snapshot.animation().equals(lastAnimation);
+		boolean actionClip = snapshot.animation().startsWith("GS_ATK_")
+				|| snapshot.animation().startsWith("chain_")
+				|| "jump".equals(snapshot.animation())
+				|| "GS_run_jump".equals(snapshot.animation());
+		if (animationChanged
+				|| (actionClip && snapshot.revision() != lastRevision)) {
+			boolean blendRecovery = animationChanged
 					&& snapshot.animation().endsWith("_back-idle");
 			lastAnimation = snapshot.animation();
 			lastRevision = snapshot.revision();

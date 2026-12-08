@@ -1,0 +1,26 @@
+{
+  "format_version": "1.8.0",
+  "animations": {
+    "sway": {
+      "loop": true,
+      "bones": {
+        "back": {
+          "rotation": {
+            "vector": [
+              "query.fortress_back_pitch",
+              "query.fortress_back_comp_y",
+              "query.fortress_back_roll"
+            ]
+          },
+          "position": {
+            "vector": [
+              0,
+              "query.fortress_back_sag",
+              0
+            ]
+          }
+        }
+      }
+    }
+  }
+}

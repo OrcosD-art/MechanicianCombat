@@ -67,13 +67,8 @@ public final class CombatBackpackHud {
 		int charges = CombatBackpackClientState.charges(id);
 		int remaining = CombatBackpackClientState.remainingTicks(id);
 		if (launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
-			if (missilePhase != CombatBackpackStatusPayload.MISSILE_NONE) {
-				renderSlot(context, new TextLines("推进导弹舱",
-						missilePhase == CombatBackpackStatusPayload.MISSILE_AIM
-								? "状态：标记中"
-								: "冷却：" + Math.max(1,
-										(remaining + 19) / 20) + "秒"));
-			}
+			// Thruster HUD is rendered exclusively by JumpEnergyHud (推进器gui.ase)
+			// as a pure energy gauge with no text readout.
 			return;
 		}
 		if (launcherType == BackpackUpgradeData.LauncherType.SUMMON_ANTENNA) {

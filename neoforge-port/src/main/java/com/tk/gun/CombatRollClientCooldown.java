@@ -17,6 +17,22 @@ public final class CombatRollClientCooldown {
 		}
 	}
 
+	/**
+	 * True only when Combat Roll is installed and the player currently holds at
+	 * least one roll charge (so pressing Alt during focus cannot leak a movement
+	 * input frame while Combat Roll is on cooldown).
+	 */
+	public static boolean hasAvailableRollCharge(PlayerEntity player) {
+		if (!CombatRollHook.isInstalled()
+				|| !(player instanceof RollingEntity rolling)) {
+			return false;
+		}
+		if (rolling.getRollManager() instanceof CombatRollCooldownAccess access) {
+			return access.mechaniciancombat$availableRolls() > 0;
+		}
+		return true;
+	}
+
 	private CombatRollClientCooldown() {
 	}
 }

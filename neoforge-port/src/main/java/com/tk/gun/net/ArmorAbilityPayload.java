@@ -5,11 +5,12 @@ import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.packet.CustomPayload;
 
-/** Server-authoritative armor module charges and cooldowns for the right HUD. */
+/** Server-authoritative armor module charges, cooldowns, and boot thruster slow-fall state. */
 public record ArmorAbilityPayload(
 		boolean shieldInstalled,
 		boolean totemInstalled,
 		boolean soulChainInstalled,
+		boolean bootSlowFallActive,
 		int shieldCharges,
 		int shieldRechargeKills,
 		int shieldRechargeWindowTicks,
@@ -24,6 +25,7 @@ public record ArmorAbilityPayload(
 						buf.writeBoolean(value.shieldInstalled());
 						buf.writeBoolean(value.totemInstalled());
 						buf.writeBoolean(value.soulChainInstalled());
+						buf.writeBoolean(value.bootSlowFallActive());
 						buf.writeVarInt(Math.max(0, value.shieldCharges()));
 						buf.writeVarInt(Math.max(0, value.shieldRechargeKills()));
 						buf.writeVarInt(Math.max(0,
@@ -32,6 +34,7 @@ public record ArmorAbilityPayload(
 						buf.writeVarInt(Math.max(0, value.totemCooldownTicks()));
 					},
 					buf -> new ArmorAbilityPayload(
+							buf.readBoolean(),
 							buf.readBoolean(),
 							buf.readBoolean(),
 							buf.readBoolean(),

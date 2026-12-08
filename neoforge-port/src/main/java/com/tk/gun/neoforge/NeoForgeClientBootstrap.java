@@ -177,6 +177,9 @@ public final class NeoForgeClientBootstrap {
 				com.tk.gun.TkGunParticles.MORTAR_AIRBURST,
 				com.tk.gun.client.EnergyParticle.MortarAirburstFactory::new);
 		NeoParticleRegistration.spriteSet(event,
+				com.tk.gun.TkGunParticles.KINETIC_SWORD_EX3_DUST_PILLAR,
+				com.tk.gun.client.KineticSwordDustPillarParticle.Factory::new);
+		NeoParticleRegistration.spriteSet(event,
 				com.tk.gun.TkGunParticles.SHELL_BOOST,
 				com.tk.gun.client.ShellBoostParticle.Factory::new);
 		NeoParticleRegistration.spriteSet(event,
@@ -200,6 +203,9 @@ public final class NeoForgeClientBootstrap {
 		NeoParticleRegistration.spriteSet(event,
 				com.tk.gun.TkGunParticles.SLASH_HIT_3,
 				com.tk.gun.client.EnergyParticle.SlashHitFactory::new);
+		NeoParticleRegistration.spriteSet(event,
+				com.tk.gun.TkGunParticles.KILL_SPARK,
+				com.tk.gun.client.EnergyParticle.KillSparkFactory::new);
 		NeoParticleRegistration.spriteSet(event,
 				com.tk.gun.TkGunParticles.ROSE_QUARTZ_IMPACT,
 				com.tk.gun.client.EnergyParticle.RoseQuartzImpactFactory::new);
@@ -271,6 +277,10 @@ public final class NeoForgeClientBootstrap {
 					.mechaniciancombat$addFeature(
 							new NeoMechanicianArmorRenderLayer(
 									(FeatureRendererContext) renderer));
+			((PlayerEntityRendererLayerAccessor) renderer)
+					.mechaniciancombat$addFeature(
+							new com.tk.gun.client.FortressBackFeatureRenderer(
+									(FeatureRendererContext) renderer));
 		}
 	}
 
@@ -285,6 +295,12 @@ public final class NeoForgeClientBootstrap {
 	private static void renderGui(RenderGuiEvent.Post event) {
 		for (HudRenderCallback.HudRender listener : HudRenderCallback.EVENT.listeners()) {
 			listener.onHudRender(event.getGuiGraphics(), event.getPartialTick());
+		}
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client.currentScreen == null) {
+			com.tk.gun.client.HelmetScreenCoverAnimation.render(
+					event.getGuiGraphics(),
+					event.getPartialTick().getTickDelta(false));
 		}
 	}
 
