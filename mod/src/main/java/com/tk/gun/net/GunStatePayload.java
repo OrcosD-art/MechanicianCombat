@@ -24,7 +24,8 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 							  boolean thunderHammerExHolding,
 							  boolean thunderHammerExAttack,
 							  boolean thunderHammerExReturning,
-							  int thunderHammerExStage)
+							  int thunderHammerExStage,
+							  boolean heavyGunActive)
 		implements CustomPayload {
 	public static final CustomPayload.Id<GunStatePayload> ID =
 			new CustomPayload.Id<>(TkGun.id("state"));
@@ -49,6 +50,7 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 	private static final int FLAG_THUNDER_HAMMER_EX_ATTACK = 1 << 19;
 	private static final int FLAG_THUNDER_HAMMER_EX_RETURNING = 1 << 20;
 	private static final int FLAG_KINETIC_SWORD_EX_HIT = 1 << 21;
+	private static final int FLAG_HEAVY_GUN_ACTIVE = 1 << 22;
 
 	public static final PacketCodec<RegistryByteBuf, GunStatePayload> CODEC = PacketCodec.of(
 			(value, buf) -> {
@@ -73,6 +75,7 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 				if (value.thunderHammerExHolding()) flags |= FLAG_THUNDER_HAMMER_EX_HOLDING;
 				if (value.thunderHammerExAttack()) flags |= FLAG_THUNDER_HAMMER_EX_ATTACK;
 				if (value.thunderHammerExReturning()) flags |= FLAG_THUNDER_HAMMER_EX_RETURNING;
+				if (value.heavyGunActive()) flags |= FLAG_HEAVY_GUN_ACTIVE;
 
 				buf.writeVarInt(value.playerId());
 				buf.writeByte(value.state());
@@ -138,7 +141,8 @@ public record GunStatePayload(int playerId, byte state, int ticks, int heat, int
 						(flags & FLAG_THUNDER_HAMMER_EX_HOLDING) != 0,
 						(flags & FLAG_THUNDER_HAMMER_EX_ATTACK) != 0,
 						(flags & FLAG_THUNDER_HAMMER_EX_RETURNING) != 0,
-						thunderHammerExStage);
+						thunderHammerExStage,
+						(flags & FLAG_HEAVY_GUN_ACTIVE) != 0);
 			});
 
 	@Override

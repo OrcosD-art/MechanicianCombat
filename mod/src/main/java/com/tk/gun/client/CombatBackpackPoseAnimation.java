@@ -41,18 +41,23 @@ public final class CombatBackpackPoseAnimation {
 
 	public static String clipName(CombatBackpackAnimation.Phase phase,
 			boolean jumpThruster) {
-		if (jumpThruster && (phase == CombatBackpackAnimation.Phase.CD
-				|| phase == CombatBackpackAnimation.Phase.READY)) {
-			return "jump_cooldown";
+		if (jumpThruster) {
+			return switch (phase) {
+				case READY_TO_FLY, FLYING -> "jump_fly";
+				case CLOSE, CD, READY -> "jump_cd";
+				case MAINTENANCE -> "Maintenance";
+				case MISSILE_AIM -> "misslie_aim";
+				case MISSILE_CD -> "misslie_CD";
+				default -> "jump_cd";
+			};
 		}
 		return switch (phase) {
 			case AIM -> "aim";
 			case CD -> "CD";
 			case READY -> "ready";
 			case MAINTENANCE -> "Maintenance";
-			case READY_TO_FLY -> "ready_to_fly";
-			case FLYING -> "flying";
-			case CLOSE -> "close";
+			case READY_TO_FLY, FLYING -> "jump_fly";
+			case CLOSE -> "jump_cd";
 			case MISSILE_AIM -> "misslie_aim";
 			case MISSILE_CD -> "misslie_CD";
 			// The replacement War Banner backpack is a static model with no
@@ -65,13 +70,6 @@ public final class CombatBackpackPoseAnimation {
 	public static void apply(GeoBone bone, CombatBackpackAnimation.Phase phase,
 			double seconds) {
 		apply(bone, phase, seconds, false);
-	}
-
-	private static boolean usesPreNegatedSigns(String clipName) {
-		return "ready_to_fly".equals(clipName)
-				|| "flying".equals(clipName)
-				|| "close".equals(clipName)
-				|| "jump_cooldown".equals(clipName);
 	}
 
 	public static void apply(GeoBone bone, CombatBackpackAnimation.Phase phase,
@@ -101,20 +99,19 @@ public final class CombatBackpackPoseAnimation {
 		Vec3 rotation = sample(channels.rotation(), seconds);
 		Vec3 position = sample(channels.position(), seconds);
 		Vec3 scale = sample(channels.scale(), seconds);
-		// Blockbench-exported clips (ready, CD, aim, Maintenance) store raw
-		// Bedrock signs whose X/Y rotations and X translations must be negated
-		// to match GeckoLib's bone space; jump clips were pre-negated on export.
-		float xySign = usesPreNegatedSigns(name) ? 1.0F : -1.0F;
+		// Standard Bedrock/GeckoLib convention across all backpack clips:
+		// negate X/Y rotation into GeckoLib radians (keep Z); keep position X
+		// un-negated because RenderUtil.translateMatrixToBone applies -posX/16.
 		if (rotation != null) {
 			float baseX = initial == null ? 0.0F : initial.getRotX();
 			float baseY = initial == null ? 0.0F : initial.getRotY();
 			float baseZ = initial == null ? 0.0F : initial.getRotZ();
-			bone.setRotX(baseX + xySign * (float) Math.toRadians(rotation.x()));
-			bone.setRotY(baseY + xySign * (float) Math.toRadians(rotation.y()));
+			bone.setRotX(baseX - (float) Math.toRadians(rotation.x()));
+			bone.setRotY(baseY - (float) Math.toRadians(rotation.y()));
 			bone.setRotZ(baseZ + (float) Math.toRadians(rotation.z()));
 		}
 		if (position != null) {
-			bone.setPosX(xySign * position.x());
+			bone.setPosX(position.x());
 			bone.setPosY(position.y());
 			bone.setPosZ(position.z());
 		}
@@ -150,8 +147,8 @@ public final class CombatBackpackPoseAnimation {
 			float baseX = initial == null ? 0.0F : initial.getRotX();
 			float baseY = initial == null ? 0.0F : initial.getRotY();
 			float baseZ = initial == null ? 0.0F : initial.getRotZ();
-			bone.setRotX(baseX + (float) Math.toRadians(rotation.x()));
-			bone.setRotY(baseY + (float) Math.toRadians(rotation.y()));
+			bone.setRotX(baseX - (float) Math.toRadians(rotation.x()));
+			bone.setRotY(baseY - (float) Math.toRadians(rotation.y()));
 			bone.setRotZ(baseZ + (float) Math.toRadians(rotation.z()));
 		}
 		if (position != null) {

@@ -24,11 +24,15 @@ import java.util.List;
  * Renders the curved mortar trajectory ribbon and looping lock-on landing marker.
  *
  * <ul>
- *   <li>Visor occluded (helmet closed): renders the full ballistic arc, the
- *       6-frame looping {@code lock-on} landing target ring, and the landing arrow.</li>
- *   <li>Visor open (helmet unoccluded): renders only the ascending front segment
- *       from the muzzle up to the apex, fading transparently as it approaches the
- *       apex, with no landing marker.</li>
+ *   <li>Instead of drawing the entire sky-high parabola, both the launch side
+ *       and (when visor-occluded) the landing side stay visible up to roughly
+ *       10 blocks above their respective endpoints and fade smoothly to
+ *       transparent above that height.</li>
+ *   <li>Visor occluded (helmet closed): renders both launch and landing ribbon
+ *       segments, the 6-frame looping {@code lock-on} landing target ring, and
+ *       the landing arrow.</li>
+ *   <li>Visor open (helmet unoccluded): renders only the ascending launch
+ *       segment with no landing marker.</li>
  * </ul>
  */
 public final class MortarTrajectoryRenderer {
@@ -46,6 +50,10 @@ public final class MortarTrajectoryRenderer {
 	private static final int TARGET_FRAME_COUNT = 6;
 	private static final int TARGET_FRAME_TICKS = 2;
 	private static final float UNOCCLUDED_FADE_START = 0.45F;
+	/** Height above launch/landing where trajectory ribbon starts fading out. */
+	private static final double ENDPOINT_FADE_START_HEIGHT = 10.0D;
+	/** Height above launch/landing where trajectory ribbon becomes fully transparent. */
+	private static final double ENDPOINT_FADE_END_HEIGHT = 14.0D;
 	private static final double SHELL_FADE_INNER_RADIUS = 2.0D;
 	private static final double SHELL_FADE_OUTER_RADIUS = 5.0D;
 	private static final double ORIGIN_SMOOTH_RATE = 32.0D;
@@ -261,6 +269,43 @@ public final class MortarTrajectoryRenderer {
 		return MathHelper.clamp(1.0F - fade, 0.0F, 1.0F);
 	}
 
+	private static float heightFadeFactor(double heightAboveAnchor) {
+		if (heightAboveAnchor <= ENDPOINT_FADE_START_HEIGHT) {
+			return 1.0F;
+		}
+		if (heightAboveAnchor >= ENDPOINT_FADE_END_HEIGHT) {
+			return 0.0F;
+		}
+		return (float) ((ENDPOINT_FADE_END_HEIGHT - heightAboveAnchor)
+				/ (ENDPOINT_FADE_END_HEIGHT - ENDPOINT_FADE_START_HEIGHT));
+	}
+
+	private static float vertexEndpointAlpha(int vertexIndex,
+											 List<Vec3d> points,
+											 int apexIndex,
+											 double originY,
+											 double endY,
+											 boolean fullArc,
+											 boolean smoothLowApexCliff,
+											 float unoccludedProgress) {
+		Vec3d point = points.get(vertexIndex);
+		if (vertexIndex <= apexIndex) {
+			float alpha = heightFadeFactor(point.y - originY);
+			if (!fullArc) {
+				alpha = Math.min(alpha, unoccludedAlphaFactor(unoccludedProgress));
+			} else if (smoothLowApexCliff) {
+				float apexTaper = MathHelper.clamp(
+						(apexIndex - vertexIndex) / 4.0F, 0.0F, 1.0F);
+				alpha = Math.min(alpha, apexTaper);
+			}
+			return alpha;
+		}
+		if (!fullArc) {
+			return 0.0F;
+		}
+		return heightFadeFactor(point.y - endY);
+	}
+
 	private static void drawTrajectoryRibbon(Matrix4f matrix,
 											 VertexConsumerProvider consumers,
 											 List<Vec3d> points,
@@ -269,13 +314,20 @@ public final class MortarTrajectoryRenderer {
 											 List<Vec3d> flyingShells) {
 		RenderLayer layer = RenderLayer.getEntityTranslucent(TRAJECTORY_TEXTURE);
 		VertexConsumer buffer = consumers.getBuffer(layer);
-		int endIndex = fullArc ? points.size() - 1 : findApexIndex(points);
-		double totalArcDist = 0.0D;
+		int apexIndex = findApexIndex(points);
+		int endIndex = fullArc ? points.size() - 1 : apexIndex;
+		double originY = points.get(0).y;
+		double endY = points.get(points.size() - 1).y;
+		double apexY = points.get(apexIndex).y;
+		boolean smoothLowApexCliff = fullArc
+				&& (apexY - originY) < ENDPOINT_FADE_END_HEIGHT
+				&& (apexY - endY) > ENDPOINT_FADE_END_HEIGHT;
+		double totalAscentDist = 0.0D;
 		if (!fullArc) {
-			for (int i = 0; i < endIndex; i++) {
-				totalArcDist += points.get(i).distanceTo(points.get(i + 1));
+			for (int i = 0; i < apexIndex; i++) {
+				totalAscentDist += points.get(i).distanceTo(points.get(i + 1));
 			}
-			totalArcDist = Math.max(1.0E-3D, totalArcDist);
+			totalAscentDist = Math.max(1.0E-3D, totalAscentDist);
 		}
 		float scroll = -(float) ((System.nanoTime() % 1_000_000_000L) / 1.0E9D);
 		float distanceAccum = 0.0F;
@@ -301,8 +353,12 @@ public final class MortarTrajectoryRenderer {
 			float dist1 = distanceAccum;
 			float v1 = dist1 * 0.5F + scroll;
 
-			float f0 = fullArc ? 1.0F : unoccludedAlphaFactor((float) (dist0 / totalArcDist));
-			float f1 = fullArc ? 1.0F : unoccludedAlphaFactor((float) (dist1 / totalArcDist));
+			float prog0 = fullArc ? 0.0F : (float) (dist0 / totalAscentDist);
+			float prog1 = fullArc ? 0.0F : (float) (dist1 / totalAscentDist);
+			float f0 = vertexEndpointAlpha(i, points, apexIndex, originY, endY,
+					fullArc, smoothLowApexCliff, prog0);
+			float f1 = vertexEndpointAlpha(i + 1, points, apexIndex, originY, endY,
+					fullArc, smoothLowApexCliff, prog1);
 			f0 *= shellProximityFade(a, flyingShells);
 			f1 *= shellProximityFade(b, flyingShells);
 			int alpha0 = Math.round(220.0F * f0);

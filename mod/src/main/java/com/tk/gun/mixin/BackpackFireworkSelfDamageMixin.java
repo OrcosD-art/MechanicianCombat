@@ -42,6 +42,14 @@ public abstract class BackpackFireworkSelfDamageMixin {
 						target, rocket.getOwner())) {
 			return false;
 		}
-		return target.damage(source, amount);
+		boolean damaged = target.damage(source, amount);
+		if (damaged
+				&& BackpackFireworkData.preventsSelfDamage(rocket.getStack())
+				&& rocket.getOwner() instanceof net.minecraft.server.network.ServerPlayerEntity owner) {
+			com.tk.gun.TkGunServer.sendHitConfirmation(owner, true,
+					net.minecraft.sound.SoundEvents.ITEM_TRIDENT_HIT.getId(),
+					1.0F, 2.0F);
+		}
+		return damaged;
 	}
 }

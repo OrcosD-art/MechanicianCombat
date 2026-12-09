@@ -48,6 +48,8 @@ public final class ArmorIntegratedHud {
 	private static final int[] FOOD_ROW_HEIGHT = {9, 9};
 	private static final int OFFHAND_SLOT_X = 208;
 	private static final int OFFHAND_SLOT_Y = 337;
+	private static final int BACKPACK_SLOT_X = 410;
+	private static final int BACKPACK_SLOT_Y = 337;
 	private static ClientWorld healthAnimationWorld;
 	private static int healthAnimationPlayerId = -1;
 	private static int lastHealthValue;
@@ -108,11 +110,19 @@ public final class ArmorIntegratedHud {
 		boolean expanded = ArmorUpgradeData.helmetExpanded(chest);
 		long startedAt = ArmorUpgradeData.helmetTransitionStarted(chest);
 		int duration = ArmorUpgradeData.helmetTransitionDuration(chest);
-		if (duration > 0 && startedAt > 0L
-				&& now < startedAt + duration) {
-			// Switch to the destination HUD as the authored helmet transition
-			// begins. The screen transition covers the switch in both directions.
-			return false;
+		if (duration > 0 && startedAt > 0L) {
+			MinecraftClient client = MinecraftClient.getInstance();
+			float tickDelta = client != null
+					? client.getRenderTickCounter().getTickDelta(false) : 0.0F;
+			float elapsed = (now + tickDelta) - startedAt;
+			if (elapsed < duration) {
+				float progress = Math.max(0.0F, elapsed / duration);
+				// Swap HUD strictly at the 100%-opaque frame (frame 11) in both
+				// forward (closing) and reverse (opening) playback.
+				return expanded
+						? progress >= HelmetScreenCoverAnimation.CLOSE_HUD_SWITCH_PROGRESS
+						: progress < HelmetScreenCoverAnimation.OPEN_HUD_SWITCH_PROGRESS;
+			}
 		}
 		return expanded;
 	}
@@ -141,6 +151,7 @@ public final class ArmorIntegratedHud {
 			drawSelectedSlot(context, player);
 			drawHotbarItems(context, client, player);
 			drawOffhandItem(context, client, player);
+			drawBackpackSlotItem(context, client, player);
 			if (survival) {
 				drawHealth(context, player);
 				drawFood(context, player);
@@ -153,6 +164,11 @@ public final class ArmorIntegratedHud {
 
 	private static void drawSelectedSlot(DrawContext context,
 			ClientPlayerEntity player) {
+		if (TkGun.isHeavyGunActive(player)) {
+			context.drawGuiTexture(HOTBAR_SELECTION,
+					OFFHAND_SLOT_X - 1, 336, 24, 23);
+			return;
+		}
 		int selected = player.getInventory().selectedSlot;
 		context.drawGuiTexture(HOTBAR_SELECTION,
 				228 + selected * 20, 336, 24, 23);
@@ -169,23 +185,32 @@ public final class ArmorIntegratedHud {
 		}
 	}
 
+	/** Left gold slot displays the real offhand slot (including heavy cannons). */
 	private static void drawOffhandItem(DrawContext context,
 			MinecraftClient client, ClientPlayerEntity player) {
-		ItemStack stack;
-		boolean battleBanner = false;
-		if (BackpackLauncherRules.hasActiveLauncher(player)) {
-			battleBanner =
-					BackpackLauncherRules.isBattleBannerInstalled(player);
-			stack = BackpackAmmoData.stored(player);
-		} else {
-			stack = player.getOffHandStack();
-		}
+		ItemStack stack = player.getOffHandStack();
 		if (stack.isEmpty()) {
 			return;
 		}
 		int x = OFFHAND_SLOT_X + 3;
 		int y = OFFHAND_SLOT_Y + 3;
-		if (battleBanner) {
+		context.drawItem(stack, x, y);
+		context.drawItemInSlot(client.textRenderer, stack, x, y);
+	}
+
+	/** Right gold slot displays the combat backpack launcher ammo / banner icon. */
+	private static void drawBackpackSlotItem(DrawContext context,
+			MinecraftClient client, ClientPlayerEntity player) {
+		if (!BackpackLauncherRules.hasActiveLauncher(player)) {
+			return;
+		}
+		ItemStack stack = BackpackAmmoData.stored(player);
+		if (stack.isEmpty()) {
+			return;
+		}
+		int x = BACKPACK_SLOT_X + 3;
+		int y = BACKPACK_SLOT_Y + 3;
+		if (BackpackLauncherRules.isBattleBannerInstalled(player)) {
 			OffhandStorageHud.drawItemWithoutCooldown(
 					context, client, stack, x, y);
 		} else {

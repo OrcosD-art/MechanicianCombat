@@ -14,7 +14,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Hides only the stored offhand stack while retaining the main-hand item render. */
+/**
+ * Hides vanilla held items while the GeckoLib weapon rig owns the pose, and
+ * hides stowed offhand heavy cannons (leaving shields/torches visible).
+ */
 @Mixin(HeldItemFeatureRenderer.class)
 public abstract class OffhandStorageThirdPersonMixin {
 	@Inject(method = "method_17162", at = @At("HEAD"), cancellable = true)
@@ -33,7 +36,10 @@ public abstract class OffhandStorageThirdPersonMixin {
 					target = "Lnet/minecraft/class_1309;method_6079()Lnet/minecraft/class_1799;"))
 	private ItemStack mechaniciancombat$hideStoredOffhandThirdPerson(LivingEntity entity) {
 		ItemStack offhand = entity.getStackInHand(net.minecraft.util.Hand.OFF_HAND);
-		return BackpackLauncherRules.hasActiveLauncher(entity)
-				? ItemStack.EMPTY : offhand;
+		if (TkGun.isHeavyCannon(offhand)
+				|| BackpackLauncherRules.isVirtualBattleBanner(offhand)) {
+			return ItemStack.EMPTY;
+		}
+		return offhand;
 	}
 }

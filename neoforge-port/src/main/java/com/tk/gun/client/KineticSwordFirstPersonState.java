@@ -42,10 +42,19 @@ public final class KineticSwordFirstPersonState {
 
 		long revision = gun == null ? 0L : gun.shotSeq;
 		String name;
+		boolean movingInput = player.isOnGround()
+				&& (TkGunClient.hasMovementInput(id) || TkGunClient.isMoving(id));
+		boolean earlyExitMelee = gun != null && gun.state == TkGun.State.MELEE
+				&& gun.meleeReturning && movingInput
+				&& gun.total > 0 && gun.total - gun.elapsed <= 2;
+		boolean earlyExitLanding = gun != null && gun.state == TkGun.State.IDLE
+				&& movingInput
+				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
+				&& gun.kineticSwordLandingIdleUntil - TkGunClient.ticks() <= 2;
 		if (gun != null && gun.state == TkGun.State.SKILL_JUMP) {
 			name = GunClientState.kineticSwordJumpAnimation(
 					id, gun.kineticSwordRunJump);
-		} else if (gun != null && gun.state == TkGun.State.MELEE) {
+		} else if (gun != null && gun.state == TkGun.State.MELEE && !earlyExitMelee) {
 			int step = Math.max(1, Math.min(6, gun.shotIndex));
 			name = gun.meleeReturning
 					? TkGun.kineticSwordBackIdleAnimation(
@@ -56,7 +65,8 @@ public final class KineticSwordFirstPersonState {
 							: "GS_ATK_" + step;
 		} else if (gun != null && gun.state == TkGun.State.IDLE
 				&& player.isOnGround()
-				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil) {
+				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
+				&& !earlyExitLanding) {
 			name = gun.kineticSwordLandingFromRunJump
 					? "run_fall_back-idle" : "fall_back-idle";
 		} else if (!player.isOnGround()) {

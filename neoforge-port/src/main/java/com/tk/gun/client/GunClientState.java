@@ -697,9 +697,28 @@ public final class GunClientState {
 	 * {@link TkGun#AIM_TICKS_SLIDE} 是同一套数。所有部署都使用 Focus_ready
 	 * 的 1 秒时间轴，并按状态时长缩放。
 	 */
+	/**
+	 * True when a player in melee SKILL_JUMP currently has the jump backpack
+	 * thruster actively firing (synced via CombatBackpackStatusPayload PHASE_FLYING).
+	 */
+	public static boolean isMeleeJumpThrusterActive(int entityId) {
+		Entry entry = ENTRIES.get(entityId);
+		return entry != null
+				&& entry.state == TkGun.State.SKILL_JUMP
+				&& CombatBackpackClientState.launcherType(entityId)
+						== com.tk.gun.item.BackpackUpgradeData.LauncherType.JUMP_THRUSTER
+				&& CombatBackpackClientState.statusPhase(entityId)
+						== com.tk.gun.net.CombatBackpackStatusPayload.PHASE_FLYING;
+	}
+
 	/** The authored jump clip covers ascent; fall covers the descent. */
 	public static String skillJumpAnimation(int entityId) {
 		Entry entry = ENTRIES.get(entityId);
+		if (isMeleeJumpThrusterActive(entityId)) {
+			// Boosted jump thruster switches immediately into falling glide pose;
+			// normal jump thruster stays in ascending jump pose while climbing.
+			return entry.kineticSwordRunJump ? "fall" : "jump";
+		}
 		// During the first 2 ticks after SKILL_JUMP starts, the upward velocity
 		// packet may still be in flight; never flash a falling pose on launch.
 		if (entry != null && entry.state == TkGun.State.SKILL_JUMP

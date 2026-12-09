@@ -15,6 +15,8 @@ public final class ThunderHammerFirstPersonState {
 	private static int runTransitionUntil = -1;
 	private static int runBackIdleUntil = -1;
 	private static boolean wasRunning;
+	private static int runStartTick = -1;
+	private static int runBackIdleCooldownUntil = -1;
 	private static int gallopEnterUntil = -1;
 	private static int gallopExitUntil = -1;
 	private static boolean wasGalloping;
@@ -50,7 +52,17 @@ public final class ThunderHammerFirstPersonState {
 		}
 		long revision = gun == null ? 0L : gun.shotSeq;
 		String name;
-		if (gun != null && gun.state == TkGun.State.MELEE) {
+		boolean movingInput = player.isOnGround()
+				&& (TkGunClient.hasMovementInput(id) || TkGunClient.isMoving(id));
+		boolean earlyExitMelee = gun != null && gun.state == TkGun.State.MELEE
+				&& (gun.meleeReturning || gun.thunderHammerExReturning)
+				&& movingInput
+				&& gun.total > 0 && gun.total - gun.elapsed <= 2;
+		boolean earlyExitLanding = gun != null && gun.state == TkGun.State.IDLE
+				&& movingInput
+				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
+				&& gun.kineticSwordLandingIdleUntil - TkGunClient.ticks() <= 2;
+		if (gun != null && gun.state == TkGun.State.MELEE && !earlyExitMelee) {
 			int step = Math.max(1, Math.min(4, gun.shotIndex));
 			if (gun.thunderHammerExReturning) {
 				name = gun.thunderHammerExStage <= 2
@@ -67,46 +79,53 @@ public final class ThunderHammerFirstPersonState {
 						: "GH_ATK_" + step;
 			}
 		} else if (gun != null && gun.state == TkGun.State.SKILL_JUMP) {
-			resetRunBridges();
-			name = GunClientState.kineticSwordJumpAnimation(
+			resetRunBridges(gun.kineticSwordRunJump);
+			name = GunClientState.thunderHammerJumpAnimation(
 					id, gun.kineticSwordRunJump);
 		} else if (gun != null && gun.state == TkGun.State.IDLE
-				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil) {
-			resetRunBridges();
+				&& player.isOnGround()
+				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
+				&& !earlyExitLanding) {
+			resetRunBridges(gun.kineticSwordLandingFromRunJump);
 			name = "fall_back-idle";
 		} else if (!player.isOnGround()) {
-			resetRunBridges();
 			boolean running = player.isSprinting()
+					|| GunClientState.dashing(id)
 					|| TkGunClient.hasMovementInput(id);
+			resetRunBridges(running);
 			name = player.getVelocity().y > 0.01D
 					? running ? "GS_run_jump" : "jump"
 					: running ? "GS_run_fall" : "fall";
 		} else {
 			String walk = TkGunClient.walkAnimation(id);
-			boolean moving = TkGunClient.isMoving(id)
-					|| TkGunClient.hasMovementInput(id);
+			boolean hasInput = TkGunClient.hasMovementInput(id);
+			boolean moving = TkGunClient.isMoving(id) || hasInput;
 			boolean sprintInput = player.isSprinting();
 			MinecraftClient client = MinecraftClient.getInstance();
-			if (player == client.player) {
+			boolean localPlayer = player == client.player;
+			if (localPlayer) {
 				sprintInput = sprintInput
 						|| client.options.sprintKey.isPressed();
 			}
-			boolean running = moving && (sprintInput
-					|| "run".equals(walk)
-					|| player.getVelocity().horizontalLength() >= 0.25D);
+			double runThreshold = wasRunning ? 0.18D : 0.25D;
+			boolean running = (!localPlayer || hasInput) && moving
+					&& (sprintInput
+							|| "run".equals(walk)
+							|| player.getVelocity().horizontalLength() >= runThreshold);
 			boolean wasRunningBefore = wasRunning;
 			boolean gallopWanted = !player.isSneaking()
 					&& !running
 					&& GunClientState.dashing(id);
+			int nowTicks = TkGunClient.ticks();
 			if (gallopWanted && !wasGalloping) {
-				gallopEnterUntil = TkGunClient.ticks()
+				gallopEnterUntil = nowTicks
 						+ (wasRunningBefore
 								? GALLOP_RUN_TICKS
 								: GALLOP_ENTRY_TICKS);
 				gallopFromRun = wasRunningBefore;
 				gallopExitUntil = -1;
 			} else if (!gallopWanted && wasGalloping) {
-				gallopExitUntil = TkGunClient.ticks()
+				gallopExitUntil = nowTicks
 						+ (running ? GALLOP_RUN_TICKS
 								: GALLOP_EXIT_TICKS);
 				gallopToRun = running;
@@ -114,10 +133,19 @@ public final class ThunderHammerFirstPersonState {
 			}
 			wasGalloping = gallopWanted;
 			if (running && !wasRunning) {
-				runTransitionUntil = TkGunClient.ticks() + RUN_ENTRY_TICKS;
+				runStartTick = nowTicks;
+				runBackIdleUntil = -1;
+				runTransitionUntil = nowTicks + RUN_ENTRY_TICKS;
 			}
 			if (!running && wasRunning) {
-				runBackIdleUntil = TkGunClient.ticks() + 6;
+				runTransitionUntil = -1;
+				if (runStartTick >= 0
+						&& nowTicks - runStartTick >= 3
+						&& nowTicks >= runBackIdleCooldownUntil) {
+					runBackIdleUntil = nowTicks + 6;
+					runBackIdleCooldownUntil = nowTicks + 8;
+				}
+				runStartTick = -1;
 			}
 			wasRunning = running;
 			if (gallopWanted) {
@@ -132,7 +160,8 @@ public final class ThunderHammerFirstPersonState {
 						? "idle-gallop_to_run"
 						: TkGunClient.ticks() < runTransitionUntil
 								? "idle_to_run" : "GS_run";
-			} else if (walk != null && walk.startsWith("walk_")) {
+			} else if ((!localPlayer || hasInput)
+					&& walk != null && walk.startsWith("walk_")) {
 				name = "GS_" + walk;
 			} else if (TkGunClient.ticks() < gallopExitUntil
 					&& !gallopToRun) {
@@ -182,14 +211,20 @@ public final class ThunderHammerFirstPersonState {
 	}
 
 	private static void resetRunBridges() {
+		resetRunBridges(false);
+	}
+
+	private static void resetRunBridges(boolean keepSprintPose) {
 		runTransitionUntil = -1;
 		runBackIdleUntil = -1;
-		wasRunning = false;
+		wasRunning = keepSprintPose;
 		gallopEnterUntil = -1;
 		gallopExitUntil = -1;
 		wasGalloping = false;
 		gallopFromRun = false;
 		gallopToRun = false;
+		runStartTick = keepSprintPose ? TkGunClient.ticks() - 3 : -1;
+		runBackIdleCooldownUntil = -1;
 	}
 
 	private ThunderHammerFirstPersonState() {

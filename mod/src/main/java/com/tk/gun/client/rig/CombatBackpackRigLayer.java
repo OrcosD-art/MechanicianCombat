@@ -12,23 +12,18 @@ import net.minecraft.item.ItemStack;
 import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.renderer.layer.GeoRenderLayer;
 
-import java.util.HashMap;
-import java.util.Map;
-
-/** Draws the backpack on the chest bone of the custom Mechanic player rig. */
+/** Draws the unified waist-relative backpack on the {@code chest} bone of the custom player rig. */
 public final class CombatBackpackRigLayer extends GeoRenderLayer<BowgunRig> {
-	private static final Map<Integer, ItemStack> LAST_EQUIPPED = new HashMap<>();
-
 	public CombatBackpackRigLayer(BowgunRigRenderer renderer) {
 		super(renderer);
 	}
 
 	public static void clearCachedStack(int entityId) {
-		LAST_EQUIPPED.remove(entityId);
+		// Stateless: equipped stack is queried directly each frame.
 	}
 
 	public static void clearAllCachedStacks() {
-		LAST_EQUIPPED.clear();
+		// Stateless: equipped stack is queried directly each frame.
 	}
 
 	@Override
@@ -43,19 +38,15 @@ public final class CombatBackpackRigLayer extends GeoRenderLayer<BowgunRig> {
 			return;
 		}
 		ItemStack stack = CombatBackpackItem.equippedStack(player);
-		if (!stack.isEmpty()) {
-			LAST_EQUIPPED.put(player.getId(), stack.copy());
-		} else {
-			stack = LAST_EQUIPPED.getOrDefault(player.getId(), ItemStack.EMPTY);
-		}
 		if (stack.isEmpty()) {
 			return;
 		}
 		matrices.push();
 		try {
-			// Final holding-state attachment offset.
-			matrices.translate(0.0D, 0.68D, 0.0D);
-			CombatBackpackGeoRenderer.getRig(
+			// GeckoLib translates away from the chest bone's (0,12,0) pivot before
+			// invoking renderForBone; shift back up 12 px to align with waist y=12.
+			matrices.translate(0.0D, 12.0D / 16.0D, 0.0D);
+			CombatBackpackGeoRenderer.get(
 					CombatBackpackGeoRenderer.usesBannerBackpack(stack)).renderAttached(
 					stack, player, matrices, consumers, light, tickDelta);
 		} finally {

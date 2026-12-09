@@ -23,8 +23,14 @@ public final class GunAmmoData {
 	private static final String MAG_VERSION = "mechaniciancombat_mag_version";
 
 	public static ItemStack heldGun(PlayerEntity player) {
+		if (player == null) {
+			return ItemStack.EMPTY;
+		}
+		if (TkGun.isHeavyGunActive(player)) {
+			return player.getOffHandStack();
+		}
 		ItemStack stack = player.getMainHandStack();
-		return TkGun.isGun(stack) ? stack : ItemStack.EMPTY;
+		return TkGun.isMeleeWeapon(stack) ? stack : ItemStack.EMPTY;
 	}
 
 	private static RegistryWrapper.WrapperLookup lookup(PlayerEntity player) {

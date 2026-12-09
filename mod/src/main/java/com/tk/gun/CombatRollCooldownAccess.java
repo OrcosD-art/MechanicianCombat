@@ -4,6 +4,8 @@ package com.tk.gun;
 public interface CombatRollCooldownAccess {
 	int mechaniciancombat$maxRolls();
 
+	int mechaniciancombat$availableRolls();
+
 	void mechaniciancombat$setTimeSinceLastRoll(int ticks);
 
 	void mechaniciancombat$setCooldownProgress(float progress);

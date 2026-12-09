@@ -142,6 +142,7 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		addRenderLayer(new KineticSwordRotateEffectLayer(this));
 		addRenderLayer(new ThunderHammerEffectLayer(this));
 		addRenderLayer(new CombatBackpackRigLayer(this));
+		addRenderLayer(new FortressBackRigLayer(this));
 		// 原版 PlayerRenderer 继续负责皮肤第二层、盔甲、披风和 Curios。
 		// ⚠️ **气流那一层默认不开**（2026-10-16 用户实测反馈："枪口特效完全糊着、像管风琴一列一列
 		//    排开、太小"）：v4 素材把枪口焰第 2/3/4 帧那三块平面改成采样 `airflow.png` 的一整帧
@@ -285,7 +286,9 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		float chestBobPx = 0.0F;
 		if (com.tk.gun.client.LocomotionIsolationDebug
 				.manualChestBobEnabled()
-				&& CHEST_BONE.equals(name)) {
+				&& CHEST_BONE.equals(name)
+				&& !(poseEntity instanceof net.minecraft.entity.player.PlayerEntity meleePlayer
+						&& TkGun.isMeleeWeapon(meleePlayer))) {
 			float bobWeight = TkGunClient.walkBobWeight(poseEntity.getId());
 			String walk = TkGunClient.walkAnimation(poseEntity.getId());
 			boolean authoredUpperWalk = bodyLocked && walk != null
@@ -513,6 +516,30 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 				&& renderedEntity instanceof AbstractClientPlayerEntity player) {
 			applyWeaponPoseSmoothing(player, partialTick);
 		}
+		boolean coupledStrafeAdjusted = false;
+		float savedStrafeRotY = bone.getRotY();
+		float savedStrafeRotZ = bone.getRotZ();
+		if (currentFrame && renderedEntity != null) {
+			int eid = renderedEntity.getId();
+			float strafeYawRad = TkGunClient.coupledSprintYawRad(eid, partialTick);
+			float strafeBankRad = TkGunClient.coupledSprintBankRad(eid, partialTick);
+			if (Math.abs(strafeYawRad) > 1.0E-4F || Math.abs(strafeBankRad) > 1.0E-4F) {
+				if (ROOT_BONE.equals(name)) {
+					// Positive strafeYawRad = moving right; negative GeoBone rotY turns right,
+					// negative rotZ banks right into the sprint turn.
+					bone.setRotY(savedStrafeRotY - strafeYawRad);
+					bone.setRotZ(savedStrafeRotZ - strafeBankRad);
+					coupledStrafeAdjusted = true;
+				} else if ("head".equals(name)) {
+					// Counter-rotate head back toward the crosshair within natural neck limits.
+					float maxNeckRad = (float) Math.toRadians(62.0D);
+					float headCounter = net.minecraft.util.math.MathHelper.clamp(
+							strafeYawRad, -maxNeckRad, maxNeckRad);
+					bone.setRotY(savedStrafeRotY + headCounter);
+					coupledStrafeAdjusted = true;
+				}
+			}
+		}
 		super.renderRecursively(poseStack, animatable, bone, type, bufferSource, buffer, isReRender, partialTick,
 				packedLight, packedOverlay, colour);
 		if (currentFrame && "arm_left".equals(name)) {
@@ -526,6 +553,10 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 					bone.getPosX(), bone.getPosY() + chestBobPx, bone.getPosZ(),
 					bone.getRotX(), bone.getRotY(), bone.getRotZ(),
 					bone.getPivotX(), bone.getPivotY(), bone.getPivotZ()));
+		}
+		if (coupledStrafeAdjusted) {
+			bone.setRotY(savedStrafeRotY);
+			bone.setRotZ(savedStrafeRotZ);
 		}
 		if (currentFrame && ROOT_BONE.equals(name)) {
 			net.minecraft.util.Identifier animationResource =

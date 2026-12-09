@@ -21,7 +21,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r1421-2026-12-06";
+	public static final String BUILD = "r1486-2026-12-09";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -124,6 +124,11 @@ public final class TkGun {
 					|| this == MORTAR_FIRE || this == MORTAR_OVER;
 		}
 
+		/** Indefinite stance-hold states kept active until the server exits them. */
+		public boolean isSustainedHold() {
+			return this == AIM_HOLD || this == MORTAR_HOLD;
+		}
+
 		public boolean isFallAttack() {
 			return this == FALL_ATTACK || this == FALL_ATTACK_RECOVERY;
 		}
@@ -163,7 +168,8 @@ public final class TkGun {
 
 		public boolean blocksDodgeUnconditionally() {
 			return isAimDeploy() || isDodgeMotion() || isSkillAirborne()
-					|| this == MORTAR_READY || this == MORTAR_OVER;
+					|| this == MORTAR_READY || this == MORTAR_FIRE
+					|| this == MORTAR_OVER;
 		}
 
 		public final byte id;
@@ -366,7 +372,10 @@ public final class TkGun {
 	public static final double THUNDER_HAMMER_EX_STAGE1_LAUNCH_DISTANCE = 10.0D;
 	public static final double THUNDER_HAMMER_EX_SWEEP_RADIUS = 2.0D;
 	/** Stage 3/4 uses an oriented 6x6x6 volume in front of the player. */
-	public static final double THUNDER_HAMMER_EX_STAGE34_HALF_SIZE = 3.0D;
+	/** GH-EX stage 3/4 sphere radius matching RoundAttackRenderer's 8-block diameter. */
+	public static final double THUNDER_HAMMER_EX_STAGE34_RADIUS = 4.0D;
+	public static final double THUNDER_HAMMER_EX_STAGE34_FORWARD_OFFSET = 2.0D;
+	public static final double THUNDER_HAMMER_EX_STAGE34_CENTER_Y_OFFSET = 0.5D;
 	public static final float THUNDER_HAMMER_EX_STAGE12_DAMAGE = 40.0F;
 	public static final float THUNDER_HAMMER_EX_STAGE1_DAMAGE = 20.0F;
 	public static final float THUNDER_HAMMER_EX_STAGE3_DAMAGE = 40.0F;
@@ -565,6 +574,11 @@ public final class TkGun {
 	/** Kinetic Sword leap, tuned against vanilla air drag for 4 high / 6 forward. */
 	public static final double KINETIC_SWORD_JUMP_HORIZONTAL_SPEED = 0.485D;
 	public static final double KINETIC_SWORD_JUMP_VERTICAL_SPEED = 0.8032D;
+	/** Melee jump feel tuning: 2-tick coyote time, 4-tick pre-landing jump buffer, 30% air micro-steering, smooth short-hop cut. */
+	public static final int BASIC_COMBAT_JUMP_COYOTE_TICKS = 2;
+	public static final int BASIC_COMBAT_JUMP_BUFFER_TICKS = 4;
+	public static final float BASIC_COMBAT_JUMP_AIR_CONTROL = 0.30F;
+	public static final double BASIC_COMBAT_JUMP_RELEASE_VY_MULTIPLIER = 0.42D;
 	/** The authored damage frame also starts the EX jump on tick 3. */
 	public static final int KINETIC_SWORD_EX_TAKEOFF_TICK =
 			(int) Math.ceil(0.125D * 20.0D);
@@ -608,13 +622,27 @@ public final class TkGun {
 	public static final double KINETIC_SWORD_JUMP_FALL_FADE = 0.78D;
 	/** Normal landing occurs in about 21 ticks; keep a short safety bound. */
 	public static final int KINETIC_SWORD_JUMP_MAX_TICKS = 30;
+	/** Continuous Space hold ticks during melee SKILL_JUMP before backpack thruster ignites. */
+	public static final int MELEE_THRUSTER_HOLD_IGNITE_TICKS = 5;
+	/** Boosted melee jump thruster glide: 40% gravity reduction (60% with F1 boot thruster) + decaying forward burst. */
+	public static final double MELEE_THRUSTER_GLIDE_GRAVITY_REDUCTION = 0.40D;
+	public static final double MELEE_THRUSTER_GLIDE_BOOT_GRAVITY_REDUCTION = 0.60D;
+	public static final double MELEE_THRUSTER_GLIDE_BURST_SPEED = 0.92D;
+	public static final double MELEE_THRUSTER_GLIDE_BASE_SPEED = 0.44D;
+	public static final double MELEE_THRUSTER_GLIDE_DECAY_RATE = 0.18D;
+	/** Normal melee jump thruster vertical ascent: decaying upward burst + walk-speed horizontal cap. */
+	public static final double MELEE_THRUSTER_VERTICAL_BURST_RISE = 0.56D;
+	public static final double MELEE_THRUSTER_VERTICAL_BASE_RISE = 0.24D;
+	public static final double MELEE_THRUSTER_VERTICAL_DECAY_RATE = 0.22D;
+	public static final double MELEE_THRUSTER_VERTICAL_WALK_SPEED = 0.215D;
 	/** Jump thruster extends the gun slide to 10 blocks and doubles its duration. */
 	public static final double SLIDE_THRUSTER_DISTANCE = 10.0D;
 	public static final double SLIDE_THRUSTER_DISTANCE_MULTIPLIER =
 			SLIDE_THRUSTER_DISTANCE / 6.0D;
 	public static final int SLIDE_THRUSTER_DURATION_MULTIPLIER = 2;
-	/** Jump backpack: at most five seconds of held thrust. */
-	public static final int JUMP_BACKPACK_READY_TICKS = 5;
+	/** Jump backpack: smooth inertial thruster physics and smart trigger tuning. */
+	public static final int JUMP_BACKPACK_READY_TICKS = 3;
+	public static final int JUMP_BACKPACK_GROUND_HOLD_IGNITE_TICKS = 4;
 	public static final int JUMP_BACKPACK_START_BOOST_TICKS = 5;
 	public static final double JUMP_BACKPACK_START_SPEED_MULTIPLIER = 1.25D;
 	public static final int JUMP_BACKPACK_CLOSE_TICKS = 8;
@@ -624,10 +652,16 @@ public final class TkGun {
 	public static final int JUMP_BACKPACK_ENERGY_FALL_RECOVERY_TICKS = 20;
 	public static final int JUMP_BACKPACK_ENERGY_GROUND_RECOVERY_TICKS = 10;
 	public static final int JUMP_BACKPACK_ENERGY_EMPTY_RECOVERY_TICKS = 5;
-	public static final double JUMP_BACKPACK_BOOST_RISE = 0.15D;
+	public static final int JUMP_BACKPACK_LOW_ENERGY_PIXELS = 7;
+	public static final double JUMP_BACKPACK_BOOST_RISE = 0.16D;
+	public static final double JUMP_BACKPACK_IGNITE_IMPULSE_Y = 0.26D;
 	public static final double JUMP_BACKPACK_HORIZONTAL_SPEED = 0.75D;
-	public static final double JUMP_BACKPACK_HOVER_DRAG = 0.88D;
-	public static final double JUMP_BACKPACK_HOVER_STOP_SPEED = 0.03D;
+	public static final double JUMP_BACKPACK_HORIZONTAL_ACCEL = 0.30D;
+	public static final double JUMP_BACKPACK_VERTICAL_ACCEL_UP = 0.38D;
+	public static final double JUMP_BACKPACK_VERTICAL_ACCEL_DOWN = 0.28D;
+	public static final double JUMP_BACKPACK_SOFT_CEILING_BAND = 1.8D;
+	public static final double JUMP_BACKPACK_HOVER_DRAG = 0.86D;
+	public static final double JUMP_BACKPACK_HOVER_STOP_SPEED = 0.025D;
 	public static final double JUMP_BACKPACK_HOVER_DESCENT_SPEED = 0.04D;
 	public static final double JUMP_BACKPACK_MIN_START_RISE = 0.5D;
 	public static final double JUMP_BACKPACK_MAX_HEIGHT = 6.0D;
@@ -719,7 +753,7 @@ public final class TkGun {
 	 * <p>快速部署统一保留原有 0.5 秒作者动画。
 	 */
 	public static final int AIM_TICKS_NORMAL = 24;    // 1.2s（Focus_ready 0.83 倍速）
-	public static final int AIM_TICKS_FAST = 14;      // 0.7s state window, 0.5s quick clip
+	public static final int AIM_TICKS_FAST = 10;      // 0.5s sliding_fast_ready clip
 	/** Hip-fire raise action: 0.16667 seconds at 20 TPS. */
 	public static final int HIP_AIM_RAISE_TICKS = 4;
 	/** Hip-fire return action: 0.25 seconds at 20 TPS. */
@@ -1178,8 +1212,62 @@ public final class TkGun {
 	public static final int FOCUS_SHOT2_RAMP = 5;
 
 	// ---- 物品判定：注册的物品本体（服务端/客户端都认）----
+	private static volatile java.util.function.Predicate<PlayerEntity> clientHeavyGunResolver =
+			player -> false;
+	private static volatile java.util.function.Predicate<PlayerEntity> serverHeavyGunResolver =
+			player -> false;
+
+	public static void setClientHeavyGunResolver(
+			java.util.function.Predicate<PlayerEntity> resolver) {
+		clientHeavyGunResolver = resolver != null ? resolver : player -> false;
+	}
+
+	public static void setServerHeavyGunResolver(
+			java.util.function.Predicate<PlayerEntity> resolver) {
+		serverHeavyGunResolver = resolver != null ? resolver : player -> false;
+	}
+
 	public static boolean isGun(ItemStack stack) {
 		return !stack.isEmpty() && stack.getItem() instanceof com.tk.gun.item.BowgunItem;
+	}
+
+	/** True only for the 3 heavy cannons (Fortress / Silent Storm / Veritas) stored in offhand. */
+	public static boolean isHeavyCannon(ItemStack stack) {
+		return isGun(stack) && !isMeleeWeapon(stack);
+	}
+
+	/** True when the player has a heavy cannon in the offhand slot and the gun stance is active. */
+	public static boolean isHeavyGunActive(PlayerEntity player) {
+		if (player == null || !isHeavyCannon(player.getOffHandStack())) {
+			return false;
+		}
+		return player.getWorld().isClient
+				? clientHeavyGunResolver.test(player)
+				: serverHeavyGunResolver.test(player);
+	}
+
+	/** Returns the currently active weapon stack (offhand heavy cannon when active, else mainhand melee). */
+	public static ItemStack activeWeaponStack(PlayerEntity player) {
+		if (player == null) {
+			return ItemStack.EMPTY;
+		}
+		if (isHeavyGunActive(player)) {
+			return player.getOffHandStack();
+		}
+		ItemStack main = player.getMainHandStack();
+		return isMeleeWeapon(main) ? main : ItemStack.EMPTY;
+	}
+
+	/** True when the player is holding right-click aim on their active weapon hand. */
+	public static boolean isUsingActiveGun(PlayerEntity player) {
+		if (player == null || !player.isUsingItem()) {
+			return false;
+		}
+		if (isHeavyGunActive(player)) {
+			return player.getActiveHand() == net.minecraft.util.Hand.OFF_HAND;
+		}
+		return isMeleeWeapon(player.getMainHandStack())
+				&& player.getActiveHand() == net.minecraft.util.Hand.MAIN_HAND;
 	}
 
 	public static boolean isKineticSword(ItemStack stack) {
@@ -1189,7 +1277,8 @@ public final class TkGun {
 	}
 
 	public static boolean isKineticSword(PlayerEntity player) {
-		return player != null && isKineticSword(player.getMainHandStack());
+		return player != null && !isHeavyGunActive(player)
+				&& isKineticSword(player.getMainHandStack());
 	}
 
 	public static boolean isThunderHammer(ItemStack stack) {
@@ -1199,7 +1288,8 @@ public final class TkGun {
 	}
 
 	public static boolean isThunderHammer(PlayerEntity player) {
-		return player != null && isThunderHammer(player.getMainHandStack());
+		return player != null && !isHeavyGunActive(player)
+				&& isThunderHammer(player.getMainHandStack());
 	}
 
 	public static boolean isBasicCombatWeapon(PlayerEntity player) {
@@ -1212,7 +1302,8 @@ public final class TkGun {
 	}
 
 	public static boolean isMeleeWeapon(PlayerEntity player) {
-		return player != null && isMeleeWeapon(player.getMainHandStack());
+		return player != null && !isHeavyGunActive(player)
+				&& isMeleeWeapon(player.getMainHandStack());
 	}
 
 	public static boolean supportsManualMelee(ItemStack stack) {
@@ -1230,14 +1321,22 @@ public final class TkGun {
 		if (player == null) {
 			return FortressDestroyerGun.DEFINITION;
 		}
-		if (isGun(player.getMainHandStack())) {
+		if (isHeavyGunActive(player)) {
+			return definition(player.getOffHandStack());
+		}
+		if (isMeleeWeapon(player.getMainHandStack())) {
 			return definition(player.getMainHandStack());
 		}
-		return definition(player.getOffHandStack());
+		if (isHeavyCannon(player.getOffHandStack())) {
+			return definition(player.getOffHandStack());
+		}
+		return definition(player.getMainHandStack());
 	}
 
 	public static boolean holdingGun(PlayerEntity player) {
-		return player != null && (isGun(player.getMainHandStack()) || isGun(player.getOffHandStack()));
+		return player != null
+				&& (isHeavyGunActive(player)
+						|| isMeleeWeapon(player.getMainHandStack()));
 	}
 
 	private TkGun() {

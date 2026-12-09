@@ -7,7 +7,6 @@ import com.tk.gun.block.BackpackWorkstationStorage;
 import com.tk.gun.item.BackpackPartItem;
 import com.tk.gun.item.BackpackUpgradeData;
 import com.tk.gun.item.CombatBackpackItem;
-import net.fabricmc.fabric.api.screenhandler.v1.ExtendedScreenHandlerType;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.player.PlayerInventory;
@@ -18,10 +17,14 @@ import net.minecraft.screen.ScreenHandler;
 import net.minecraft.screen.ScreenHandlerType;
 import net.minecraft.screen.slot.Slot;
 import net.minecraft.screen.slot.SlotActionType;
+import net.minecraft.resource.featuretoggle.FeatureSet;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.UUID;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Proxy;
+import java.util.Arrays;
 
 /**
  * Persistent backpack component installer.
@@ -52,11 +55,7 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 	};
 
 	public static final ScreenHandlerType<BackpackModificationTableScreenHandler> TYPE =
-			new ExtendedScreenHandlerType<BackpackModificationTableScreenHandler, BlockPos>(
-					(syncId, playerInventory, pos) ->
-							new BackpackModificationTableScreenHandler(
-									syncId, playerInventory, pos),
-					BlockPos.PACKET_CODEC);
+			createVanillaType();
 
 	private final BlockPos pos;
 	private final Inventory tableInventory;
@@ -128,6 +127,11 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 		}
 		syncTableState();
 		normalizeFixedPartSlots();
+	}
+
+	private BackpackModificationTableScreenHandler(
+			int syncId, PlayerInventory playerInventory) {
+		this(syncId, playerInventory, BlockPos.ORIGIN);
 	}
 
 	@Override
@@ -888,5 +892,47 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 						pos.getX() + 0.5D,
 						pos.getY() + 0.5D,
 						pos.getZ() + 0.5D) <= 64.0D;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static ScreenHandlerType<BackpackModificationTableScreenHandler>
+			createVanillaType() {
+		try {
+			Class<?> factoryType = Arrays.stream(
+							ScreenHandlerType.class.getDeclaredClasses())
+					.filter(Class::isInterface)
+					.filter(type -> Arrays.stream(type.getDeclaredMethods())
+							.anyMatch(method -> method.getParameterCount() == 2
+									&& method.getParameterTypes()[0] == int.class
+									&& method.getParameterTypes()[1]
+											== PlayerInventory.class))
+					.findFirst()
+					.orElseThrow(() -> new IllegalStateException(
+							"ScreenHandlerType.Factory not found"));
+			Object factory = Proxy.newProxyInstance(
+					BackpackModificationTableScreenHandler.class.getClassLoader(),
+					new Class<?>[]{factoryType},
+					(proxy, method, args) -> {
+						if (method.getDeclaringClass() == Object.class) {
+							return switch (method.getName()) {
+								case "toString" ->
+										"mechaniciancombat:backpack_station_factory";
+								case "hashCode" -> System.identityHashCode(proxy);
+								case "equals" -> proxy == args[0];
+								default -> null;
+							};
+						}
+						return new BackpackModificationTableScreenHandler(
+								(int) args[0], (PlayerInventory) args[1]);
+					});
+			Constructor<ScreenHandlerType> constructor =
+					(Constructor<ScreenHandlerType>) ScreenHandlerType.class
+							.getDeclaredConstructor(factoryType, FeatureSet.class);
+			constructor.setAccessible(true);
+			return (ScreenHandlerType<BackpackModificationTableScreenHandler>)
+					constructor.newInstance(factory, FeatureSet.empty());
+		} catch (Throwable throwable) {
+			throw new ExceptionInInitializerError(throwable);
+		}
 	}
 }

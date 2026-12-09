@@ -202,7 +202,7 @@ public final class GunCamera {
 		} else if (wasAiming && currentDecoupledReason != 0
 				&& currentDecoupledReason != aimDecoupledReason) {
 			releaseAimUntilKeyUp = true;
-			if (p.isUsingItem() && p.getActiveHand() == net.minecraft.util.Hand.MAIN_HAND
+			if (com.tk.gun.TkGun.isUsingActiveGun(p)
 					&& com.tk.gun.TkGun.isGun(p.getActiveItem())) {
 				p.stopUsingItem();
 			}
@@ -213,7 +213,7 @@ public final class GunCamera {
 		// 所以这里主动停掉已经开始的物品使用；`BowgunItem#use` 同时会在入口拒绝新的右键。
 		if (!aimAllowed(client)) {
 			zoomBlend = 0.0F;
-			if (p.isUsingItem() && p.getActiveHand() == net.minecraft.util.Hand.MAIN_HAND
+			if (com.tk.gun.TkGun.isUsingActiveGun(p)
 					&& com.tk.gun.TkGun.isGun(p.getActiveItem())) {
 				p.stopUsingItem();
 			}

@@ -1,6 +1,6 @@
 # Mechanician Combat 项目交接
 
-> 快照日期：2026-12-06
+> 快照日期：2026-12-09
 > 适用对象：继续维护 Fabric / NeoForge 双端版本的 Codex 或人工开发者
 > 工作区：`D:\codex\mod`
 > Git 仓库：`D:\codex\mod\rebuild`
@@ -12,8 +12,8 @@
 必须遵守以下规则：
 
 1. **不要执行 `git reset --hard`、`git checkout --`、全仓清理或覆盖式合并。**
-2. 当前构建与测试端版本：NeoForge 为 `r1467`（Fabric 暂停更新，保持在 `r1421`；Git `main` 同步至 `r1467`）。
-3. Fabric 与 NeoForge 是两套源码。**当前 Fabric 端已暂停更新（停留在 `r1421`）**，后续迭代仅修改、构建并部署 NeoForge 端（`D:\codex\mod\rebuild\neoforge-port`），直至用户要求恢复双端同步。
+2. 当前构建与测试端版本：Fabric 与 NeoForge 双端已同步至 `r1486`（Git `main` 同步至 `r1486`）。
+3. Fabric 与 NeoForge 是两套源码（`D:\codex\mod\rebuild\mod` 与 `D:\codex\mod\rebuild\neoforge-port`），目前已恢复双端版本同步至 `r1486`。
 4. 修改源码使用补丁工具，避免格式化整个仓库。
 5. 非启动崩溃、视觉、手感和游戏内功能验证由用户手动测试。Agent 只可对构建、日志、Mixin 崩溃、资源引用等可机器验证事项下结论。
 6. 用户环境使用中文和 PowerShell。路径含中文或空格时要使用 `-LiteralPath` 或单引号。
@@ -29,24 +29,24 @@
 | Java 包 | `com.tk.gun` |
 | 分支 | `main` |
 | 远端 | `https://github.com/OrcosD-art/MechanicianCombat.git` |
-| Fabric 产物 | `D:\codex\mod\rebuild\dist\MechanicianCombat-r1421.jar` |
+| Fabric 产物 | `D:\codex\mod\rebuild\dist\MechanicianCombat-r1486.jar` |
 | NeoForge 产物 | `D:\codex\mod\rebuild\neoforge-port\dist\MechanicianCombat-1.21.1-neoforge-1.0.0.jar` |
 
 测试端已安装：
 
 ```text
 Fabric:
-D:\Game\mc\测试端\.minecraft\versions\1.21.1-Fabric 0.18.2\mods\MechanicianCombat-r1421.jar (暂停更新)
+D:\Game\mc\测试端\.minecraft\versions\1.21.1-Fabric 0.18.2\mods\MechanicianCombat-r1486.jar
 
 NeoForge:
-D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods\MechanicianCombat-1.21.1-neoforge-r1467.jar
+D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods\MechanicianCombat-1.21.1-neoforge-r1486.jar
 ```
 
-旧版 `r1387` 备份位于 `D:\codex\mod\rebuild\backups\r1387-before-state-machine-refactor-20261205`（含双端源码与 jar）；测试端旧包分别保存在 `mods\.mod-backups\pre-r1388`～`pre-r1467`。
+旧版 `r1387` 备份位于 `D:\codex\mod\rebuild\backups\r1387-before-state-machine-refactor-20261205`（含双端源码与 jar）；测试端旧包分别保存在 `mods\.mod-backups\pre-r1388`～`pre-r1486`。
 
 注意：
 
-- `r1467` 是本地构建/迭代标识，不等于 Git 提交或正式 release。
+- `r1486` 是本地构建/迭代标识，不等于 Git 提交或正式 release。
 - Fabric 构建脚本仍把 `fabric.mod.json` 内的 `${version}` 写成 `1.0.0`。
 - NeoForge 的 `neoforge.mods.toml` 版本为 `1.0.0-neoforge`。
 - “测试端已安装”只表示文件已部署，不表示最新视觉、手感和多人表现已经由用户验收。

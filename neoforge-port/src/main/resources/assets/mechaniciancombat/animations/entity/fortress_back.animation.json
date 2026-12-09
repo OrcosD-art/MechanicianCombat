@@ -4,7 +4,7 @@
     "sway": {
       "loop": true,
       "bones": {
-        "back": {
+        "sling_gun": {
           "rotation": {
             "vector": [
               "query.fortress_back_pitch",
@@ -16,6 +16,119 @@
             "vector": [
               0,
               "query.fortress_back_sag",
+              0
+            ]
+          }
+        },
+        "gun": {
+          "rotation": {
+            "vector": [
+              "query.fortress_back_gun_rx",
+              0,
+              "query.fortress_back_gun_rz"
+            ]
+          }
+        },
+        "left_chain_1": {
+          "rotation": {
+            "vector": [
+              "query.fortress_back_lc1_rx",
+              0,
+              "query.fortress_back_lc1_rz"
+            ]
+          },
+          "scale": {
+            "vector": [
+              1,
+              "query.fortress_back_lc_sy",
+              1
+            ]
+          }
+        },
+        "left_chain_2": {
+          "rotation": {
+            "vector": [
+              "query.fortress_back_lc_bend",
+              0,
+              0
+            ]
+          }
+        },
+        "left_chain_3": {
+          "rotation": {
+            "vector": [
+              "query.fortress_back_lc_bend",
+              0,
+              0
+            ]
+          }
+        },
+        "left_chain_4": {
+          "rotation": {
+            "vector": [
+              "query.fortress_back_lc_bend",
+              0,
+              0
+            ]
+          }
+        },
+        "right_chain_1": {
+          "rotation": {
+            "vector": [
+              "query.fortress_back_rc1_rx",
+              0,
+              "query.fortress_back_rc1_rz"
+            ]
+          },
+          "scale": {
+            "vector": [
+              1,
+              "query.fortress_back_rc_sy",
+              1
+            ]
+          }
+        },
+        "right_chain_2": {
+          "rotation": {
+            "vector": [
+              "query.fortress_back_rc_bend",
+              0,
+              0
+            ]
+          }
+        },
+        "right_chain_3": {
+          "rotation": {
+            "vector": [
+              "query.fortress_back_rc_bend",
+              0,
+              0
+            ]
+          }
+        },
+        "right_chain_4": {
+          "rotation": {
+            "vector": [
+              "query.fortress_back_rc_bend",
+              0,
+              0
+            ]
+          }
+        },
+        "right_chain_5": {
+          "rotation": {
+            "vector": [
+              "query.fortress_back_rc_bend",
+              0,
+              0
+            ]
+          }
+        },
+        "right_chain_6": {
+          "rotation": {
+            "vector": [
+              "query.fortress_back_rc_bend",
+              0,
               0
             ]
           }

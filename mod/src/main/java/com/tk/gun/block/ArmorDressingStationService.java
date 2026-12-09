@@ -258,6 +258,7 @@ public final class ArmorDressingStationService {
 			if (station != null) {
 				if (equipped) {
 					mountPlayer(player, session, station);
+					com.tk.gun.ArmorAbilities.sendSnapshot(player);
 				} else {
 					restorePlayer(player, session);
 					station.cancelDressing();
@@ -417,35 +418,12 @@ public final class ArmorDressingStationService {
 				!= ArmorDressingStationBlockEntity.Phase.ACTIVE) {
 			return false;
 		}
-		ServerWorld world = player.getServerWorld();
-		var registries = world.getRegistryManager();
-		for (ArmorPartItem.Kind kind : ArmorPartItem.Kind.values()) {
-			EquipmentSlot slot = kind.equipmentSlot();
-			ItemStack armor = player.getEquippedStack(slot);
-			if (!(armor.getItem() instanceof MechanicianArmorItem item)
-					|| !containsKind(item.piece(), kind)) {
-				continue;
-			}
-			ItemStack stored = ArmorUpgradeData.storedPart(
-					armor, kind, registries);
-			if (stored.isEmpty()) {
-				String id = ArmorUpgradeData.partId(armor, kind);
-				Identifier parsed = Identifier.tryParse(id);
-				if (parsed != null) {
-					Item maybePart = net.minecraft.registry.Registries.ITEM
-							.get(parsed);
-					if (maybePart instanceof ArmorPartItem partItem
-							&& partItem.kind() == kind) {
-						stored = new ItemStack(maybePart);
-					}
-				}
-			}
-			if (!stored.isEmpty()) {
-				returnStack(player, stored.copyWithCount(1));
-			}
-			ArmorUpgradeData.setStoredPart(
-					armor, kind, ItemStack.EMPTY, registries);
+		if (player.currentScreenHandler
+				instanceof com.tk.gun.screen.ArmorModificationTableScreenHandler handler) {
+			handler.flushPartSlots();
 		}
+		// Keep all installed armor sub-parts embedded inside each armor piece
+		// rather than stripping them out into separate inventory stacks.
 		for (EquipmentSlot slot : new EquipmentSlot[] {
 				EquipmentSlot.CHEST, EquipmentSlot.LEGS,
 				EquipmentSlot.FEET}) {
@@ -486,15 +464,6 @@ public final class ArmorDressingStationService {
 		dismount(player);
 		com.tk.gun.ArmorAbilities.sendSnapshot(player);
 		return true;
-	}
-
-	private static boolean containsKind(MechanicianArmorPiece piece,
-			ArmorPartItem.Kind kind) {
-		return switch (kind.group()) {
-			case CHEST -> piece == MechanicianArmorPiece.CHESTPLATE;
-			case LEGS -> piece == MechanicianArmorPiece.LEGGINGS;
-			case FEET -> piece == MechanicianArmorPiece.BOOTS;
-		};
 	}
 
 	private static void dismountAt(ServerWorld world, BlockPos pos) {

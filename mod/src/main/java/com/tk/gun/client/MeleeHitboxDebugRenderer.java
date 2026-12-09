@@ -65,7 +65,7 @@ public final class MeleeHitboxDebugRenderer {
 				|| !client.getEntityRenderDispatcher()
 						.shouldRenderHitboxes()
 				|| !TkGun.supportsManualMelee(
-						client.player.getMainHandStack())) {
+						TkGun.activeWeaponStack(client.player))) {
 			return;
 		}
 		GunClientState.Entry entry =
@@ -191,27 +191,32 @@ public final class MeleeHitboxDebugRenderer {
 			}
 			if (entry.thunderHammerExAttack
 					&& entry.thunderHammerExStage > 0) {
-				double halfSize = entry.thunderHammerExStage <= 2
-						? TkGun.THUNDER_HAMMER_ATTACK_RANGES[3] * 0.5D
-						: TkGun.THUNDER_HAMMER_EX_STAGE34_HALF_SIZE;
-				double halfWidth = entry.thunderHammerExStage <= 2
-						? TkGun.THUNDER_HAMMER_ATTACK_HALF_WIDTH
-						: halfSize;
-				double halfHeight = entry.thunderHammerExStage <= 2
-						? TkGun.THUNDER_HAMMER_ATTACK_HALF_HEIGHT
-						: halfSize;
-				Vec3d center = feet.add(0.0D,
-						entry.thunderHammerExStage <= 2
-								? 1.0D : halfSize, 0.0D)
+				if (entry.thunderHammerExStage > 2) {
+					double radius = TkGun.THUNDER_HAMMER_EX_STAGE34_RADIUS;
+					Vec3d center = feet
+							.add(0.0D, TkGun.THUNDER_HAMMER_EX_STAGE34_CENTER_Y_OFFSET, 0.0D)
+							.add(hammerForward.multiply(
+									TkGun.THUNDER_HAMMER_EX_STAGE34_FORWARD_OFFSET));
+					return new HitVolume(Shape.SPHERE, center,
+							new Vec3d(1.0D, 0.0D, 0.0D),
+							new Vec3d(0.0D, 1.0D, 0.0D),
+							new Vec3d(0.0D, 0.0D, 1.0D),
+							radius, radius, radius,
+							"Thunder Hammer GH-EX stage "
+									+ entry.thunderHammerExStage
+									+ " sphere D=8");
+				}
+				double halfSize = TkGun.THUNDER_HAMMER_ATTACK_RANGES[3] * 0.5D;
+				double halfWidth = TkGun.THUNDER_HAMMER_ATTACK_HALF_WIDTH;
+				double halfHeight = TkGun.THUNDER_HAMMER_ATTACK_HALF_HEIGHT;
+				Vec3d center = feet.add(0.0D, 1.0D, 0.0D)
 						.add(hammerForward.multiply(halfSize));
 				return new HitVolume(Shape.ORIENTED_BOX, center,
 						hammerRight, hammerUp, hammerForward,
 						halfWidth, halfHeight,
 						halfSize, "Thunder Hammer GH-EX stage "
 								+ entry.thunderHammerExStage
-								+ (entry.thunderHammerExStage <= 2
-										? " front 3x3x2"
-										: " front 6x6x6"));
+								+ " front 3x3x2");
 			}
 			int step = Math.max(1, Math.min(4, entry.shotIndex));
 			double attackRange = TkGun.thunderHammerAttackRange(step);

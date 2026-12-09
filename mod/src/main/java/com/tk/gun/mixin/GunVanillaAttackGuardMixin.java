@@ -30,4 +30,18 @@ public abstract class GunVanillaAttackGuardMixin {
 			ci.cancel();
 		}
 	}
+
+	/** Block vanilla right-click item/block use while braced in focus or mortar mode. */
+	@Inject(method = "method_1583()V", at = @At("HEAD"), cancellable = true)
+	private void mechaniciancombat$suppressFocusItemUse(CallbackInfo ci) {
+		MinecraftClient client = (MinecraftClient) (Object) this;
+		if (client.player == null || !TkGun.holdingGun(client.player)) {
+			return;
+		}
+		int playerId = client.player.getId();
+		if (com.tk.gun.client.GunClientState.focusMovementLocked(playerId)
+				|| com.tk.gun.client.GunClientState.isMortar(playerId)) {
+			ci.cancel();
+		}
+	}
 }

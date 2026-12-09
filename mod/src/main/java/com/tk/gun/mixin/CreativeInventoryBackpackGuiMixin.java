@@ -49,10 +49,6 @@ public abstract class CreativeInventoryBackpackGuiMixin {
 		HandledScreenCoordinateAccessor screen =
 				(HandledScreenCoordinateAccessor) (Object) this;
 		context.drawTexture(MECHANICIAN_INVENTORY_OVERLAY,
-				screen.mechaniciancombat$getGuiX() + 35,
-				screen.mechaniciancombat$getGuiY() + 20, 35.0F, 20.0F,
-				16, 16, 256, 256);
-		context.drawTexture(MECHANICIAN_INVENTORY_OVERLAY,
 				screen.mechaniciancombat$getGuiX() + 126,
 				screen.mechaniciancombat$getGuiY() + 20, 126.0F, 20.0F,
 				18, 18, 256, 256);

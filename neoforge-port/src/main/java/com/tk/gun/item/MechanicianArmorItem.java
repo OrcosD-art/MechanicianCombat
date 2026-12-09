@@ -5,15 +5,20 @@ import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ArmorItem;
 import net.minecraft.item.ArmorMaterial;
 import net.minecraft.item.ArmorMaterials;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.item.tooltip.TooltipType;
 import net.minecraft.recipe.Ingredient;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.registry.entry.RegistryEntry;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.Hand;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.TypedActionResult;
 import net.minecraft.world.World;
 import software.bernie.geckolib.animatable.GeoItem;
@@ -23,6 +28,7 @@ import software.bernie.geckolib.animation.AnimationController;
 import software.bernie.geckolib.animation.RawAnimation;
 import software.bernie.geckolib.util.GeckoLibUtil;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +72,81 @@ public final class MechanicianArmorItem extends ArmorItem implements GeoItem {
 		super.appendTooltip(stack, context, tooltip, type);
 		TooltipDetails.addSummary(tooltip,
 				"tooltip.mechaniciancombat.mechanician_" + piece.modelName());
+		RegistryWrapper.WrapperLookup registries =
+				context == null ? null : context.getRegistryLookup();
+		List<InstalledPart> installed = new ArrayList<>();
+		for (ArmorPartItem.Kind kind : ArmorPartItem.Kind.values()) {
+			if (!ArmorUpgradeData.isPartContainer(stack, kind)) {
+				continue;
+			}
+			ItemStack partStack = resolveInstalledPart(stack, kind, registries);
+			if (!partStack.isEmpty()) {
+				installed.add(new InstalledPart(kind, partStack));
+			}
+		}
+		if (installed.isEmpty()) {
+			return;
+		}
+		TooltipDetails.addSlot(tooltip,
+				"tooltip.mechaniciancombat.armor_installed_parts");
+		boolean expanded = TooltipDetails.isExpanded();
+		boolean anyEffect = false;
+		for (InstalledPart entry : installed) {
+			tooltip.add(Text.literal("• ")
+					.formatted(Formatting.DARK_GRAY)
+					.append(Text.literal("[" + entry.kind().name() + "] ")
+							.formatted(Formatting.GOLD))
+					.append(entry.stack().getName().copy()
+							.formatted(Formatting.WHITE)));
+			if (hasEffectTooltip(entry.kind())) {
+				anyEffect = true;
+				if (expanded) {
+					tooltip.add(Text.literal("  ")
+							.append(Text.translatable(
+									"tooltip.mechaniciancombat.armor_part."
+											+ entry.kind().name().toLowerCase()
+											+ ".effect")
+									.formatted(Formatting.GRAY)));
+				}
+			}
+		}
+		if (anyEffect && !expanded) {
+			TooltipDetails.addShiftDetailsHint(tooltip);
+		}
+	}
+
+	private static ItemStack resolveInstalledPart(
+			ItemStack armorStack, ArmorPartItem.Kind kind,
+			RegistryWrapper.WrapperLookup registries) {
+		if (registries != null) {
+			ItemStack stored = ArmorUpgradeData.storedPart(
+					armorStack, kind, registries);
+			if (!stored.isEmpty()) {
+				return stored;
+			}
+		}
+		String id = ArmorUpgradeData.partId(armorStack, kind);
+		if (id == null || id.isEmpty()) {
+			return ItemStack.EMPTY;
+		}
+		Identifier parsed = Identifier.tryParse(id);
+		if (parsed == null) {
+			return ItemStack.EMPTY;
+		}
+		Item item = Registries.ITEM.get(parsed);
+		return item instanceof ArmorPartItem part && part.kind() == kind
+				? new ItemStack(item) : ItemStack.EMPTY;
+	}
+
+	private static boolean hasEffectTooltip(ArmorPartItem.Kind kind) {
+		return kind == ArmorPartItem.Kind.C1
+				|| kind == ArmorPartItem.Kind.C2
+				|| kind == ArmorPartItem.Kind.C3
+				|| kind == ArmorPartItem.Kind.T1
+				|| kind == ArmorPartItem.Kind.F1;
+	}
+
+	private record InstalledPart(ArmorPartItem.Kind kind, ItemStack stack) {
 	}
 
 	@Override

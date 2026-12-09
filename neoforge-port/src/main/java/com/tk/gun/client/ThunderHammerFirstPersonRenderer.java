@@ -62,22 +62,43 @@ public final class ThunderHammerFirstPersonRenderer
 				|| "GS_run_jump".equals(snapshot.animation());
 		if (animationChanged
 				|| (actionClip && snapshot.revision() != lastRevision)) {
+			String prevAnimation = lastAnimation;
+			String nextAnimation = snapshot.animation();
 			boolean gallopTransition =
-					"idle_to_idle-gallop".equals(snapshot.animation())
-					|| "idle-gallop_to_idle".equals(snapshot.animation())
-					|| "idle-gallop_to_run".equals(snapshot.animation())
-					|| "GS_run_to_idle-gallop".equals(snapshot.animation());
-			lastAnimation = snapshot.animation();
+					"idle_to_idle-gallop".equals(nextAnimation)
+					|| "idle-gallop_to_idle".equals(nextAnimation)
+					|| "idle-gallop_to_run".equals(nextAnimation)
+					|| "GS_run_to_idle-gallop".equals(nextAnimation);
+			boolean blendRecovery = animationChanged
+					&& nextAnimation.endsWith("_back-idle");
+			boolean leavingRecoveryToMove = animationChanged
+					&& prevAnimation != null
+					&& (prevAnimation.endsWith("_back-idle")
+							|| "fall_back-idle".equals(prevAnimation)
+							|| "idle-gallop_to_idle".equals(prevAnimation))
+					&& (nextAnimation.startsWith("GS_walk_")
+							|| "GS_run".equals(nextAnimation)
+							|| "idle-gallop".equals(nextAnimation)
+							|| "idle".equals(nextAnimation));
+			boolean keepSnapshot = gallopTransition || blendRecovery || leavingRecoveryToMove;
+			int blendTicks = leavingRecoveryToMove
+					? ("idle".equals(nextAnimation) ? 2 : 4)
+					: (gallopTransition || blendRecovery ? 1 : 0);
+			lastAnimation = nextAnimation;
 			lastRevision = snapshot.revision();
 			var manager = item.getAnimatableInstanceCache()
 					.getManagerForId(instance.getInstanceId(item));
 			var controller = manager.getAnimationControllers()
 					.get("hammer_fpa");
 			if (controller != null) {
-				controller.transitionLength(gallopTransition ? 1 : 0);
-				controller.forceAnimationReset();
+				controller.transitionLength(blendTicks);
+				if (!keepSnapshot) {
+					controller.forceAnimationReset();
+				}
 			}
-			manager.clearSnapshotCache();
+			if (!keepSnapshot) {
+				manager.clearSnapshotCache();
+			}
 		}
 		ModelTransformationMode mode =
 				player.getMainArm() == Arm.LEFT

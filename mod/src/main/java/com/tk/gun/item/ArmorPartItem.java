@@ -75,7 +75,8 @@ public final class ArmorPartItem extends Item {
 				+ kind.name().toLowerCase();
 		TooltipDetails.addSlot(tooltip, key);
 		if (kind == Kind.C1 || kind == Kind.C2
-				|| kind == Kind.C3 || kind == Kind.T1) {
+				|| kind == Kind.C3 || kind == Kind.T1
+				|| kind == Kind.F1) {
 			TooltipDetails.addSummary(tooltip, key + ".effect");
 		}
 	}

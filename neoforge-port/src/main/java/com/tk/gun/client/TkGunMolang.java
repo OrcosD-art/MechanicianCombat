@@ -59,6 +59,16 @@ public final class TkGunMolang {
 		set("query.fortress_back_comp_y", TkGunMolang::fortressBackCompY);
 		set("query.fortress_back_roll", TkGunMolang::fortressBackRoll);
 		set("query.fortress_back_sag", TkGunMolang::fortressBackSag);
+		set("query.fortress_back_gun_rx", TkGunMolang::fortressBackGunRx);
+		set("query.fortress_back_gun_rz", TkGunMolang::fortressBackGunRz);
+		set("query.fortress_back_lc1_rx", TkGunMolang::fortressBackLc1Rx);
+		set("query.fortress_back_lc1_rz", TkGunMolang::fortressBackLc1Rz);
+		set("query.fortress_back_lc_bend", TkGunMolang::fortressBackLcBend);
+		set("query.fortress_back_lc_sy", TkGunMolang::fortressBackLcSy);
+		set("query.fortress_back_rc1_rx", TkGunMolang::fortressBackRc1Rx);
+		set("query.fortress_back_rc1_rz", TkGunMolang::fortressBackRc1Rz);
+		set("query.fortress_back_rc_bend", TkGunMolang::fortressBackRcBend);
+		set("query.fortress_back_rc_sy", TkGunMolang::fortressBackRcSy);
 		TkGun.LOGGER.info("[mechaniciancombat] 视角 Molang 已接管：query.head_x/head_y/body_x/body_y_rotation 对 mechaniciancombat rig "
 				+ "会按「被替换的那个玩家」求值（原先对 GeoReplacedEntity 一律返回 0 并刷错误日志）");
 	}
@@ -121,6 +131,56 @@ public final class TkGunMolang {
 	private static double fortressBackSag(MolangQueries.Actor<?> actor) {
 		return actor.animatable() instanceof FortressBackAnimatable back
 				? back.sagPx() : 0.0D;
+	}
+
+	private static double fortressBackGunRx(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.gunRxDeg() : 0.0D;
+	}
+
+	private static double fortressBackGunRz(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.gunRzDeg() : 0.0D;
+	}
+
+	private static double fortressBackLc1Rx(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.leftChain1RxDeg() : 0.0D;
+	}
+
+	private static double fortressBackLc1Rz(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.leftChain1RzDeg() : 0.0D;
+	}
+
+	private static double fortressBackLcBend(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.leftChainBendDeg() : 0.0D;
+	}
+
+	private static double fortressBackLcSy(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.leftChainScaleY() : 1.0D;
+	}
+
+	private static double fortressBackRc1Rx(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.rightChain1RxDeg() : 0.0D;
+	}
+
+	private static double fortressBackRc1Rz(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.rightChain1RzDeg() : 0.0D;
+	}
+
+	private static double fortressBackRcBend(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.rightChainBendDeg() : 0.0D;
+	}
+
+	private static double fortressBackRcSy(MolangQueries.Actor<?> actor) {
+		return actor.animatable() instanceof FortressBackAnimatable back
+				? back.rightChainScaleY() : 1.0D;
 	}
 
 	private static LivingEntity rigPlayer(MolangQueries.Actor<?> actor) {

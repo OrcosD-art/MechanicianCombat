@@ -75,7 +75,13 @@ public class BoltProjectileEntity extends PersistentProjectileEntity {
 		if (target instanceof LivingEntity living) {
 			this.knockback(living, source);
 		}
-		target.damage(source, (float) amount);
+		boolean damaged = target.damage(source, (float) amount);
+		if (damaged && !getWorld().isClient
+				&& getOwner() instanceof net.minecraft.server.network.ServerPlayerEntity owner) {
+			TkGunServer.sendHitConfirmation(owner, true,
+					net.minecraft.sound.SoundEvents.ITEM_TRIDENT_HIT.getId(),
+					1.0F, 2.0F);
+		}
 		// 子弹打进目标就没了（不做穿透），下一 tick 由服务端的曳光表补命中爆裂粒子
 		this.remove(RemovalReason.KILLED);
 	}

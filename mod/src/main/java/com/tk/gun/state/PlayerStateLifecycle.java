@@ -192,6 +192,8 @@ public final class PlayerStateLifecycle {
 		st.thunderHammerHitIndex = 0;
 		st.thunderHammerMoveDistance = 0.0D;
 		st.thunderHammerMoveTraveled = 0.0D;
+		st.thunderHammerCarryVx = 0.0D;
+		st.thunderHammerCarryVz = 0.0D;
 		st.thunderHammerExSweepHits.clear();
 	}
 
@@ -199,6 +201,7 @@ public final class PlayerStateLifecycle {
 		st.skillJumpHovering = false;
 		st.skillJumpHoverConsumed = false;
 		st.skillJumpThrusterFlight = false;
+		st.skillJumpThrusterStartedAt = 0L;
 		st.skillJumpHoverUntil = 0L;
 		st.skillJumpAirborne = false;
 		st.skillJumpFalling = false;

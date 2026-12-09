@@ -516,6 +516,30 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 				&& renderedEntity instanceof AbstractClientPlayerEntity player) {
 			applyWeaponPoseSmoothing(player, partialTick);
 		}
+		boolean coupledStrafeAdjusted = false;
+		float savedStrafeRotY = bone.getRotY();
+		float savedStrafeRotZ = bone.getRotZ();
+		if (currentFrame && renderedEntity != null) {
+			int eid = renderedEntity.getId();
+			float strafeYawRad = TkGunClient.coupledSprintYawRad(eid, partialTick);
+			float strafeBankRad = TkGunClient.coupledSprintBankRad(eid, partialTick);
+			if (Math.abs(strafeYawRad) > 1.0E-4F || Math.abs(strafeBankRad) > 1.0E-4F) {
+				if (ROOT_BONE.equals(name)) {
+					// Positive strafeYawRad = moving right; negative GeoBone rotY turns right,
+					// negative rotZ banks right into the sprint turn.
+					bone.setRotY(savedStrafeRotY - strafeYawRad);
+					bone.setRotZ(savedStrafeRotZ - strafeBankRad);
+					coupledStrafeAdjusted = true;
+				} else if ("head".equals(name)) {
+					// Counter-rotate head back toward the crosshair within natural neck limits.
+					float maxNeckRad = (float) Math.toRadians(62.0D);
+					float headCounter = net.minecraft.util.math.MathHelper.clamp(
+							strafeYawRad, -maxNeckRad, maxNeckRad);
+					bone.setRotY(savedStrafeRotY + headCounter);
+					coupledStrafeAdjusted = true;
+				}
+			}
+		}
 		super.renderRecursively(poseStack, animatable, bone, type, bufferSource, buffer, isReRender, partialTick,
 				packedLight, packedOverlay, colour);
 		if (currentFrame && "arm_left".equals(name)) {
@@ -529,6 +553,10 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 					bone.getPosX(), bone.getPosY() + chestBobPx, bone.getPosZ(),
 					bone.getRotX(), bone.getRotY(), bone.getRotZ(),
 					bone.getPivotX(), bone.getPivotY(), bone.getPivotZ()));
+		}
+		if (coupledStrafeAdjusted) {
+			bone.setRotY(savedStrafeRotY);
+			bone.setRotZ(savedStrafeRotZ);
 		}
 		if (currentFrame && ROOT_BONE.equals(name)) {
 			net.minecraft.util.Identifier animationResource =

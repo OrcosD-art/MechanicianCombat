@@ -37,11 +37,9 @@ public final class JumpBackpackClientState {
 	private static final Map<Integer, Entry> ENTRIES = new HashMap<>();
 	private static int ticks;
 	private static boolean sentJumpPressed;
-	private static boolean previousJumpKey;
-	private static boolean previousSneakKey;
-	private static int groundJumpHoldTicks;
-	private static int lastHoldCountTick = -1;
-	private static boolean jumpStartedOnGround;
+	private static boolean previousRollKey;
+	private static int airborneTicks;
+	private static boolean cancelledByRoll;
 	private static float lastDirectionX;
 	private static float lastDirectionZ;
 	private static double predictedOriginY;
@@ -70,10 +68,9 @@ public final class JumpBackpackClientState {
 						new JumpBackpackPayload(false, 0.0F, 0.0F, false));
 				sentJumpPressed = false;
 			}
-			previousJumpKey = false;
-			previousSneakKey = false;
-			groundJumpHoldTicks = 0;
-			jumpStartedOnGround = false;
+			previousRollKey = false;
+			airborneTicks = 0;
+			cancelledByRoll = false;
 			lastDirectionX = 0.0F;
 			lastDirectionZ = 0.0F;
 			localFlightActive = false;
@@ -96,13 +93,82 @@ public final class JumpBackpackClientState {
 	}
 
 	/**
-	 * Smart trigger:
+	 * True when the airborne Roll/Dodge key belongs to the jump backpack
+	 * thruster (either ready to ignite mid-air or already in controlled flight
+	 * where repeat Roll presses are ignored), so armor dodge does not fire.
+	 */
+	/**
+	 * Plan B weapon compatibility: non-gun hands or IDLE Kinetic Sword /
+	 * Thunder Hammer may continue an already-active flight; heavy cannons or
+	 * active melee attacks/skills terminate flight cleanly.
+	 */
+	private static boolean canContinueFlight(ClientPlayerEntity player) {
+		if (!TkGun.holdingGun(player)) {
+			return true;
+		}
+		if (!TkGun.isBasicCombatWeapon(player)) {
+			return false;
+		}
+		GunClientState.Entry gun = GunClientState.get(player.getId());
+		return gun == null || gun.state == TkGun.State.IDLE;
+	}
+
+	/** True when the local player is currently in active controlled backpack flight. */
+	public static boolean isInControlledFlight(int playerId) {
+		return (isActive(playerId) || localFlightActive) && !cancelledByRoll;
+	}
+
+	public static boolean consumesAirborneRollKey(MinecraftClient client) {
+		if (client == null || client.player == null || client.world == null) {
+			return false;
+		}
+		ClientPlayerEntity player = client.player;
+		if (!BackpackUpgradeData.canUseJumpThruster(
+				CombatBackpackItem.equippedStack(player))) {
+			return false;
+		}
+		int playerId = player.getId();
+		boolean inControlledFlight = isInControlledFlight(playerId)
+				&& canContinueFlight(player);
+		if (inControlledFlight) {
+			return true;
+		}
+		if (TkGun.holdingGun(player)) {
+			return false;
+		}
+		return isAirborneIgniteReady(player, playerId);
+	}
+
+	private static boolean isAirborneIgniteReady(ClientPlayerEntity player, int playerId) {
+		if (player.isOnGround()) {
+			return false;
+		}
+		boolean clearOfGround = airborneTicks >= 2
+				|| player.getVelocity().y > 0.05D
+				|| player.fallDistance > 0.15F;
+		if (!clearOfGround) {
+			return false;
+		}
+		return !player.isClimbing()
+				&& !player.isTouchingWater()
+				&& !player.isInLava()
+				&& !player.isFallFlying()
+				&& !player.hasVehicle()
+				&& !ArmorDressingClientState.mounted(playerId)
+				&& !SoulAnchorSkillClientState.active(playerId);
+	}
+
+	/**
+	 * Plan A trigger (Airborne Roll/Dodge key toggles flight, Space climbs;
+	 * completely detached from Sneak / Z):
 	 * <ul>
-	 *   <li>Short Space tap on the ground performs a normal vanilla jump without
-	 *       accidentally firing the thruster over 1-block steps.</li>
-	 *   <li>Holding Space continuously for {@code >= 4} ticks from a ground jump,
-	 *       or pressing Space again while already airborne (double-jump / post-Shift
-	 *       mid-air re-ignition), ignites the thruster cleanly.</li>
+	 *   <li>Grounded Space and Roll/Dodge retain 100% vanilla jump and ground dodge.</li>
+	 *   <li>Pressing Roll/Dodge while airborne ignites the thruster without
+	 *       requiring or consuming roll charges.</li>
+	 *   <li>Pressing Roll/Dodge again while in controlled flight cancels flight
+	 *       into freefall (pressing Roll/Dodge again mid-air re-ignites).</li>
+	 *   <li>During controlled flight, Space climbs, WASD steers, and releasing
+	 *       Space hovers/glides.</li>
 	 * </ul>
 	 */
 	public static void handleJumpKey(MinecraftClient client, boolean jumpPressed) {
@@ -111,20 +177,27 @@ public final class JumpBackpackClientState {
 			return;
 		}
 		int playerId = player.getId();
+		if (player.isOnGround()) {
+			airborneTicks = 0;
+		} else {
+			airborneTicks++;
+		}
 		boolean equipped = BackpackUpgradeData.canUseJumpThruster(
 				CombatBackpackItem.equippedStack(player));
-		boolean rawPressed = client.currentScreen == null && jumpPressed;
-		boolean risingEdge = rawPressed && !previousJumpKey;
-		previousJumpKey = rawPressed;
-		boolean eligible = equipped && !TkGun.holdingGun(player);
-		boolean sneakPressed = client.currentScreen == null
-				&& client.options.sneakKey.isPressed();
-		boolean sneakRisingEdge = sneakPressed && !previousSneakKey;
-		previousSneakKey = sneakPressed;
+		boolean rawJumpPressed = client.currentScreen == null && jumpPressed;
+		boolean rollPressed = client.currentScreen == null
+				&& TkGunClient.readRollKeyDown(client);
+		boolean rollRisingEdge = rollPressed && !previousRollKey;
+		previousRollKey = rollPressed;
+
+		boolean inControlledFlight = (isActive(playerId) || localFlightActive)
+				&& !cancelledByRoll;
+		boolean canContinue = equipped && canContinueFlight(player);
+		boolean canIgniteFresh = equipped && !TkGun.holdingGun(player);
 
 		float directionX = 0.0F;
 		float directionZ = 0.0F;
-		if (eligible && client.currentScreen == null) {
+		if ((canContinue || canIgniteFresh) && client.currentScreen == null) {
 			float[] direction = horizontalDirection(client);
 			directionX = direction[0];
 			directionZ = direction[1];
@@ -132,13 +205,27 @@ public final class JumpBackpackClientState {
 		boolean directionChanged = Math.abs(directionX - lastDirectionX) > 0.01F
 				|| Math.abs(directionZ - lastDirectionZ) > 0.01F;
 
-		if (eligible && sneakRisingEdge && isActive(playerId)) {
+		if (inControlledFlight && !canContinue) {
+			// Switched to a heavy cannon or started a melee attack/skill:
+			// cleanly shut down local flight prediction and release thrust.
+			if (sentJumpPressed || localFlightActive) {
+				ClientPlayNetworking.send(
+						new JumpBackpackPayload(false, 0.0F, 0.0F, false));
+			}
+			sentJumpPressed = false;
+			localFlightActive = false;
+			cancelledByRoll = false;
+			lastDirectionX = 0.0F;
+			lastDirectionZ = 0.0F;
+			return;
+		}
+
+		if (canContinue && inControlledFlight && rollRisingEdge) {
 			ClientPlayNetworking.send(
 					new JumpBackpackPayload(false, 0.0F, 0.0F, true));
 			sentJumpPressed = false;
 			localFlightActive = false;
-			groundJumpHoldTicks = 0;
-			jumpStartedOnGround = false;
+			cancelledByRoll = true;
 			lastDirectionX = directionX;
 			lastDirectionZ = directionZ;
 			return;
@@ -146,58 +233,44 @@ public final class JumpBackpackClientState {
 
 		boolean hasEnergy = !CombatBackpackClientState.jumpEnergyLocked(playerId)
 				&& CombatBackpackClientState.jumpEnergyPixels(playerId) > 0;
-		boolean activeFlight = isActive(playerId);
-		boolean shouldIgnite = false;
+		boolean shouldSendThrust = false;
+		boolean freshIgnition = false;
 
-		if (eligible && rawPressed && !sentJumpPressed) {
-			if (risingEdge) {
-				if (!player.isOnGround() || activeFlight) {
-					// Airborne double-jump OR mid-air re-ignition after Shift cancel
-					jumpStartedOnGround = false;
-					groundJumpHoldTicks = 0;
-					shouldIgnite = hasEnergy;
-				} else {
-					// Ground press: let vanilla jump first; ignite only if held >= 4 ticks
-					jumpStartedOnGround = true;
-					groundJumpHoldTicks = 1;
-					lastHoldCountTick = ticks;
+		if (hasEnergy) {
+			if (inControlledFlight && canContinue) {
+				if (rawJumpPressed && !sentJumpPressed) {
+					shouldSendThrust = true;
 				}
-			} else if (jumpStartedOnGround && hasEnergy && lastHoldCountTick != ticks) {
-				lastHoldCountTick = ticks;
-				groundJumpHoldTicks++;
-				if (groundJumpHoldTicks >= TkGun.JUMP_BACKPACK_GROUND_HOLD_IGNITE_TICKS) {
-					jumpStartedOnGround = false;
-					groundJumpHoldTicks = 0;
-					shouldIgnite = true;
-				}
+			} else if (canIgniteFresh && rollRisingEdge
+					&& isAirborneIgniteReady(player, playerId)) {
+				shouldSendThrust = true;
+				freshIgnition = true;
 			}
-		} else if (!rawPressed) {
-			groundJumpHoldTicks = 0;
-			jumpStartedOnGround = false;
 		}
 
-		if (shouldIgnite) {
+		if (shouldSendThrust) {
 			ClientPlayNetworking.send(
 					new JumpBackpackPayload(true, directionX, directionZ, false));
 			sentJumpPressed = true;
-			if (!localFlightActive) {
+			if (freshIgnition) {
 				localFlightActive = true;
+				cancelledByRoll = false;
 				predictedOriginY = player.getY();
 				predictedThrustTicks = 0;
 			}
-		} else if (eligible && !rawPressed && sentJumpPressed) {
+		} else if (canContinue && !rawJumpPressed && sentJumpPressed) {
 			ClientPlayNetworking.send(
 					new JumpBackpackPayload(false, directionX, directionZ, false));
 			sentJumpPressed = false;
-		} else if (!eligible && sentJumpPressed) {
+		} else if (!canContinue && sentJumpPressed) {
 			ClientPlayNetworking.send(
 					new JumpBackpackPayload(false, 0.0F, 0.0F, false));
 			sentJumpPressed = false;
 			localFlightActive = false;
-		} else if (eligible && directionChanged
-				&& (sentJumpPressed || activeFlight)) {
+		} else if (canContinue && directionChanged
+				&& (sentJumpPressed || inControlledFlight)) {
 			ClientPlayNetworking.send(
-					new JumpBackpackPayload(rawPressed && sentJumpPressed,
+					new JumpBackpackPayload(rawJumpPressed && sentJumpPressed,
 							directionX, directionZ, false));
 		}
 		lastDirectionX = directionX;
@@ -215,7 +288,8 @@ public final class JumpBackpackClientState {
 		Phase current = phase(playerId);
 		boolean inFlight = (current == Phase.FLYING || current == Phase.READY_TO_FLY
 				|| (localFlightActive && current != Phase.FALLING && current != Phase.CLOSE))
-				&& !TkGun.holdingGun(player)
+				&& !cancelledByRoll
+				&& canContinueFlight(player)
 				&& BackpackUpgradeData.canUseJumpThruster(
 						CombatBackpackItem.equippedStack(player))
 				&& !CombatBackpackClientState.jumpEnergyLocked(playerId)
@@ -349,7 +423,7 @@ public final class JumpBackpackClientState {
 		if (client != null && client.player != null) {
 			Phase current = phase(client.player.getId());
 			if ((current == Phase.FLYING || current == Phase.READY_TO_FLY)
-					&& !TkGun.holdingGun(client.player)) {
+					&& canContinueFlight(client.player)) {
 				double hSpeed = client.player.getVelocity().horizontalLength();
 				double factor = MathHelper.clamp(
 						hSpeed / (TkGun.JUMP_BACKPACK_HORIZONTAL_SPEED * 1.1D),
@@ -417,6 +491,7 @@ public final class JumpBackpackClientState {
 				localFlightActive = false;
 				predictedThrustTicks = 0;
 				sentJumpPressed = false;
+				cancelledByRoll = false;
 			} else if (next == Phase.FALLING) {
 				localFlightActive = false;
 			}
@@ -446,7 +521,7 @@ public final class JumpBackpackClientState {
 	 * must not add the vanilla crouch pose over the authored falling clip.
 	 */
 	public static boolean suppressSneakPose(int playerId) {
-		return isActive(playerId);
+		return isActive(playerId) || localFlightActive;
 	}
 
 	public static Phase phase(int playerId) {
@@ -468,11 +543,9 @@ public final class JumpBackpackClientState {
 		ENTRIES.clear();
 		JumpBackpackPlayerAnimation.clearAll();
 		sentJumpPressed = false;
-		previousJumpKey = false;
-		previousSneakKey = false;
-		groundJumpHoldTicks = 0;
-		lastHoldCountTick = -1;
-		jumpStartedOnGround = false;
+		previousRollKey = false;
+		airborneTicks = 0;
+		cancelledByRoll = false;
 		lastDirectionX = 0.0F;
 		lastDirectionZ = 0.0F;
 		localFlightActive = false;

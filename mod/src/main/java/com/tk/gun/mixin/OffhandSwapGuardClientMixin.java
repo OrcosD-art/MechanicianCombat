@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Stops the offhand-swap packet locally so the gun never visually enters the offhand. */
+/** Stops vanilla offhand swap when offhand holds a heavy cannon or main hand holds a melee weapon. */
 @Mixin(ClientCommonNetworkHandler.class)
 public abstract class OffhandSwapGuardClientMixin {
 	@Inject(method = "method_52787", at = @At("HEAD"), cancellable = true)
@@ -19,15 +19,14 @@ public abstract class OffhandSwapGuardClientMixin {
 		if (packet instanceof PlayerActionC2SPacket action
 				&& action.getAction() == PlayerActionC2SPacket.Action.SWAP_ITEM_WITH_OFFHAND) {
 			MinecraftClient client = MinecraftClient.getInstance();
-			if (client.player != null
-					&& (BackpackLauncherRules.isBattleBannerInstalled(
-							client.player)
-					|| BackpackLauncherRules.isVirtualBattleBanner(
-							client.player.getOffHandStack())
-					|| TkGun.isGun(client.player.getMainHandStack())
-					|| (BackpackLauncherRules.hasActiveLauncher(client.player)
-					&& !BackpackLauncherRules.isLaunchable(client.player.getMainHandStack())))) {
-				ci.cancel();
+			if (client.player != null) {
+				var mainHand = client.player.getMainHandStack();
+				var offHand = client.player.getOffHandStack();
+				if (BackpackLauncherRules.isVirtualBattleBanner(offHand)
+						|| TkGun.isHeavyCannon(offHand)
+						|| TkGun.isMeleeWeapon(mainHand)) {
+					ci.cancel();
+				}
 			}
 		}
 	}

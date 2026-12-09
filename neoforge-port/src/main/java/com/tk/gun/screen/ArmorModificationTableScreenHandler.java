@@ -133,6 +133,11 @@ public final class ArmorModificationTableScreenHandler extends ScreenHandler {
 		this(syncId, playerInventory, BlockPos.ORIGIN);
 	}
 
+	/** Persists any pending edits in the working part slots onto equipped armor. */
+	public void flushPartSlots() {
+		syncTableState();
+	}
+
 	@Override
 	public void sendContentUpdates() {
 		syncTableState();

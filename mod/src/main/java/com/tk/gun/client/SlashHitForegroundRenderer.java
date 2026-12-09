@@ -21,9 +21,10 @@ import org.lwjgl.opengl.GL11;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Foreground 3x3-block melee slash hit, matching the authored 48x48 pixels. */
+/** Foreground 3x3-block slash-hit & kill-spark renderer (48x48 px @ 16 px/block). */
 public final class SlashHitForegroundRenderer {
-	private static final float SIZE = 3.0F;
+	private static final float PIXELS_PER_BLOCK = 16.0F;
+	private static final float SIZE = 48.0F / PIXELS_PER_BLOCK;
 	private static final RenderLayer[][] DEPTH_LAYERS =
 			new RenderLayer[SlashHitClientState.PATTERN_COUNT]
 					[SlashHitClientState.FRAME_COUNT];
@@ -37,21 +38,26 @@ public final class SlashHitForegroundRenderer {
 	static {
 		for (int pattern = 0;
 				pattern < SlashHitClientState.PATTERN_COUNT; pattern++) {
-			for (int frame = 0;
-					frame < SlashHitClientState.FRAME_COUNT; frame++) {
-				String suffix = (pattern + 1) + "_" + frame;
+			int frames = SlashHitClientState.frameCount(pattern);
+			boolean killSpark = pattern == SlashHitClientState.KILL_SPARK_PATTERN;
+			for (int frame = 0; frame < frames; frame++) {
+				String texPath = killSpark
+						? "textures/particle/kill_spark_" + frame + ".png"
+						: "textures/particle/slash_hit_" + (pattern + 1)
+								+ "_" + frame + ".png";
+				String nameSuffix = killSpark
+						? "kill_spark_" + frame
+						: (pattern + 1) + "_" + frame;
 				DEPTH_LAYERS[pattern][frame] =
 						AnchorLockRenderLayers.createDepthTested(
-						TkGun.id("textures/particle/slash_hit_"
-								+ suffix + ".png"),
+						TkGun.id(texPath),
 						"mechaniciancombat_slash_hit_depth_"
-								+ suffix);
+								+ nameSuffix);
 				STENCIL_LAYERS[pattern][frame] =
 						AnchorLockRenderLayers.create(
-						TkGun.id("textures/particle/slash_hit_"
-								+ suffix + ".png"),
+						TkGun.id(texPath),
 						"mechaniciancombat_slash_hit_"
-								+ suffix);
+								+ nameSuffix);
 			}
 		}
 	}
@@ -82,13 +88,13 @@ public final class SlashHitForegroundRenderer {
 		List<PreparedEffect> prepared = new ArrayList<>();
 		for (SlashHitClientState.Effect effect : effects) {
 			int frame = effect.age(now);
-			if (frame >= SlashHitClientState.FRAME_COUNT
+			if (frame >= effect.maxFrames()
 					|| prepared.size() >= 255) {
 				continue;
 			}
 			Entity target = context.world().getEntityById(
 					effect.targetEntityId());
-			if (target == null || !target.isAlive()) {
+			if (!effect.isKillSpark() && (target == null || !target.isAlive())) {
 				continue;
 			}
 			prepared.add(new PreparedEffect(effect, target, frame,
@@ -130,6 +136,9 @@ public final class SlashHitForegroundRenderer {
 		GlStateManager._stencilOp(GL11.GL_KEEP, GL11.GL_KEEP,
 				GL11.GL_REPLACE);
 		for (PreparedEffect effect : effects) {
+			if (effect.target() == null) {
+				continue;
+			}
 			GlStateManager._stencilFunc(GL11.GL_ALWAYS,
 					effect.stencilValue(), 0xFF);
 			VertexConsumer buffer = consumers.getBuffer(TARGET_MASK);
@@ -149,13 +158,14 @@ public final class SlashHitForegroundRenderer {
 			Matrix4f matrix, Vec3d camera, Vector3f right, Vector3f up,
 			PreparedEffect effect, boolean stencil) {
 		SlashHitClientState.Effect state = effect.effect();
-		if (stencil) {
+		boolean useStencil = stencil && effect.target() != null;
+		if (useStencil) {
 			GlStateManager._stencilFunc(GL11.GL_NOTEQUAL,
 					effect.stencilValue(), 0xFF);
 		}
 		drawEffectLayer(consumers, matrix, camera, right, up, effect,
 				DEPTH_LAYERS[state.pattern()][effect.frame()]);
-		if (stencil) {
+		if (useStencil) {
 			GlStateManager._stencilFunc(GL11.GL_EQUAL,
 					effect.stencilValue(), 0xFF);
 			drawEffectLayer(consumers, matrix, camera, right, up, effect,

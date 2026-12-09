@@ -56,24 +56,42 @@ public final class KineticSwordFirstPersonRenderer
 		KineticSwordFirstPersonState.update(snapshot);
 		ItemStack stack = new ItemStack(item);
 		instance.currentItemStack = stack;
-		if (!snapshot.animation().equals(lastAnimation)
-				|| snapshot.revision() != lastRevision) {
-			boolean blendRecovery = !snapshot.animation()
-					.equals(lastAnimation)
-					&& snapshot.animation().endsWith("_back-idle");
-			lastAnimation = snapshot.animation();
+		boolean animationChanged = !snapshot.animation().equals(lastAnimation);
+		boolean actionClip = snapshot.animation().startsWith("GS_ATK_")
+				|| snapshot.animation().startsWith("chain_")
+				|| "jump".equals(snapshot.animation())
+				|| "GS_run_jump".equals(snapshot.animation());
+		if (animationChanged
+				|| (actionClip && snapshot.revision() != lastRevision)) {
+			String prevAnimation = lastAnimation;
+			String nextAnimation = snapshot.animation();
+			boolean blendRecovery = animationChanged
+					&& nextAnimation.endsWith("_back-idle");
+			boolean leavingRecoveryToMove = animationChanged
+					&& prevAnimation != null
+					&& (prevAnimation.endsWith("_back-idle")
+							|| "fall_back-idle".equals(prevAnimation)
+							|| "run_fall_back-idle".equals(prevAnimation))
+					&& (nextAnimation.startsWith("GS_walk_")
+							|| "GS_run".equals(nextAnimation)
+							|| "idle".equals(nextAnimation));
+			boolean keepSnapshot = blendRecovery || leavingRecoveryToMove;
+			int blendTicks = leavingRecoveryToMove
+					? ("idle".equals(nextAnimation) ? 2 : 4)
+					: (blendRecovery ? 1 : 0);
+			lastAnimation = nextAnimation;
 			lastRevision = snapshot.revision();
 			var manager = item.getAnimatableInstanceCache()
 					.getManagerForId(instance.getInstanceId(item));
 			var controller = manager.getAnimationControllers()
 					.get("sword_fpa");
 			if (controller != null) {
-				controller.transitionLength(blendRecovery ? 1 : 0);
-				if (!blendRecovery) {
+				controller.transitionLength(blendTicks);
+				if (!keepSnapshot) {
 					controller.forceAnimationReset();
 				}
 			}
-			if (!blendRecovery) {
+			if (!keepSnapshot) {
 				manager.clearSnapshotCache();
 			}
 		}

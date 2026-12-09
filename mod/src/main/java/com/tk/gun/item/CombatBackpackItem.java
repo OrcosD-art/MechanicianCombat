@@ -3,6 +3,7 @@ package com.tk.gun.item;
 import com.tk.gun.TkGun;
 import io.wispforest.accessories.api.AccessoryItem;
 import io.wispforest.accessories.api.AccessoriesCapability;
+import io.wispforest.accessories.api.AccessoriesContainer;
 import io.wispforest.accessories.api.slot.SlotEntryReference;
 import io.wispforest.accessories.api.slot.SlotReference;
 import net.minecraft.entity.LivingEntity;
@@ -45,7 +46,33 @@ public final class CombatBackpackItem extends AccessoryItem implements GeoItem {
 
 	public static ItemStack equippedStack(LivingEntity entity) {
 		return AccessoriesCapability.getOptionally(entity)
-				.map(capability -> capability.getFirstEquipped(
+				.map(CombatBackpackItem::liveEquippedStack)
+				.orElse(ItemStack.EMPTY);
+	}
+
+	/**
+	 * Read the live accessory container rather than the Accessories lookup
+	 * cache. The modification table replaces component data on the equipped
+	 * stack in place; a cached SlotEntryReference can otherwise retain the
+	 * pre-modification stack and hide launcher-specific UI until relog.
+	 */
+	private static ItemStack liveEquippedStack(AccessoriesCapability capability) {
+		for (AccessoriesContainer container :
+				capability.getContainers().values()) {
+			var inventory = container.getAccessories();
+			for (int slot = 0; slot < container.getSize(); slot++) {
+				ItemStack stack = inventory.method_5438(slot);
+				if (!stack.isEmpty()
+						&& stack.getItem() instanceof CombatBackpackItem) {
+					// Callers also persist component changes (stored ammunition,
+					// installed modules and cooldown data) back through this
+					// stack. Returning a copy makes those writes disappear when
+					// the menu performs its next content synchronization.
+					return stack;
+				}
+			}
+		}
+		return java.util.Optional.ofNullable(capability.getFirstEquipped(
 						stack -> stack.getItem() instanceof CombatBackpackItem))
 				.map(SlotEntryReference::stack)
 				.orElse(ItemStack.EMPTY);

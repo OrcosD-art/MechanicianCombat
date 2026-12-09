@@ -19,12 +19,20 @@ import net.minecraft.util.Identifier;
 import net.minecraft.world.World;
 
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * 破垒重炮物品。右键负责举枪瞄准，左键负责射击；专注模式通过 Z 键切换。
  * useAction 使用 NONE，所有武器姿势由 GeckoLib rig 播放。
  */
 public class BowgunItem extends Item {
+	private static volatile Predicate<PlayerEntity> clientAimAllowed =
+			player -> true;
+
+	public static void setClientAimAllowed(Predicate<PlayerEntity> checker) {
+		clientAimAllowed = checker != null ? checker : player -> true;
+	}
+
 	private final Identifier gunId;
 
 	public BowgunItem(Identifier gunId, Settings settings) {
@@ -47,8 +55,9 @@ public class BowgunItem extends Item {
 
 	@Override
 	public boolean onStackClicked(ItemStack stack, Slot slot, ClickType clickType, PlayerEntity player) {
-		// 从副手取出枪械必须保留；只有把鼠标中的物品放进副手时才拒绝。
-		if (isOffhandSlot(slot, player) && !player.currentScreenHandler.getCursorStack().isEmpty()) {
+		// 仅禁止纯近战武器放入副手；重炮允许自由放进副手槽。
+		if (definition().meleeOnly() && isOffhandSlot(slot, player)
+				&& !player.currentScreenHandler.getCursorStack().isEmpty()) {
 			return true;
 		}
 		return super.onStackClicked(stack, slot, clickType, player);
@@ -57,8 +66,8 @@ public class BowgunItem extends Item {
 	@Override
 	public boolean onClicked(ItemStack stack, ItemStack cursorStack, Slot slot, ClickType clickType,
 							 PlayerEntity player, net.minecraft.inventory.StackReference cursorStackReference) {
-		// 鼠标持有枪械时，点击空的或已有物品的副手槽都不会执行交换。
-		return isOffhandSlot(slot, player)
+		// 仅禁止纯近战武器放入副手；重炮允许自由放进副手槽。
+		return (definition().meleeOnly() && isOffhandSlot(slot, player))
 				|| super.onClicked(stack, cursorStack, slot, clickType, player, cursorStackReference);
 	}
 
@@ -97,13 +106,15 @@ public class BowgunItem extends Item {
 		if (definition().meleeOnly()) {
 			return TypedActionResult.fail(stack);
 		}
+		// 重炮仅在副手槽且处于激活持枪态时可右键举枪；放在主手快捷栏时作为普通贴图物品不生效。
+		if (hand != Hand.OFF_HAND || !com.tk.gun.TkGun.isHeavyGunActive(user)) {
+			return TypedActionResult.pass(stack);
+		}
 		// **不可右键瞄准的状态 → 直接屏蔽右键输入**（用户 2026-10-17）：返回 `fail` 就不会
 		// `setCurrentHand`，玩家不会进入"使用物品"状态（没有举枪姿势、没有减速、没有 FOV）。
 		// 客户端看镜像状态；服务端看权威状态（两边同一条规则：翻滚/滑铲 + 结束后 1 秒）。
 		if (world.isClient) {
-			if (user == net.minecraft.client.MinecraftClient.getInstance().player
-					&& !com.tk.gun.client.GunCamera.aimAllowed(
-							net.minecraft.client.MinecraftClient.getInstance())) {
+			if (!clientAimAllowed.test(user)) {
 				return TypedActionResult.fail(stack);
 			}
 		} else if (user instanceof net.minecraft.server.network.ServerPlayerEntity sp) {

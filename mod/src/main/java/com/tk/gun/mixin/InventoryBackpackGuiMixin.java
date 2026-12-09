@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Uses the authored full player-inventory background for backpack storage. */
+/** Uses the authored player-inventory background exposing both backpack ammo (77,44) and offhand (77,62). */
 @Mixin(InventoryScreen.class)
 public abstract class InventoryBackpackGuiMixin {
 	private static final Identifier MECHANICIAN_INVENTORY_BACKGROUND =
@@ -36,24 +36,7 @@ public abstract class InventoryBackpackGuiMixin {
 		InventoryScreen.drawEntity(context, x + 26, y + 8,
 				x + 75, y + 78, 30, 0.0625F, mouseX, mouseY,
 				MinecraftClient.getInstance().player);
+		com.tk.gun.client.LockedArmorGuiOverlay.render(context, this);
 		ci.cancel();
-	}
-
-	@Inject(method = "method_25394(Lnet/minecraft/class_332;IIF)V",
-			at = @At("TAIL"))
-	private void mechaniciancombat$coverStoredOffhand(
-			DrawContext context, float delta, int mouseX, int mouseY,
-			CallbackInfo ci) {
-		if (MinecraftClient.getInstance().player == null
-				|| !BackpackLauncherRules.usesAmmoStorage(
-						MinecraftClient.getInstance().player)) {
-			return;
-		}
-		HandledScreenCoordinateAccessor screen =
-				(HandledScreenCoordinateAccessor) (Object) this;
-		context.drawTexture(MECHANICIAN_INVENTORY_BACKGROUND,
-				screen.mechaniciancombat$getGuiX() + 77,
-				screen.mechaniciancombat$getGuiY() + 62,
-				77.0F, 62.0F, 16, 16, 256, 256);
 	}
 }

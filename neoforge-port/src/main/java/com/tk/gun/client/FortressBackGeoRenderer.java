@@ -110,7 +110,7 @@ public final class FortressBackGeoRenderer
 		FortressBackGeoRenderer renderer = forGunId(gunId);
 		FortressBackAnimatable animatable =
 				FortressBackAnimatable.forPlayer(player);
-		animatable.updateMotion(player, chestCompYDeg, chestCompZDeg);
+		animatable.updateMotion(player, gunId, chestCompYDeg, chestCompZDeg);
 		RenderLayer layer = RenderLayer.getEntityCutoutNoCull(renderer.textureId);
 		renderer.render(matrices, animatable, consumers, layer, null,
 				light, tickDelta);

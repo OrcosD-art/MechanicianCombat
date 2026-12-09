@@ -135,6 +135,120 @@ public final class MechanicianArmorGeometry {
 				new AnimationPose(animation, seconds));
 	}
 
+	/**
+	 * Renders equipped armor sub-parts (C1 totem, C2 shoulder shield, C3 soul
+	 * chain, T1 soul anchor, F1 boot thruster) onto the corresponding bone of
+	 * the Armor Dressing Station's standing player figure.
+	 */
+	public static void renderStationPart(
+			PlayerEntity player,
+			String stationBoneName,
+			MatrixStack matrices,
+			VertexConsumerProvider consumers,
+			int light) {
+		if (player == null || stationBoneName == null) {
+			return;
+		}
+		ItemStack chest = player.getEquippedStack(EquipmentSlot.CHEST);
+		ItemStack legs = player.getEquippedStack(EquipmentSlot.LEGS);
+		ItemStack feet = player.getEquippedStack(EquipmentSlot.FEET);
+		boolean hasC1 = ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C1);
+		boolean hasC2 = ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C2);
+		boolean hasC3 = ArmorUpgradeData.hasPart(chest, ArmorPartItem.Kind.C3);
+		boolean hasT1 = ArmorUpgradeData.hasPart(legs, ArmorPartItem.Kind.T1);
+		boolean hasF1 = ArmorUpgradeData.hasPart(feet, ArmorPartItem.Kind.F1);
+		if (player == MinecraftClient.getInstance().player) {
+			hasC1 = hasC1 || ArmorAbilityClientState.totemInstalled();
+			hasC2 = hasC2 || ArmorAbilityClientState.shieldInstalled();
+			hasC3 = hasC3 || ArmorAbilityClientState.soulChainInstalled();
+		}
+
+		Geometry geometry = null;
+		Part part = null;
+		boolean featureOnly = true;
+		Set<Feature> installed = EnumSet.noneOf(Feature.class);
+		if (hasC1) installed.add(Feature.C1);
+		if (hasC2) installed.add(Feature.C2);
+		if (hasC3) installed.add(Feature.C3);
+		if (hasT1) installed.add(Feature.T1);
+		if (hasF1) installed.add(Feature.F1);
+
+		switch (stationBoneName) {
+			case "chest" -> {
+				if (!hasC1 && !hasT1) {
+					return;
+				}
+				geometry = get(MechanicianArmorPiece.CHESTPLATE);
+				part = Part.BODY;
+				featureOnly = true;
+			}
+			case "arm_left" -> {
+				if (!hasC2) {
+					return;
+				}
+				geometry = getShoulderShield();
+				part = Part.RIGHT_ARM;
+				featureOnly = false;
+			}
+			case "arm_right" -> {
+				if (!hasC3) {
+					return;
+				}
+				geometry = get(MechanicianArmorPiece.CHESTPLATE);
+				part = Part.LEFT_ARM;
+				featureOnly = true;
+			}
+			case "leg_left" -> {
+				if (!hasF1) {
+					return;
+				}
+				geometry = getBootsThruster();
+				part = Part.RIGHT_LEG;
+				featureOnly = false;
+			}
+			case "leg_right" -> {
+				if (!hasF1) {
+					return;
+				}
+				geometry = getBootsThruster();
+				part = Part.LEFT_LEG;
+				featureOnly = false;
+			}
+			default -> {
+				return;
+			}
+		}
+
+		List<Cube> cubes = geometry.cubes.get(part);
+		if (cubes == null || cubes.isEmpty()) {
+			return;
+		}
+		matrices.push();
+		try {
+			// Map MechanicianArmorGeometry Y-down coordinates (y=0 shoulders, y=24 feet)
+			// directly into ArmorDressingStation Y-up space (y=26 shoulders, y=2 feet).
+			matrices.translate(0.0F, 26.0F * PIXEL, 0.0F);
+			matrices.scale(1.0F, -1.0F, 1.0F);
+			for (Cube cube : cubes) {
+				if (featureOnly) {
+					if (cube.feature == null || !installed.contains(cube.feature)) {
+						continue;
+					}
+				} else if (cube.feature != null && !installed.contains(cube.feature)) {
+					continue;
+				}
+				if (cube.effectCube && !isBootThrusterEffectVisible(player)) {
+					continue;
+				}
+				renderCube(matrices, consumers, geometry, cube, light,
+						player, 0.0F, 0.0F, 0.0F,
+						0.0F, 0.0F, 0.0F, null);
+			}
+		} finally {
+			matrices.pop();
+		}
+	}
+
 	public static void render(MechanicianArmorPiece piece, ItemStack stack,
 							  MatrixStack matrices,
 							  VertexConsumerProvider consumers,
@@ -262,8 +376,9 @@ public final class MechanicianArmorGeometry {
 		}
 		com.tk.gun.item.CombatBackpackAnimation.Phase backpackPhase =
 				com.tk.gun.item.CombatBackpackAnimation.phase(entityId);
-		if (backpackPhase == com.tk.gun.item.CombatBackpackAnimation.Phase.READY_TO_FLY
-				|| backpackPhase == com.tk.gun.item.CombatBackpackAnimation.Phase.FLYING) {
+		if (jumpPhase != JumpBackpackClientState.Phase.FALLING
+				&& (backpackPhase == com.tk.gun.item.CombatBackpackAnimation.Phase.READY_TO_FLY
+						|| backpackPhase == com.tk.gun.item.CombatBackpackAnimation.Phase.FLYING)) {
 			return true;
 		}
 		// 2. Player in swimming pose
@@ -608,11 +723,11 @@ public final class MechanicianArmorGeometry {
 					"topRightFront", "topRightBack",
 					"bottomRightBack", "bottomRightFront"};
 			case "DOWN" -> new String[]{
-					"bottomLeftBack", "bottomLeftFront",
-					"bottomRightFront", "bottomRightBack"};
+					"bottomRightBack", "bottomRightFront",
+					"bottomLeftFront", "bottomLeftBack"};
 			default -> new String[]{
-					"bottomLeftBack", "bottomLeftFront",
-					"bottomRightFront", "bottomRightBack"};
+					"bottomRightBack", "bottomRightFront",
+					"bottomLeftFront", "bottomLeftBack"};
 		};
 	}
 

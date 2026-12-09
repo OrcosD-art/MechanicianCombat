@@ -459,7 +459,12 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 		if (hand != Hand.MAIN_HAND) {
 			return ActionResult.PASS;
 		}
-		if (!isLanded() || isGunTaken() || !player.getMainHandStack().isEmpty()) {
+		if (!isLanded() || isGunTaken()) {
+			return ActionResult.PASS;
+		}
+		boolean offhandEmpty = player.getOffHandStack().isEmpty();
+		boolean mainEmpty = player.getMainHandStack().isEmpty();
+		if (!offhandEmpty && !mainEmpty) {
 			return ActionResult.PASS;
 		}
 		if (getWorld().isClient()) {
@@ -470,10 +475,14 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 						.itemForVariant(gunVariant()))
 				: storedGun.copyWithCount(1);
 		storedGun = ItemStack.EMPTY;
-		player.setStackInHand(Hand.MAIN_HAND, reward);
+		// 优先直接装备至副手槽；若副手已有物品则放入空主手。
+		player.setStackInHand(offhandEmpty ? Hand.OFF_HAND : Hand.MAIN_HAND, reward);
 		player.getInventory().markDirty();
 		if (player instanceof ServerPlayerEntity serverPlayer) {
 			serverPlayer.currentScreenHandler.sendContentUpdates();
+			if (offhandEmpty) {
+				com.tk.gun.TkGunServer.activateOffhandHeavyGun(serverPlayer);
+			}
 		}
 		playPodSound(RELOAD2_SOUND, 0.9F, 1.05F);
 		dataTracker.set(GUN_TAKEN, true);

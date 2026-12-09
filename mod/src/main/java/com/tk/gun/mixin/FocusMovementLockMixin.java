@@ -44,7 +44,7 @@ public abstract class FocusMovementLockMixin {
 				&& !soulAnchorDragLock) {
 			return;
 		}
-		boolean focusLock = GunClientState.focusish(playerId);
+		boolean focusLock = GunClientState.focusMovementLocked(playerId);
 		GunClientState.Entry entry = GunClientState.get(playerId);
 		boolean dashMeleeHold = entry != null && entry.active()
 				&& entry.dashMeleeActive;
@@ -59,7 +59,11 @@ public abstract class FocusMovementLockMixin {
 		boolean holdOverLock = entry != null && entry.state == TkGun.State.MELEE
 				&& entry.meleeHoldOver && !entry.meleeReturning;
 		boolean skillJumpLock = entry != null
-				&& entry.state == TkGun.State.SKILL_JUMP;
+				&& entry.state == TkGun.State.SKILL_JUMP
+				&& !TkGun.isBasicCombatWeapon(client.player);
+		boolean basicCombatAirControl = entry != null
+				&& entry.state == TkGun.State.SKILL_JUMP
+				&& TkGun.isBasicCombatWeapon(client.player);
 		boolean fallAttackLock = entry != null
 				&& (entry.state == TkGun.State.FALL_ATTACK
 						|| entry.state == TkGun.State.FALL_ATTACK_RECOVERY);
@@ -72,6 +76,17 @@ public abstract class FocusMovementLockMixin {
 				|| mortarLock || slideLock;
 		KeyboardInput self = (KeyboardInput) (Object) this;
 		if (!movementLock) {
+			if (basicCombatAirControl) {
+				// Regular unboosted melee jumps restore full 100% directional
+				// air movement; boosted sprint leaps retain 30% micro-steering.
+				if (entry.kineticSwordRunJump) {
+					self.movementForward *= TkGun.BASIC_COMBAT_JUMP_AIR_CONTROL;
+					self.movementSideways *= TkGun.BASIC_COMBAT_JUMP_AIR_CONTROL;
+				}
+				self.jumping = false;
+				self.sneaking = false;
+				return;
+			}
 			float meleeMultiplier =
 					MeleeMovementSlowdown.inputMultiplier(playerId);
 			self.movementForward *= meleeMultiplier;
@@ -82,9 +97,27 @@ public abstract class FocusMovementLockMixin {
 			}
 			return;
 		}
-		if (movementLock && !TkGunClient.isRollTriggerTick(client)) {
+		boolean rollTrigger = TkGunClient.isRollTriggerTick(client);
+		if (movementLock && !rollTrigger) {
 			self.movementForward = 0.0F;
 			self.movementSideways = 0.0F;
+			if (client.player.isSprinting()) {
+				client.player.setSprinting(false);
+			}
+			// Brake residual horizontal inertia (e.g. sprint momentum or ice) during
+			// stationary focus/mortar stances, while preserving AIM_SLIDE forward glide.
+			boolean allowSlideGlide = entry != null
+					&& entry.state == TkGun.State.AIM_SLIDE;
+			if ((focusLock || mortarLock) && !allowSlideGlide
+					&& client.player.isOnGround()) {
+				var velocity = client.player.getVelocity();
+				double horizSq = velocity.x * velocity.x + velocity.z * velocity.z;
+				if (horizSq > 1.0E-6D && horizSq <= 0.16D) {
+					double factor = horizSq < 0.0009D ? 0.0D : 0.25D;
+					client.player.setVelocity(
+							velocity.x * factor, velocity.y, velocity.z * factor);
+				}
+			}
 		}
 		self.jumping = false;
 		if (!soulAnchorDragLock) {

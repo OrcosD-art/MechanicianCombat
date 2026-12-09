@@ -397,8 +397,9 @@ public final class CombatBackpackGeoRenderer
 		}
 		CombatBackpackAnimation.Phase backpackPhase =
 				CombatBackpackAnimation.phase(entityId);
-		if (backpackPhase == CombatBackpackAnimation.Phase.READY_TO_FLY
-				|| backpackPhase == CombatBackpackAnimation.Phase.FLYING) {
+		if (jumpPhase != JumpBackpackClientState.Phase.FALLING
+				&& (backpackPhase == CombatBackpackAnimation.Phase.READY_TO_FLY
+						|| backpackPhase == CombatBackpackAnimation.Phase.FLYING)) {
 			return true;
 		}
 		if (entity.isSwimming()

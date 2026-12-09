@@ -23,11 +23,12 @@ public final class MeleeImpactClientState {
 		for (int index = 0; index < payload.targetIds().length; index++) {
 			Entity target = client.world.getEntityById(
 					payload.targetIds()[index]);
-			if (target == null || !target.isAlive()) {
-				continue;
-			}
 			int effectId = index < payload.effectIds().length
 					? payload.effectIds()[index] : 0;
+			boolean killSpark = effectId == com.tk.gun.TkGunParticles.KILL_SPARK_EFFECT_ID;
+			if (target == null || (!target.isAlive() && !killSpark)) {
+				continue;
+			}
 			if (effectId >= 0) {
 				SlashHitClientState.spawn(attacker, target, effectId);
 			}

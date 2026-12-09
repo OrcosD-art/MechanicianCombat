@@ -42,7 +42,9 @@ public final class JumpBackpackPlayerAnimation {
 	public static void apply(AbstractClientPlayerEntity player,
 			JumpBackpackClientState.Phase phase) {
 		Identifier clip = switch (phase) {
-			case READY_TO_FLY, FLYING -> JUMP_ANIMATION;
+			case READY_TO_FLY, FLYING ->
+					JumpBackpackClientState.isFlyingBackward(player.getId())
+							? FALLING_ANIMATION : JUMP_ANIMATION;
 			case FALLING -> FALLING_ANIMATION;
 			default -> null;
 		};
@@ -69,7 +71,7 @@ public final class JumpBackpackPlayerAnimation {
 			return;
 		}
 		PlayerAnimationTransitions.play(layer,
-				new HoldAnimation(clip, playable.playAnimation()),
+				new HoldAnimation(player.getId(), clip, playable.playAnimation()),
 				PlayerAnimationTransitions.QUICK_TICKS);
 		ACTIVE.put(uuid, clip);
 		TkGun.LOGGER.info("[mechaniciancombat] PlayerAnimator play {} for {}", clip, uuid);
@@ -113,13 +115,16 @@ public final class JumpBackpackPlayerAnimation {
 	 * end. PlayerAnimator's normal one-shot player deactivates at that point.
 	 */
 	private static final class HoldAnimation implements IAnimation {
+		private final int playerId;
 		private final Identifier clip;
 		private final IActualAnimation<?> animation;
 		private final Set<String> loggedParts = new HashSet<>();
 		private boolean running = true;
 		private int ageTicks;
 
-		private HoldAnimation(Identifier clip, IActualAnimation<?> animation) {
+		private HoldAnimation(int playerId, Identifier clip,
+				IActualAnimation<?> animation) {
+			this.playerId = playerId;
 			this.clip = clip;
 			this.animation = animation;
 		}
@@ -143,6 +148,16 @@ public final class JumpBackpackPlayerAnimation {
 		public Vec3f get3DTransform(String part, TransformType type,
 				float tickDelta, Vec3f fallback) {
 			Vec3f value = animation.get3DTransform(part, type, tickDelta, fallback);
+			if ("body".equals(part) && type == TransformType.ROTATION) {
+				float pitchOffset = JumpBackpackClientState.bodyPitchTiltRad(playerId);
+				float rollOffset = JumpBackpackClientState.bodyRollTiltRad(playerId);
+				if (Math.abs(pitchOffset) > 1.0E-4F || Math.abs(rollOffset) > 1.0E-4F) {
+					value = new Vec3f(
+							value.getX() + pitchOffset,
+							value.getY(),
+							value.getZ() + rollOffset);
+				}
+			}
 			String diagnosticPart = part + ":" + type + ":" + ageTicks;
 			if (Set.of("body", "torso", "leftArm", "rightArm",
 					"head", "leftLeg", "rightLeg").contains(part)

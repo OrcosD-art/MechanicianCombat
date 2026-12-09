@@ -52,7 +52,17 @@ public final class ThunderHammerFirstPersonState {
 		}
 		long revision = gun == null ? 0L : gun.shotSeq;
 		String name;
-		if (gun != null && gun.state == TkGun.State.MELEE) {
+		boolean movingInput = player.isOnGround()
+				&& (TkGunClient.hasMovementInput(id) || TkGunClient.isMoving(id));
+		boolean earlyExitMelee = gun != null && gun.state == TkGun.State.MELEE
+				&& (gun.meleeReturning || gun.thunderHammerExReturning)
+				&& movingInput
+				&& gun.total > 0 && gun.total - gun.elapsed <= 2;
+		boolean earlyExitLanding = gun != null && gun.state == TkGun.State.IDLE
+				&& movingInput
+				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
+				&& gun.kineticSwordLandingIdleUntil - TkGunClient.ticks() <= 2;
+		if (gun != null && gun.state == TkGun.State.MELEE && !earlyExitMelee) {
 			int step = Math.max(1, Math.min(4, gun.shotIndex));
 			if (gun.thunderHammerExReturning) {
 				name = gun.thunderHammerExStage <= 2
@@ -74,7 +84,8 @@ public final class ThunderHammerFirstPersonState {
 					id, gun.kineticSwordRunJump);
 		} else if (gun != null && gun.state == TkGun.State.IDLE
 				&& player.isOnGround()
-				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil) {
+				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
+				&& !earlyExitLanding) {
 			resetRunBridges(gun.kineticSwordLandingFromRunJump);
 			name = "fall_back-idle";
 		} else if (!player.isOnGround()) {

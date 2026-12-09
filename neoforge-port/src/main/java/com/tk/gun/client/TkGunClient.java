@@ -72,6 +72,8 @@ public class TkGunClient implements ClientModInitializer {
 	private static boolean focusKeyDown = false;
 	private static boolean jumpKeyDown = false;
 	private static int lastBasicCombatGroundedTick = -100;
+	/** RTT grace window after sending Silent Storm GunJumpPayload so immediate Z pre-input is not misrouted as Focus. */
+	private static int silentStormJumpPendingUntil = -1;
 	private static boolean kineticSwordMoveInput = false;
 	private static boolean kineticSwordBackwardInput = false;
 	private static int kineticSwordSpecialPacketShotSeq = -1;
@@ -109,7 +111,7 @@ public class TkGunClient implements ClientModInitializer {
 		return null;
 	}
 
-	private static boolean readRollKeyDown(MinecraftClient client) {
+	static boolean readRollKeyDown(MinecraftClient client) {
 		if (!CombatRollHook.isInstalled()) {
 			return fallbackRollKey != null && client.currentScreen == null
 					&& fallbackRollKey.isPressed();
@@ -294,6 +296,11 @@ public class TkGunClient implements ClientModInitializer {
 		float walkBobWeight;
 		/** walk_* 动画倍速 = 实际水平速度 / 标准步行速度。 */
 		float walkAnimationSpeed = 1.0F;
+		/** 非解耦加速疾跑侧移时的渲染期机身偏转角（度，右正左负）与压弯侧倾角（度）。 */
+		float prevCoupledStrafeYawDeg;
+		float coupledStrafeYawDeg;
+		float prevCoupledStrafeBankDeg;
+		float coupledStrafeBankDeg;
 	}
 
 	private static final Map<Integer, Move> MOVES = new HashMap<>();
@@ -336,6 +343,28 @@ public class TkGunClient implements ClientModInitializer {
 		return m == null ? 1.0F : m.walkAnimationSpeed;
 	}
 
+	/** Coupled boosted sprint render-only body yaw offset (radians, + = turn right). */
+	public static float coupledSprintYawRad(int entityId, float partialTick) {
+		Move m = MOVES.get(entityId);
+		if (m == null) {
+			return 0.0F;
+		}
+		float deg = net.minecraft.util.math.MathHelper.lerp(
+				partialTick, m.prevCoupledStrafeYawDeg, m.coupledStrafeYawDeg);
+		return Math.abs(deg) < 0.05F ? 0.0F : (float) Math.toRadians(deg);
+	}
+
+	/** Coupled boosted sprint render-only inward bank roll (radians, + = bank right). */
+	public static float coupledSprintBankRad(int entityId, float partialTick) {
+		Move m = MOVES.get(entityId);
+		if (m == null) {
+			return 0.0F;
+		}
+		float deg = net.minecraft.util.math.MathHelper.lerp(
+				partialTick, m.prevCoupledStrafeBankDeg, m.coupledStrafeBankDeg);
+		return Math.abs(deg) < 0.05F ? 0.0F : (float) Math.toRadians(deg);
+	}
+
 	/**
 	 * 清掉某玩家“刚移动过”的保持窗。
 	 *
@@ -352,6 +381,10 @@ public class TkGunClient implements ClientModInitializer {
 			m.walkPhase = 0.0F;
 			m.walkBobWeight = 0.0F;
 			m.walkAnimationSpeed = 1.0F;
+			m.prevCoupledStrafeYawDeg = 0.0F;
+			m.coupledStrafeYawDeg = 0.0F;
+			m.prevCoupledStrafeBankDeg = 0.0F;
+			m.coupledStrafeBankDeg = 0.0F;
 		}
 	}
 
@@ -484,11 +517,14 @@ public class TkGunClient implements ClientModInitializer {
 				SoulAnchorSkillClientState.ready(entityId);
 		boolean anchorDashSprint = soulAnchorReady
 				&& GunClientState.dashing(entityId);
-		// run has no directional variants. Use it only for real forward movement;
-		// backpedaling and strafing must use their corresponding walk_* animation.
+		boolean boostedSprint = GunClientState.dashing(entityId);
+		// During boosted sprint, diagonal and lateral (A/D) movement also play
+		// the sprint clip while BowgunRigRenderer smoothly turns the rendered
+		// body toward the travel direction and keeps the head locked on crosshair.
 		if ((!soulAnchorReady || anchorDashSprint) && !m.aiming
-				&& (m.sprinting || speed > RUN_SPEED_MIN)
-				&& fwd > 0.0D && Math.abs(fwd) >= Math.abs(right)) {
+				&& ((m.sprinting || speed > RUN_SPEED_MIN)
+						&& fwd > 0.0D && Math.abs(fwd) >= Math.abs(right)
+						|| (boostedSprint && fwd >= -0.05D * speed))) {
 			return "run";
 		}
 		if (Math.abs(fwd) >= Math.abs(right)) {
@@ -613,6 +649,52 @@ public class TkGunClient implements ClientModInitializer {
 					m.walkPhase = 0.0F;
 					m.walkAnimationSpeed = 1.0F;
 				}
+			}
+			// Coupled boosted-sprint render-only body yaw + inward bank toward
+			// lateral/diagonal movement so A/D strafing sprints smoothly without
+			// crab-walk sliding while keeping entity yaw & crosshair untouched.
+			m.prevCoupledStrafeYawDeg = m.coupledStrafeYawDeg;
+			m.prevCoupledStrafeBankDeg = m.coupledStrafeBankDeg;
+			float targetStrafeYaw = 0.0F;
+			float targetStrafeBank = 0.0F;
+			boolean coupledMode = player != client.player
+					|| !ShoulderCouplingState.usesCameraRelativeSteering(client);
+			boolean idleState = ge == null || ge.state == TkGun.State.IDLE;
+			if (coupledMode && idleState && player.isOnGround()
+					&& TkGun.holdingGun(player)
+					&& GunClientState.dashing(player.getId())
+					&& !aiming && !GunClientState.focusish(player.getId())
+					&& !WarBannerSkillClientState.isActive(player.getId())
+					&& !SoulAnchorSkillClientState.active(player.getId())
+					&& dx * dx + dz * dz > MOVING_EPS2) {
+				double yawRad = Math.toRadians(player.getYaw());
+				double fwdProj = dx * (-Math.sin(yawRad)) + dz * Math.cos(yawRad);
+				double rightProj = dx * (-Math.cos(yawRad)) + dz * (-Math.sin(yawRad));
+				double moveSpeed = Math.hypot(dx, dz);
+				if (fwdProj >= -0.05D * moveSpeed && Math.abs(rightProj) > 0.02D) {
+					double moveAngleDeg = Math.toDegrees(
+							Math.atan2(rightProj, Math.max(0.0D, fwdProj)));
+					targetStrafeYaw = (float) net.minecraft.util.math.MathHelper.clamp(
+							moveAngleDeg, -78.0D, 78.0D);
+					targetStrafeBank = (float) (net.minecraft.util.math.MathHelper.clamp(
+							moveAngleDeg / 78.0D, -1.0D, 1.0D) * 10.0D);
+				}
+			}
+			if (!idleState) {
+				// Snap rapidly back to crosshair heading the moment an action starts.
+				m.coupledStrafeYawDeg *= 0.25F;
+				m.coupledStrafeBankDeg *= 0.25F;
+			} else {
+				float blend = Math.abs(targetStrafeYaw) > Math.abs(m.coupledStrafeYawDeg)
+						? 0.42F : 0.36F;
+				m.coupledStrafeYawDeg = net.minecraft.util.math.MathHelper.lerp(
+						blend, m.coupledStrafeYawDeg, targetStrafeYaw);
+				m.coupledStrafeBankDeg = net.minecraft.util.math.MathHelper.lerp(
+						blend, m.coupledStrafeBankDeg, targetStrafeBank);
+			}
+			if (targetStrafeYaw == 0.0F && Math.abs(m.coupledStrafeYawDeg) < 0.15F) {
+				m.coupledStrafeYawDeg = 0.0F;
+				m.coupledStrafeBankDeg = 0.0F;
 			}
 			m.x = player.getX();
 			m.z = player.getZ();
@@ -1322,6 +1404,7 @@ public class TkGunClient implements ClientModInitializer {
 			CombatBackpackGeoRenderer.clearPoseDiagnostics();
 			MechanicianArmorGeometry.clearCache();
 		}
+		SlashHitStencilBuffer.prewarmMainFramebuffer(client);
 		GunClientState.tickAll();
 		CombatBackpackClientState.tick(client);
 		JumpBackpackClientState.tick(client);
@@ -1371,6 +1454,7 @@ public class TkGunClient implements ClientModInitializer {
 			rollKeyDown = false;
 			reloadKeyDown = false;
 			jumpKeyDown = false;
+			silentStormJumpPendingUntil = -1;
 			focusKeyDown = false;
 			helmetToggleKeyDown = false;
 			kineticSwordSpecialPacketShotSeq = -1;
@@ -1439,8 +1523,14 @@ public class TkGunClient implements ClientModInitializer {
 			lastBasicCombatGroundedTick = ticks;
 		}
 		if (jumpDown && !jumpKeyDown
-				&& (silentStorm || fortress || basicCombatWeapon)) {
+				&& (silentStorm || fortress
+						|| (basicCombatWeapon
+								&& !JumpBackpackClientState.isInControlledFlight(
+										client.player.getId())))) {
 			ClientPlayNetworking.send(new GunJumpPayload(true));
+			if (silentStorm && client.player.isOnGround()) {
+				silentStormJumpPendingUntil = ticks + 4;
+			}
 			// Instant client-side launch prediction for melee leaps (grounded or
 			// within 2-tick coyote time) removes the 1-2 tick RTT takeoff delay.
 			if (basicCombatWeapon
@@ -1473,13 +1563,31 @@ public class TkGunClient implements ClientModInitializer {
 			ClientPlayNetworking.send(
 					new GunJumpPayload(false));
 			if (jumpCurState != null
-					&& jumpCurState.state == TkGun.State.SKILL_JUMP) {
+					&& jumpCurState.state == TkGun.State.SKILL_JUMP
+					&& !GunClientState.isMeleeJumpThrusterActive(
+							client.player.getId())) {
 				var curVel = client.player.getVelocity();
 				if (curVel.y > 0.0D) {
 					client.player.setVelocity(curVel.x,
 							curVel.y * TkGun.BASIC_COMBAT_JUMP_RELEASE_VY_MULTIPLIER,
 							curVel.z);
 				}
+			}
+		}
+		if (basicCombatWeapon
+				&& jumpCurState != null
+				&& jumpCurState.state == TkGun.State.SKILL_JUMP
+				&& GunClientState.isMeleeJumpThrusterActive(
+						client.player.getId())
+				&& !jumpCurState.kineticSwordRunJump) {
+			// Mirror server walk-speed horizontal cap during normal vertical thruster climb.
+			client.player.setSprinting(false);
+			var curVel = client.player.getVelocity();
+			double hLen = Math.hypot(curVel.x, curVel.z);
+			if (hLen > TkGun.MELEE_THRUSTER_VERTICAL_WALK_SPEED) {
+				double scale = TkGun.MELEE_THRUSTER_VERTICAL_WALK_SPEED / hLen;
+				client.player.setVelocity(curVel.x * scale, curVel.y,
+						curVel.z * scale);
 			}
 		}
 		boolean kineticMoveInput = kineticSword
@@ -1549,10 +1657,13 @@ public class TkGunClient implements ClientModInitializer {
 					GunClientState.get(client.player.getId());
 			boolean silentStormHeld = TkGun.definition(client.player).id()
 					.equals(TkGun.id("abyssal_ancient_cannon"));
-			if (silentStormHeld && jumpState != null
-					&& jumpState.state == TkGun.State.SKILL_JUMP) {
+			boolean silentStormJumping = (jumpState != null
+					&& jumpState.state == TkGun.State.SKILL_JUMP)
+					|| (ticks <= silentStormJumpPendingUntil);
+			if (silentStormHeld && silentStormJumping) {
 				ClientPlayNetworking.send(
 						new GunFallAttackPayload());
+				silentStormJumpPendingUntil = -1;
 				focusKeyDown = true;
 				fallAttackInputConsumed = true;
 				TkGun.LOGGER.info("[mechaniciancombat] Z pre-input -> queue Silent Storm fall_attack");
@@ -1749,10 +1860,12 @@ public class TkGunClient implements ClientModInitializer {
 				&& com.tk.gun.item.MechanicianUndersuitItem
 						.canUseArmorDodge(client.player);
 		boolean armorDodgeLocked = armorDodge
-				&& GunClientState.armorDodgeLocked(client.player.getId());
+				&& (GunClientState.armorDodgeLocked(client.player.getId())
+						|| JumpBackpackClientState.consumesAirborneRollKey(client));
 		if (rollDown && !rollKeyDown
 				&& (holdingGunNow || armorDodge)
 				&& !armorDodgeLocked
+				&& !JumpBackpackClientState.consumesAirborneRollKey(client)
 				&& !SoulAnchorSkillClientState.chainSlideLocksDodge(
 						client.player.getId())) {
 			GunClientState.Entry rollState = GunClientState.get(client.player.getId());
@@ -1856,7 +1969,7 @@ public class TkGunClient implements ClientModInitializer {
 				backward);
 	}
 
-	private static boolean keyDown(MinecraftClient client, KeyBinding binding) {
+	static boolean keyDown(MinecraftClient client, KeyBinding binding) {
 		try {
 			InputUtil.Key key = InputUtil.fromTranslationKey(binding.getBoundKeyTranslationKey());
 			return isInputDown(client, key);

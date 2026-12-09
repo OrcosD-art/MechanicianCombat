@@ -42,10 +42,19 @@ public final class KineticSwordFirstPersonState {
 
 		long revision = gun == null ? 0L : gun.shotSeq;
 		String name;
+		boolean movingInput = player.isOnGround()
+				&& (TkGunClient.hasMovementInput(id) || TkGunClient.isMoving(id));
+		boolean earlyExitMelee = gun != null && gun.state == TkGun.State.MELEE
+				&& gun.meleeReturning && movingInput
+				&& gun.total > 0 && gun.total - gun.elapsed <= 2;
+		boolean earlyExitLanding = gun != null && gun.state == TkGun.State.IDLE
+				&& movingInput
+				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
+				&& gun.kineticSwordLandingIdleUntil - TkGunClient.ticks() <= 2;
 		if (gun != null && gun.state == TkGun.State.SKILL_JUMP) {
 			name = GunClientState.kineticSwordJumpAnimation(
 					id, gun.kineticSwordRunJump);
-		} else if (gun != null && gun.state == TkGun.State.MELEE) {
+		} else if (gun != null && gun.state == TkGun.State.MELEE && !earlyExitMelee) {
 			int step = Math.max(1, Math.min(6, gun.shotIndex));
 			name = gun.meleeReturning
 					? TkGun.kineticSwordBackIdleAnimation(
@@ -55,27 +64,34 @@ public final class KineticSwordFirstPersonState {
 									gun.kineticSwordSpecial)
 							: "GS_ATK_" + step;
 		} else if (gun != null && gun.state == TkGun.State.IDLE
-				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil) {
-			name = "fall_back-idle";
+				&& player.isOnGround()
+				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
+				&& !earlyExitLanding) {
+			name = gun.kineticSwordLandingFromRunJump
+					? "run_fall_back-idle" : "fall_back-idle";
 		} else if (!player.isOnGround()) {
-			name = GunClientState.kineticSwordJumpAnimation(id,
-					gun != null && gun.kineticSwordRunJump);
+			boolean boostedAir = gun != null
+					&& (gun.kineticSwordRunJump || GunClientState.dashing(id));
+			name = GunClientState.kineticSwordJumpAnimation(id, boostedAir);
 		} else {
 			String walk = TkGunClient.walkAnimation(id);
-			boolean moving = TkGunClient.isMoving(id)
-					|| TkGunClient.hasMovementInput(id);
+			boolean hasInput = TkGunClient.hasMovementInput(id);
+			boolean moving = TkGunClient.isMoving(id) || hasInput;
 			boolean sprintInput = player.isSprinting();
 			MinecraftClient client = MinecraftClient.getInstance();
-			if (player == client.player) {
+			boolean localPlayer = player == client.player;
+			if (localPlayer) {
 				sprintInput = sprintInput
 						|| client.options.sprintKey.isPressed();
 			}
 			double horizontalSpeed = player.getVelocity().horizontalLength();
-			boolean running = moving && (walk != null && "run".equals(walk)
-					|| sprintInput || horizontalSpeed >= 0.25D);
+			boolean running = (!localPlayer || hasInput) && moving
+					&& (walk != null && "run".equals(walk)
+							|| sprintInput || horizontalSpeed >= 0.25D);
 			if (running) {
 				name = "GS_run";
-			} else if (walk != null && walk.startsWith("walk_")) {
+			} else if ((!localPlayer || hasInput)
+					&& walk != null && walk.startsWith("walk_")) {
 				name = "GS_" + walk;
 			} else {
 				name = "idle";

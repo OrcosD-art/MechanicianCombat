@@ -23,6 +23,8 @@ final class SlashHitStencilBuffer {
 	private static boolean nativeChecked;
 	private static Method nativeIsStencilEnabled;
 	private static Method nativeEnableStencil;
+	private static int prewarmedFbo = INVALID;
+	private static boolean pendingNativeEnable;
 
 	private static int attachedFbo = INVALID;
 	private static int renderbuffer = INVALID;
@@ -71,18 +73,61 @@ final class SlashHitStencilBuffer {
 		restoreFramebuffer(previousFbo);
 	}
 
-	private static boolean tryNativeNeoForgeStencil(Framebuffer framebuffer) {
-		if (!nativeChecked) {
-			nativeChecked = true;
-			try {
-				Class<?> cls = framebuffer.getClass();
-				nativeIsStencilEnabled = cls.getMethod("isStencilEnabled");
-				nativeEnableStencil = cls.getMethod("enableStencil");
-			} catch (ReflectiveOperationException ignored) {
-				nativeIsStencilEnabled = null;
-				nativeEnableStencil = null;
-			}
+	/**
+	 * Safely pre-enables NeoForge's native stencil buffer on the main
+	 * framebuffer outside world rendering (on client tick). Calling
+	 * {@code RenderTarget#enableStencil()} mid-frame inside
+	 * {@code AFTER_ENTITIES} triggers {@code RenderTarget#resize}, which wipes
+	 * the active main framebuffer to solid black for one frame on the first hit
+	 * after launch.
+	 */
+	static void prewarmMainFramebuffer(net.minecraft.client.MinecraftClient client) {
+		if (client == null) {
+			return;
 		}
+		Framebuffer fb = client.getFramebuffer();
+		if (fb == null || fb.fbo < 0) {
+			return;
+		}
+		if (!pendingNativeEnable && prewarmedFbo == fb.fbo) {
+			return;
+		}
+		ensureNativeMethods(fb);
+		if (nativeIsStencilEnabled == null || nativeEnableStencil == null) {
+			prewarmedFbo = fb.fbo;
+			pendingNativeEnable = false;
+			return;
+		}
+		try {
+			if (!Boolean.TRUE.equals(nativeIsStencilEnabled.invoke(fb))) {
+				nativeEnableStencil.invoke(fb);
+			}
+			prewarmedFbo = fb.fbo;
+			pendingNativeEnable = false;
+		} catch (Throwable t) {
+			nativeIsStencilEnabled = null;
+			nativeEnableStencil = null;
+			pendingNativeEnable = false;
+		}
+	}
+
+	private static void ensureNativeMethods(Framebuffer framebuffer) {
+		if (nativeChecked) {
+			return;
+		}
+		nativeChecked = true;
+		try {
+			Class<?> cls = framebuffer.getClass();
+			nativeIsStencilEnabled = cls.getMethod("isStencilEnabled");
+			nativeEnableStencil = cls.getMethod("enableStencil");
+		} catch (ReflectiveOperationException ignored) {
+			nativeIsStencilEnabled = null;
+			nativeEnableStencil = null;
+		}
+	}
+
+	private static boolean tryNativeNeoForgeStencil(Framebuffer framebuffer) {
+		ensureNativeMethods(framebuffer);
 		if (nativeIsStencilEnabled == null || nativeEnableStencil == null) {
 			return false;
 		}
@@ -90,11 +135,12 @@ final class SlashHitStencilBuffer {
 			boolean enabled = Boolean.TRUE.equals(
 					nativeIsStencilEnabled.invoke(framebuffer));
 			if (!enabled) {
-				nativeEnableStencil.invoke(framebuffer);
-				enabled = Boolean.TRUE.equals(
-						nativeIsStencilEnabled.invoke(framebuffer));
+				// Never call enableStencil() mid-frame: it resizes and clears
+				// the main FBO to black. Defer to next client tick instead.
+				pendingNativeEnable = true;
+				return false;
 			}
-			return enabled;
+			return true;
 		} catch (Throwable t) {
 			nativeIsStencilEnabled = null;
 			nativeEnableStencil = null;
@@ -105,6 +151,11 @@ final class SlashHitStencilBuffer {
 	private static boolean ensureAttached(Framebuffer framebuffer) {
 		if (tryNativeNeoForgeStencil(framebuffer)) {
 			return true;
+		}
+		if (pendingNativeEnable) {
+			// Wait for prewarmMainFramebuffer() on the next client tick; fall
+			// back cleanly to depth-tested rendering for this single frame.
+			return false;
 		}
 		int fbo = framebuffer.fbo;
 		int fboWidth = framebuffer.textureWidth;

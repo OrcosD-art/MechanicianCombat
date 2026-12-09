@@ -78,7 +78,7 @@ public final class WarBannerFirstPersonRenderer
 			BakedGeoModel model, VertexConsumerProvider consumers,
 			VertexConsumer buffer, boolean isReRender, float tickDelta,
 			int packedLight, int packedOverlay, int colour) {
-		// method_3166 normally behaves like a normal item renderer and adds a
+		// render normally behaves like a normal item renderer and adds a
 		// +0.5/+0.51/+0.5 center offset.  The FPA file is already authored in
 		// player-model coordinates, so apply only the head-pivot-to-camera
 		// translation and do not inherit that item-space offset.

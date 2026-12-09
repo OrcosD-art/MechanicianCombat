@@ -43,11 +43,21 @@ public final class BackpackUpgradeData {
 			"mechaniciancombat_backpack_workstation_binding";
 
 	public static boolean hasCore(ItemStack backpack) {
-		return isBackpack(backpack) && customData(backpack).getBoolean(CORE);
+		if (!isBackpack(backpack)) {
+			return false;
+		}
+		NbtCompound data = customData(backpack);
+		return data.getBoolean(CORE) || data.contains(CORE_SLOT);
 	}
 
 	public static boolean hasLauncher(ItemStack backpack) {
-		return isBackpack(backpack) && customData(backpack).getBoolean(LAUNCHER);
+		if (!isBackpack(backpack)) {
+			return false;
+		}
+		NbtCompound data = customData(backpack);
+		return data.getBoolean(LAUNCHER)
+				|| data.contains(LAUNCHER_TYPE)
+				|| data.contains(LAUNCHER_SLOT);
 	}
 
 	public static boolean canUseLauncher(ItemStack backpack) {
@@ -60,7 +70,12 @@ public final class BackpackUpgradeData {
 	}
 
 	public static boolean hasMissileBox(ItemStack backpack) {
-		return isBackpack(backpack) && customData(backpack).getBoolean(MISSILE_BOX);
+		if (!isBackpack(backpack)) {
+			return false;
+		}
+		NbtCompound data = customData(backpack);
+		return data.getBoolean(MISSILE_BOX)
+				|| data.contains(MISSILE_BOX_SLOT);
 	}
 
 	public static boolean canUseMissileBox(ItemStack backpack) {
@@ -68,13 +83,21 @@ public final class BackpackUpgradeData {
 	}
 
 	public static boolean hasGolemCapsule(ItemStack backpack) {
-		return isBackpack(backpack)
-				&& customData(backpack).getBoolean(GOLEM_CAPSULE);
+		if (!isBackpack(backpack)) {
+			return false;
+		}
+		NbtCompound data = customData(backpack);
+		return data.getBoolean(GOLEM_CAPSULE)
+				|| data.contains(GOLEM_CAPSULE_SLOT);
 	}
 
 	public static boolean hasFortressCapsule(ItemStack backpack) {
-		return isBackpack(backpack)
-				&& customData(backpack).getBoolean(FORTRESS_CAPSULE);
+		if (!isBackpack(backpack)) {
+			return false;
+		}
+		NbtCompound data = customData(backpack);
+		return data.getBoolean(FORTRESS_CAPSULE)
+				|| data.contains(FORTRESS_CAPSULE_SLOT);
 	}
 
 	public static UUID fortressCapsuleGunUuid(ItemStack backpack) {

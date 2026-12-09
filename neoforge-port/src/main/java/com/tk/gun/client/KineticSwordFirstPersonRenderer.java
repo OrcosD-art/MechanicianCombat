@@ -63,21 +63,35 @@ public final class KineticSwordFirstPersonRenderer
 				|| "GS_run_jump".equals(snapshot.animation());
 		if (animationChanged
 				|| (actionClip && snapshot.revision() != lastRevision)) {
+			String prevAnimation = lastAnimation;
+			String nextAnimation = snapshot.animation();
 			boolean blendRecovery = animationChanged
-					&& snapshot.animation().endsWith("_back-idle");
-			lastAnimation = snapshot.animation();
+					&& nextAnimation.endsWith("_back-idle");
+			boolean leavingRecoveryToMove = animationChanged
+					&& prevAnimation != null
+					&& (prevAnimation.endsWith("_back-idle")
+							|| "fall_back-idle".equals(prevAnimation)
+							|| "run_fall_back-idle".equals(prevAnimation))
+					&& (nextAnimation.startsWith("GS_walk_")
+							|| "GS_run".equals(nextAnimation)
+							|| "idle".equals(nextAnimation));
+			boolean keepSnapshot = blendRecovery || leavingRecoveryToMove;
+			int blendTicks = leavingRecoveryToMove
+					? ("idle".equals(nextAnimation) ? 2 : 4)
+					: (blendRecovery ? 1 : 0);
+			lastAnimation = nextAnimation;
 			lastRevision = snapshot.revision();
 			var manager = item.getAnimatableInstanceCache()
 					.getManagerForId(instance.getInstanceId(item));
 			var controller = manager.getAnimationControllers()
 					.get("sword_fpa");
 			if (controller != null) {
-				controller.transitionLength(blendRecovery ? 1 : 0);
-				if (!blendRecovery) {
+				controller.transitionLength(blendTicks);
+				if (!keepSnapshot) {
 					controller.forceAnimationReset();
 				}
 			}
-			if (!blendRecovery) {
+			if (!keepSnapshot) {
 				manager.clearSnapshotCache();
 			}
 		}

@@ -2,10 +2,10 @@ package com.tk.gun.entity;
 
 import com.tk.gun.CombatTargeting;
 import com.tk.gun.TkGun;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import com.tk.gun.TkGunServer;
 import net.minecraft.entity.Entity;
-import net.minecraft.server.world.ServerWorld;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
@@ -46,12 +46,31 @@ public final class GrapeshotVolley {
 			return;
 		}
 		soundTick = now;
-		world.playSound(null, net.minecraft.util.math.BlockPos.ofFloored(pos),
+		float pitch = 0.92F + world.getRandom().nextFloat() * 0.16F;
+		ServerPlayerEntity owner = world.getEntityById(ownerId) instanceof ServerPlayerEntity player
+				? player : null;
+		// Spatial impact sound for nearby observers; shooter gets non-positional hit confirmation.
+		world.playSound(owner, net.minecraft.util.math.BlockPos.ofFloored(pos),
 				net.minecraft.sound.SoundEvent.of(TkGun.SND_GRAPESHOT_HIT),
-				net.minecraft.sound.SoundCategory.PLAYERS, 0.45F,
-				0.92F + world.getRandom().nextFloat() * 0.16F);
-		if (world.getEntityById(ownerId) instanceof ServerPlayerEntity owner) {
-			ServerPlayNetworking.send(owner, new com.tk.gun.net.GunHitMarkerPayload());
+				net.minecraft.sound.SoundCategory.PLAYERS, 0.45F, pitch);
+		if (owner != null) {
+			TkGunServer.sendHitConfirmation(owner, true,
+					TkGun.SND_GRAPESHOT_HIT, 0.75F, pitch);
 		}
+	}
+
+	/** Guaranteed shooter-local hit confirmation when AoE damage hits at long range (e.g. mortar airburst). */
+	public void notifyDamageHit(ServerWorld world, ServerPlayerEntity owner) {
+		if (owner == null) {
+			return;
+		}
+		long now = world.getTime();
+		if (soundTick == now) {
+			return;
+		}
+		soundTick = now;
+		float pitch = 0.92F + world.getRandom().nextFloat() * 0.16F;
+		TkGunServer.sendHitConfirmation(owner, true,
+				TkGun.SND_GRAPESHOT_HIT, 0.75F, pitch);
 	}
 }

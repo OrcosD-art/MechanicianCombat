@@ -21,7 +21,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r1467-2026-12-09";
+	public static final String BUILD = "r1486-2026-12-09";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -622,6 +622,19 @@ public final class TkGun {
 	public static final double KINETIC_SWORD_JUMP_FALL_FADE = 0.78D;
 	/** Normal landing occurs in about 21 ticks; keep a short safety bound. */
 	public static final int KINETIC_SWORD_JUMP_MAX_TICKS = 30;
+	/** Continuous Space hold ticks during melee SKILL_JUMP before backpack thruster ignites. */
+	public static final int MELEE_THRUSTER_HOLD_IGNITE_TICKS = 5;
+	/** Boosted melee jump thruster glide: 40% gravity reduction (60% with F1 boot thruster) + decaying forward burst. */
+	public static final double MELEE_THRUSTER_GLIDE_GRAVITY_REDUCTION = 0.40D;
+	public static final double MELEE_THRUSTER_GLIDE_BOOT_GRAVITY_REDUCTION = 0.60D;
+	public static final double MELEE_THRUSTER_GLIDE_BURST_SPEED = 0.92D;
+	public static final double MELEE_THRUSTER_GLIDE_BASE_SPEED = 0.44D;
+	public static final double MELEE_THRUSTER_GLIDE_DECAY_RATE = 0.18D;
+	/** Normal melee jump thruster vertical ascent: decaying upward burst + walk-speed horizontal cap. */
+	public static final double MELEE_THRUSTER_VERTICAL_BURST_RISE = 0.56D;
+	public static final double MELEE_THRUSTER_VERTICAL_BASE_RISE = 0.24D;
+	public static final double MELEE_THRUSTER_VERTICAL_DECAY_RATE = 0.22D;
+	public static final double MELEE_THRUSTER_VERTICAL_WALK_SPEED = 0.215D;
 	/** Jump thruster extends the gun slide to 10 blocks and doubles its duration. */
 	public static final double SLIDE_THRUSTER_DISTANCE = 10.0D;
 	public static final double SLIDE_THRUSTER_DISTANCE_MULTIPLIER =

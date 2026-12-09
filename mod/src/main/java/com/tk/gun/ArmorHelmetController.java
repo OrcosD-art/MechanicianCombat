@@ -83,6 +83,25 @@ public final class ArmorHelmetController {
 		});
 	}
 
+	/**
+	 * True while the player is wearing the full Mechanician armor set with the
+	 * helmet visor closed (expanded). Used to pause underwater oxygen countdown.
+	 */
+	public static boolean isHelmetClosed(
+			net.minecraft.entity.player.PlayerEntity player) {
+		if (player == null) {
+			return false;
+		}
+		boolean wearing = player.getWorld().isClient
+				? MechanicianUndersuitItem.isWearingOuterSet(player)
+				: MechanicianUndersuitItem.isWearingFullSet(player);
+		if (!wearing) {
+			return false;
+		}
+		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
+		return ArmorUpgradeData.helmetExpanded(chest);
+	}
+
 	private static void toggle(ServerPlayerEntity player) {
 		if (!MechanicianUndersuitItem.isWearingFullSet(player)) {
 			return;

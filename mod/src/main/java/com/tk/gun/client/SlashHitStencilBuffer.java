@@ -6,15 +6,25 @@ import net.minecraft.client.gl.Framebuffer;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 
+import java.lang.reflect.Method;
+
 /**
- * Lazily attaches an 8-bit stencil renderbuffer to Minecraft's main FBO.
+ * Enables stencil testing on Minecraft's main framebuffer for foreground
+ * slash-hit and kill-spark rendering.
  *
- * <p>The vanilla main FBO has a depth texture but no stencil attachment.
- * Keeping the attachment local to this renderer lets slash hits use an exact
- * two-pass mask without changing framebuffer formats globally.</p>
+ * <p>Prefers NeoForge's native {@code RenderTarget#enableStencil()} (which
+ * allocates a combined {@code GL_DEPTH24_STENCIL8} buffer supported by all
+ * drivers), falling back to a standalone stencil renderbuffer only when that
+ * API is unavailable.</p>
  */
 final class SlashHitStencilBuffer {
 	private static final int INVALID = -1;
+
+	private static boolean nativeChecked;
+	private static Method nativeIsStencilEnabled;
+	private static Method nativeEnableStencil;
+	private static int prewarmedFbo = INVALID;
+	private static boolean pendingNativeEnable;
 
 	private static int attachedFbo = INVALID;
 	private static int renderbuffer = INVALID;
@@ -63,7 +73,90 @@ final class SlashHitStencilBuffer {
 		restoreFramebuffer(previousFbo);
 	}
 
+	/**
+	 * Safely pre-enables NeoForge's native stencil buffer on the main
+	 * framebuffer outside world rendering (on client tick). Calling
+	 * {@code RenderTarget#enableStencil()} mid-frame inside
+	 * {@code AFTER_ENTITIES} triggers {@code RenderTarget#resize}, which wipes
+	 * the active main framebuffer to solid black for one frame on the first hit
+	 * after launch.
+	 */
+	static void prewarmMainFramebuffer(net.minecraft.client.MinecraftClient client) {
+		if (client == null) {
+			return;
+		}
+		Framebuffer fb = client.getFramebuffer();
+		if (fb == null || fb.fbo < 0) {
+			return;
+		}
+		if (!pendingNativeEnable && prewarmedFbo == fb.fbo) {
+			return;
+		}
+		ensureNativeMethods(fb);
+		if (nativeIsStencilEnabled == null || nativeEnableStencil == null) {
+			prewarmedFbo = fb.fbo;
+			pendingNativeEnable = false;
+			return;
+		}
+		try {
+			if (!Boolean.TRUE.equals(nativeIsStencilEnabled.invoke(fb))) {
+				nativeEnableStencil.invoke(fb);
+			}
+			prewarmedFbo = fb.fbo;
+			pendingNativeEnable = false;
+		} catch (Throwable t) {
+			nativeIsStencilEnabled = null;
+			nativeEnableStencil = null;
+			pendingNativeEnable = false;
+		}
+	}
+
+	private static void ensureNativeMethods(Framebuffer framebuffer) {
+		if (nativeChecked) {
+			return;
+		}
+		nativeChecked = true;
+		try {
+			Class<?> cls = framebuffer.getClass();
+			nativeIsStencilEnabled = cls.getMethod("isStencilEnabled");
+			nativeEnableStencil = cls.getMethod("enableStencil");
+		} catch (ReflectiveOperationException ignored) {
+			nativeIsStencilEnabled = null;
+			nativeEnableStencil = null;
+		}
+	}
+
+	private static boolean tryNativeNeoForgeStencil(Framebuffer framebuffer) {
+		ensureNativeMethods(framebuffer);
+		if (nativeIsStencilEnabled == null || nativeEnableStencil == null) {
+			return false;
+		}
+		try {
+			boolean enabled = Boolean.TRUE.equals(
+					nativeIsStencilEnabled.invoke(framebuffer));
+			if (!enabled) {
+				// Never call enableStencil() mid-frame: it resizes and clears
+				// the main FBO to black. Defer to next client tick instead.
+				pendingNativeEnable = true;
+				return false;
+			}
+			return true;
+		} catch (Throwable t) {
+			nativeIsStencilEnabled = null;
+			nativeEnableStencil = null;
+			return false;
+		}
+	}
+
 	private static boolean ensureAttached(Framebuffer framebuffer) {
+		if (tryNativeNeoForgeStencil(framebuffer)) {
+			return true;
+		}
+		if (pendingNativeEnable) {
+			// Wait for prewarmMainFramebuffer() on the next client tick; fall
+			// back cleanly to depth-tested rendering for this single frame.
+			return false;
+		}
 		int fbo = framebuffer.fbo;
 		int fboWidth = framebuffer.textureWidth;
 		int fboHeight = framebuffer.textureHeight;
@@ -111,42 +204,25 @@ final class SlashHitStencilBuffer {
 		width = fboWidth;
 		height = fboHeight;
 		failedFbo = INVALID;
-		TkGun.LOGGER.info(
-				"[mechaniciancombat] slash-hit target stencil active "
-						+ "(fbo={}, {}x{})",
-				fbo, fboWidth, fboHeight);
 		if (previous != fbo) {
-			GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER,
-					previous);
+			GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, previous);
 		}
 		return true;
 	}
 
 	private static void releaseAttachment() {
-		if (renderbuffer == INVALID) {
-			return;
+		if (renderbuffer != INVALID) {
+			GlStateManager._glDeleteRenderbuffers(renderbuffer);
 		}
-		int previous = GlStateManager.getBoundFramebuffer();
-		if (attachedFbo != INVALID) {
-			GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER,
-					attachedFbo);
-			GlStateManager._glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER,
-					GL30.GL_STENCIL_ATTACHMENT, GL30.GL_RENDERBUFFER, 0);
-		}
-		GlStateManager._glDeleteRenderbuffers(renderbuffer);
-		renderbuffer = INVALID;
 		attachedFbo = INVALID;
+		renderbuffer = INVALID;
 		width = INVALID;
 		height = INVALID;
-		if (previous != attachedFbo) {
-			GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER,
-					previous);
-		}
 	}
 
-	private static void restoreFramebuffer(int fbo) {
-		if (GlStateManager.getBoundFramebuffer() != fbo) {
-			GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, fbo);
+	private static void restoreFramebuffer(int targetFbo) {
+		if (targetFbo >= 0 && GlStateManager.getBoundFramebuffer() != targetFbo) {
+			GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, targetFbo);
 		}
 	}
 }

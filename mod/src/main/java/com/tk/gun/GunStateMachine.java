@@ -100,9 +100,31 @@ public final class GunStateMachine {
 		return state == TkGun.State.MELEE && !dashMeleeRecovery;
 	}
 
-	/** 返回需要由服务端主动压制移动的状态；专注移动锁由客户端输入 mixin 负责。 */
+	/**
+	 * Authoritative server-side movement lock check covering overheat, stationary
+	 * focus stances (excluding AIM_SLIDE forward glide), and mortar stances.
+	 */
 	public static boolean movementLocked(TkGun.State state) {
-		return state == TkGun.State.OVERHEAT;
+		return state == TkGun.State.OVERHEAT
+				|| TkGun.State.isAiming(state)
+				|| state.isMortar();
+	}
+
+	public static boolean movementLocked(TkGunServer.PState st, long now) {
+		if (st == null) {
+			return false;
+		}
+		if (st.state == TkGun.State.OVERHEAT || st.state.isMortar()) {
+			return true;
+		}
+		if (st.state == TkGun.State.AIM_SLIDE && now < st.slideFastFocusUntil) {
+			// Preserve authored slide-to-focus forward glide inertia.
+			return false;
+		}
+		if (st.state.isRolling() || st.state.isSliding()) {
+			return false;
+		}
+		return st.deployed || TkGun.State.isAiming(st.state);
 	}
 
 	/** Only the ATK_3 active swing owns the player. Hold and hold-over stages allow movement. */
@@ -133,11 +155,13 @@ public final class GunStateMachine {
 	// ---------------------------------------------------------------- 每 tick 的规则落实
 
 	/**
-	 * 过热期"不可移动"：把水平速度按住（原版没有"禁止移动"的开关，只能每 tick 压速度）。
-	 * 顺便取消疾跑 —— 不然玩家能靠疾跑硬顶出去。
+	 * Server-side authoritative movement damping for Overheat, Focus, and Mortar.
+	 * Brakes low-speed horizontal movement without modifying GENERIC_MOVEMENT_SPEED
+	 * (keeping vanilla FOV stable and Combat Roll's speed predicate unblocked),
+	 * while leaving AIM_SLIDE inertia, Combat Roll dashes, and vertical gravity intact.
 	 */
 	public static void tickImmovable(ServerPlayerEntity player, TkGunServer.PState st, long now) {
-		if (!movementLocked(st.state)) {
+		if (!movementLocked(st, now)) {
 			return;
 		}
 		// 冲刺加成还在（`dashUntil` 未到）或水平速度达到翻滚检测阈值时，不压速度以免掐掉翻滚打断。
@@ -146,11 +170,17 @@ public final class GunStateMachine {
 			return;
 		}
 		player.setSprinting(false);
+		player.forwardSpeed = 0.0F;
+		player.sidewaysSpeed = 0.0F;
 		Vec3d v = player.getVelocity();
 		Vec3d flat = new Vec3d(v.x, 0.0D, v.z);
-		if (flat.length() > 0.02D) {
+		double len = flat.length();
+		if (len > 0.02D) {
 			Vec3d damped = flat.multiply(0.12D);
 			player.setVelocity(damped.x, v.y, damped.z);
+			player.velocityModified = true;
+		} else if (len > 1.0E-4D && player.isOnGround()) {
+			player.setVelocity(0.0D, v.y, 0.0D);
 			player.velocityModified = true;
 		}
 	}
