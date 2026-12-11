@@ -53,6 +53,11 @@ public final class GunStateMachine {
 	public static final int DODGE_LOCK_TICKS = 60;
 	/** 冲刺加速用的属性修饰符 id（同一份，反复加/删）。 */
 	private static final Identifier DASH_MODIFIER = TkGun.id("roll_dash");
+	/** 闪避/冲刺期间免击退属性修饰符 id。 */
+	private static final Identifier DODGE_DASH_KB_RESIST_MODIFIER =
+			TkGun.id("dodge_dash_knockback_resistance");
+	private static final Identifier DODGE_DASH_EXPLOSION_KB_RESIST_MODIFIER =
+			TkGun.id("dodge_dash_explosion_knockback_resistance");
 	/** "散热期间跳不起来"用的属性修饰符 id（同一份，反复加/删）。 */
 	private static final Identifier NO_JUMP_MODIFIER = TkGun.id("overheat_no_jump");
 	private static final Identifier GUN_STEP_MODIFIER = TkGun.id("gun_step_height");
@@ -201,7 +206,21 @@ public final class GunStateMachine {
 		}
 	}
 
-	/** 翻滚后的"加速冲刺"：`dashUntil` 之前给移速加成，过了就摘掉。 */
+	/** 是否处于闪避动作或闪避后的冲刺加速窗口内（免疫击退）。 */
+	public static boolean isDodgeOrDashKnockbackImmune(TkGunServer.PState st, long now) {
+		if (st == null) {
+			return false;
+		}
+		return st.state.isDodgeMotion()
+				|| st.state == TkGun.State.AIM_SLIDE
+				|| st.state == TkGun.State.AIM_ROLL
+				|| now < st.dashUntil
+				|| now < st.speedBoostUntil
+				|| now < st.armorDodgeBoostUntil
+				|| st.kineticSwordDodgeBoost;
+	}
+
+	/** 翻滚后的"加速冲刺"：`dashUntil` 之前给移速加成，过了就摘掉；闪避冲刺期间同步免疫击退。 */
 	public static boolean tickDash(PlayerEntity player, TkGunServer.PState st, long now) {
 		// dashUntil still owns dodge timing. speedBoostUntil only extends the
 		// movement modifier after a completed slide and must not revive roll,
@@ -213,12 +232,21 @@ public final class GunStateMachine {
 		// actual dash expired.
 		boolean dashActive = now < st.dashUntil
 				|| now < st.armorDodgeBoostUntil || st.kineticSwordDodgeBoost;
+		boolean knockbackImmune = isDodgeOrDashKnockbackImmune(st, now);
 		boolean syncChanged = dashActive != st.dashSyncActive;
 		st.dashSyncActive = dashActive;
 		syncTemporaryModifier(
 				player.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED),
 				DASH_MODIFIER, DASH_SPEED_BONUS,
 				EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, want);
+		syncTemporaryModifier(
+				player.getAttributeInstance(EntityAttributes.GENERIC_KNOCKBACK_RESISTANCE),
+				DODGE_DASH_KB_RESIST_MODIFIER, 1.0D,
+				EntityAttributeModifier.Operation.ADD_VALUE, knockbackImmune);
+		syncTemporaryModifier(
+				player.getAttributeInstance(EntityAttributes.GENERIC_EXPLOSION_KNOCKBACK_RESISTANCE),
+				DODGE_DASH_EXPLOSION_KB_RESIST_MODIFIER, 1.0D,
+				EntityAttributeModifier.Operation.ADD_VALUE, knockbackImmune);
 		return syncChanged;
 	}
 
@@ -241,12 +269,20 @@ public final class GunStateMachine {
 				SLIDE_SPEED_BOOST_EXTENSION_TICKS, currentEnd, player.getName().getString());
 	}
 
-	/** 下线/收回枪时清干净（不然加速会留在身上）。 */
+	/** 下线/收回枪时清干净（不然加速与免击退会留在身上）。 */
 	public static void clearDash(PlayerEntity player) {
 		syncTemporaryModifier(
 				player.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED),
 				DASH_MODIFIER, DASH_SPEED_BONUS,
 				EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, false);
+		syncTemporaryModifier(
+				player.getAttributeInstance(EntityAttributes.GENERIC_KNOCKBACK_RESISTANCE),
+				DODGE_DASH_KB_RESIST_MODIFIER, 1.0D,
+				EntityAttributeModifier.Operation.ADD_VALUE, false);
+		syncTemporaryModifier(
+				player.getAttributeInstance(EntityAttributes.GENERIC_EXPLOSION_KNOCKBACK_RESISTANCE),
+				DODGE_DASH_EXPLOSION_KB_RESIST_MODIFIER, 1.0D,
+				EntityAttributeModifier.Operation.ADD_VALUE, false);
 	}
 
 	/**

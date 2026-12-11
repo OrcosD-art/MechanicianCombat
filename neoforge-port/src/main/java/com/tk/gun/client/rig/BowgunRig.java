@@ -549,6 +549,9 @@ public final class BowgunRig implements GeoReplacedEntity {
 	private int kineticRunStartTick = -1;
 	private int kineticRunBackIdleCooldownUntil = -1;
 	private int lastSkillJumpShotSeq = Integer.MIN_VALUE;
+	/** Blend window (ticks) when handing off from fast-focus deploy into Focus_hold. */
+	private static final int FAST_FOCUS_TO_HOLD_BLEND_TICKS = 3;
+	private int fastFocusHoldBlendUntil = -1;
 
 	/**
 	 * The Kinetic Sword leap and its landing recovery belong exclusively to
@@ -1094,11 +1097,13 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (entity != null
 				&& com.tk.gun.client.SoulAnchorSkillClientState
 						.active(entity.getId())) {
+			upperName = null;
 			return PlayState.STOP;
 		}
 		if (entity instanceof net.minecraft.entity.player.PlayerEntity player
 				&& WarBannerSkillClientState.isActive(entity.getId())
 				&& TkGun.isBasicCombatWeapon(player)) {
+			upperName = "GS_skill_flag";
 			state.getController().transitionLength(0);
 			state.setControllerSpeed(1.0F);
 			return state.setAndContinue(rawFor("GS_skill_flag"));
@@ -1119,11 +1124,13 @@ public final class BowgunRig implements GeoReplacedEntity {
 								|| !player.isOnGround()
 										&& GunClientState.dashing(entity.getId()));
 				resetKineticRunAnimationBridges(keepSprint);
+				upperName = null;
 				return PlayState.STOP;
 			}
 			if (swordState != null
 					&& swordState.state == TkGun.State.MELEE) {
 				resetKineticRunAnimationBridges();
+				upperName = null;
 				return PlayState.STOP;
 			}
 			if (TkGun.isThunderHammer(player)) {
@@ -1133,26 +1140,31 @@ public final class BowgunRig implements GeoReplacedEntity {
 					// idle-gallop bobs the Great_hammer position; the bridge's
 					// first key is a fixed midpoint, so blend into it instead of
 					// snapping the hammer from the current gallop phase.
+					upperName = gallopTransition;
 					state.getController().transitionLength(1);
 					return state.setAndContinue(
 							rawFor(gallopTransition));
 				}
 				// Thunder Hammer plays idle_to_run and GS_run_back-idle on the
 				// main controller; do not duplicate/replay them on upper.
+				upperName = null;
 				return PlayState.STOP;
 			}
 			// Share the exact same hysteresis running flag computed by pickKineticSword
 			// so main & upper controllers never disagree and replay GS_run_back-idle.
 			boolean running = kineticWasRunning;
 			if (running && TkGunClient.ticks() < kineticRunTransitionUntil) {
+				upperName = "idle_to_run";
 				state.getController().transitionLength(0);
 				return state.setAndContinue(rawFor("idle_to_run"));
 			}
 			if (!running
 					&& TkGunClient.ticks() < kineticRunBackIdleUntil) {
+				upperName = "GS_run_back-idle";
 				state.getController().transitionLength(0);
 				return state.setAndContinue(rawFor("GS_run_back-idle"));
 			}
+			upperName = null;
 			return PlayState.STOP;
 		}
 		String name = entity == null ? null : upperAnimationFor(entity);
@@ -1422,9 +1434,18 @@ public final class BowgunRig implements GeoReplacedEntity {
 		// Focus_shooting* and stand_shooting retain the BG261015 gun-root recoil.
 		// open/close only carry the folding mechanisms below that root, so they
 		// can remain active while the base fire animation plays.
+		if (entry.state == TkGun.State.AIM_FAST
+				|| entry.state == TkGun.State.AIM_SLIDE
+				|| entry.state == TkGun.State.AIM_ROLL) {
+			// Blend the gun folding sub-parts into the deployed pose during fast
+			// focus instead of popping them open on the first AIM_HOLD frame.
+			state.getController().transitionLength(4);
+			return state.setAndContinue(rawFor("open"));
+		}
 		if (entry.state == TkGun.State.FIRE
 				|| entry.state == TkGun.State.AIM_HOLD) {
-			state.getController().transitionLength(0);
+			state.getController().transitionLength(
+					entry.state == TkGun.State.AIM_HOLD ? 2 : 0);
 			return state.setAndContinue(
 					rawFor(entry.focus ? "open" : "close"));
 		}
@@ -1567,6 +1588,11 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (TkGun.isMeleeWeapon((net.minecraft.entity.player.PlayerEntity) entity)) {
 			return null;
 		}
+		if (com.tk.gun.client.SoulAnchorSkillClientState.active(entity.getId())) {
+			// Soul Anchor clips run on their own overlay controller; do not let
+			// upperLayerActive/bodyLocked zero out their authored body rotation.
+			return null;
+		}
 		if (WarBannerSkillClientState.isActive(entity.getId())) {
 			// skill_flag_gun contains the complete body, arm, leg and gun pose.
 			// Let the main controller own every channel during the cast.
@@ -1619,6 +1645,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 		}
 		// 翻滚回待机时如果人已经在移动，收势只占上半身；腿继续走 `*_lower`，不跟着
 		// `roll_to_idle` 站定。静止时仍用作者的完整 `roll_to_idle`。
+		// 如果已经直接进入疾跑/冲刺（run），roll 尾帧本身就与 run 首帧（body=27.5°, chest=22.5°）对齐，
+		// 不再叠 roll_to_idle_upper，避免进入奔跑时多出一次前倾/直立再复位。
 		if (e.active() && e.state == TkGun.State.ROLL_TO_IDLE
 				&& TkGunClient.hasMovementInput(entity.getId())) {
 			if (entity instanceof net.minecraft.entity.player.PlayerEntity player
@@ -1626,8 +1654,13 @@ public final class BowgunRig implements GeoReplacedEntity {
 							TkGun.id("veritas_et_justitia"))) {
 				return null;
 			}
+			String moveAnim = TkGunClient.walkAnimation(entity.getId());
+			if ("run".equals(moveAnim)
+					|| ((net.minecraft.entity.player.PlayerEntity) entity).isSprinting()) {
+				return null;
+			}
 			// Keep the authored recovery on the upper body while the lower layer
-			// switches immediately to walk/run_lower.
+			// switches immediately to walk_lower.
 			return "roll_to_idle_upper";
 		}
 		// **腰射开火一旦起手，就播完整段**（用户 2026-10-18："瞄准腰射时松开右键射击动画
@@ -1996,6 +2029,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 					// 点按一快就会漏掉一次重播 —— 用户报的"点按过快射击动画丢失"。
 					if (e.shotSeq != lastShotSeq) {
 						lastShotSeq = e.shotSeq;
+						fastFocusHoldBlendUntil = -1;
 						currentAnimationName = name;
 						// ⚠️ 前 3 发都叫 `Focus_shooting_extra`；GeckoLib 的
 						// `setAnimation` 按 RawAnimation 值比较，换成新对象并不等于重播。
@@ -2015,7 +2049,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 				case AIM_ROLL:
 					// Restore the original roll-deploy clip for every gun.
 					return play(state, "rolling_fast_ready");
-				case AIM_HOLD:
+				case AIM_HOLD: {
 					// 打完一发的"保持"：**什么都不换**，停在上一段射击动画的最后一帧
 					// （用户 2026-10-13："射击完保持尾针，别做成收枪动作"）。
 					// ⚠️ 这里必须是 CONTINUE：换成 play(...) 会从头重播那段（= 又变成"举枪动作"），
@@ -2026,10 +2060,21 @@ public final class BowgunRig implements GeoReplacedEntity {
 					// **架枪保持 = 播 `Focus` 循环**（2026-10-17 用户给了这段循环动画，专门用来防
 					// "专注姿势被 idle 之类顶掉"）。以前这里是 CONTINUE（保持上一发尾帧），
 					// 状态包稍有偏差就会掉回 idle。
-					state.getController().transitionLength(0);
+					// 从快速部署（sliding_fast_ready / rolling_fast_ready）切入蹲射保持时启用
+					// 3 tick 短融合，平滑消化俯仰 Molang、rolling 位移差与尾帧衔接；普通射击回保持维持 0。
+					if ("sliding_fast_ready".equals(currentAnimationName)
+							|| "rolling_fast_ready".equals(currentAnimationName)) {
+						fastFocusHoldBlendUntil =
+								TkGunClient.ticks() + FAST_FOCUS_TO_HOLD_BLEND_TICKS;
+					}
+					boolean blendFastFocus =
+							TkGunClient.ticks() < fastFocusHoldBlendUntil;
+					state.getController().transitionLength(
+							blendFastFocus ? FAST_FOCUS_TO_HOLD_BLEND_TICKS : 0);
 					return e == null
 							? play(state, "Focus_hold")
 							: play(state, TkGun.focusHoldAnimation(e.shotIndex, e.maxShotIndex));
+				}
 				case SKILL_JUMP:
 					return play(state, GunClientState.skillJumpAnimation(entity.getId()));
 				case FALL_ATTACK:
@@ -2104,8 +2149,13 @@ public final class BowgunRig implements GeoReplacedEntity {
 				case ROLL:
 					return play(state, "roll");
 				case ROLL_TO_IDLE: {
+					String move = walkOrIdle(entity);
+					if ("run".equals(move)
+							&& TkGunClient.hasMovementInput(entity.getId())) {
+						state.getController().transitionLength(0);
+						return play(state, "run");
+					}
 					if (canEarlyExitRecovery(e, entity)) {
-						String move = walkOrIdle(entity);
 						if (isMovingLocomotion(move)) {
 							state.getController().transitionLength(RECOVERY_TO_MOVE_BLEND_TICKS);
 							return play(state, move);

@@ -44,7 +44,8 @@ public final class SoulAnchorMarks {
 		long expiresAt = now + DURATION_TICKS;
 		Mark previous = MARKS.get(target.getUuid());
 		boolean wasGlowing = previous != null
-				? previous.wasGlowing() : target.isGlowing();
+				? previous.wasGlowing()
+				: (target.isGlowing() && !PlasmaBurnService.isBurning(target));
 		MARKS.put(target.getUuid(), new Mark(
 				world, target.getUuid(), expiresAt, wasGlowing));
 		target.setGlowing(true);
@@ -77,6 +78,16 @@ public final class SoulAnchorMarks {
 			MARKS.remove(mark.entityId());
 			Entity entity = mark.world().getEntity(mark.entityId());
 			if (!(entity instanceof LivingEntity living)) {
+				continue;
+			}
+			if (PlasmaBurnService.isBurning(living)) {
+				living.setGlowing(true);
+				broadcast(mark.world(), living,
+						new SoulAnchorStatusPayload(
+								-1, living.getId(),
+								SoulAnchorStatusPayload.GLOW_TARGET,
+								PlasmaBurnService.remainingTicks(living),
+								PlasmaBurnService.GLOW_COLOR));
 				continue;
 			}
 			if (!mark.wasGlowing()) {

@@ -39,7 +39,8 @@ public record ProjectileShotProfile(String ammoPath, Kind kind,
 					1.0D);
 			case "armor_piercing_bolt" -> new ProjectileShotProfile(path,
 					Kind.GRAPESHOT, BulletEntity.STYLE_GRAPESHOT,
-					TkGun.GRAPESHOT_SPEED, TkGun.GRAPESHOT_RANGE, damage,
+					TkGun.GRAPESHOT_SPEED, TkGun.GRAPESHOT_RANGE,
+					TkGun.PLASMA_BASE_DAMAGE * damageMultiplier,
 					0.35F, 0.0D, 1.5D);
 			case "rose_quartz_bolt" -> new ProjectileShotProfile(path,
 					Kind.ROSE_QUARTZ, BulletEntity.STYLE_ROSE_QUARTZ,

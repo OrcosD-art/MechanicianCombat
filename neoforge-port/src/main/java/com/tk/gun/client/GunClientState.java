@@ -319,7 +319,9 @@ public final class GunClientState {
 			} else {
 				TkGunClient.clearMovingHold(payload.playerId());
 			}
-		} else if (previousState == TkGun.State.ROLL && e.state == TkGun.State.IDLE
+		} else if ((previousState == TkGun.State.ROLL
+				|| previousState == TkGun.State.ROLL_TO_RUN)
+				&& e.state == TkGun.State.IDLE
 				&& movementInput) {
 			TkGunClient.primeMovementFromInput(payload.playerId());
 		}

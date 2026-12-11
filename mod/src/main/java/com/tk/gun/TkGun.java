@@ -890,17 +890,30 @@ public final class TkGun {
 	public static final int BULLET_MAX_TICKS = 60;
 	/** 最短存活 tick：打超近的目标时也要在大半个 tick 里露个面（不然等于没有子弹模型）。 */
 	public static final int BULLET_MIN_TICKS = 2;
-	/** Grapeshot: 12 independent pellets traveling in a muzzle-centered cone. */
-	public static final int GRAPESHOT_PELLETS = 8;
+	/** 电浆弹（原霰弹/热流弹）：基础伤害 6，单枚扁平宽幅电浆波，射程 12 格，击中施加电浆燃烧；
+	 *  普通目标 0.5x→1.0x（3→6），命中电浆燃烧目标直接从 1.0x（6）起步并在后程递增至最大伤害 3.0x（18），均向上取整。 */
+	public static final int GRAPESHOT_PELLETS = 1;
+	public static final float PLASMA_BASE_DAMAGE = 6.0F;
+	public static final float PLASMA_BURNING_MAX_MULTIPLIER = 3.0F;
 	public static final double GRAPESHOT_RANGE = 12.0D;
-	/** Initial speed; each completed block reduces flight speed by 10%. */
+	/** 热流弹匀速飞行速度（1.5 格/tick = 30 格/秒，12 格射程固定 8 tick / 0.40 秒）。 */
 	public static final double GRAPESHOT_SPEED = 1.5D;
-	public static final double GRAPESHOT_SPEED_DECAY_PER_BLOCK = 0.9D;
+	public static final double GRAPESHOT_SPEED_DECAY_PER_BLOCK = 1.0D;
 	public static final int GRAPESHOT_FLIGHT_TICKS = grapeshotTravelTicks(GRAPESHOT_RANGE);
-	/** Damage cylinder: 5-block diameter, extending 12 blocks from the muzzle. */
-	public static final double GRAPESHOT_DAMAGE_RADIUS = 2.5D;
-	/** Visual cone expands proportionally with range; this is independent of damage radius. */
-	public static final double GRAPESHOT_CONE_RADIUS = 5.0D;
+	/** 热流弹.bbmodel 半宽（14.5 px / 16 = 0.90625 格），向两侧各延伸 2 格形成扁平伤害区。 */
+	public static final double GRAPESHOT_MODEL_HALF_WIDTH = 14.5D / 16.0D;
+	public static final double GRAPESHOT_SIDE_EXTENSION = 2.0D;
+	public static final double GRAPESHOT_FLAT_HALF_WIDTH =
+			GRAPESHOT_MODEL_HALF_WIDTH + GRAPESHOT_SIDE_EXTENSION;
+	/** 扁平伤害区域半厚（配合实体 AABB 投影，形成贴合模型的扁状热流切片）。 */
+	public static final double GRAPESHOT_FLAT_HALF_HEIGHT = 0.35D;
+	/** 伤害随飞行距离递增：近端 0.5x → 远端 1.0x（与原 1.0x → 0.5x 递减互为反转）。 */
+	public static final float GRAPESHOT_MIN_DAMAGE_MULTIPLIER = 0.5F;
+	/** 飞行进度超过 65% 进入尾段透明淡出，到达射程末端完全消失。 */
+	public static final float GRAPESHOT_FADE_START_PROGRESS = 0.65F;
+	/** 兼容保留常量（旧锥形引用兜底）。 */
+	public static final double GRAPESHOT_DAMAGE_RADIUS = GRAPESHOT_FLAT_HALF_WIDTH;
+	public static final double GRAPESHOT_CONE_RADIUS = GRAPESHOT_FLAT_HALF_WIDTH;
 	public static final float GRAPESHOT_FOCUS_CYCLE_MULTIPLIER = 0.8F;
 	/** 80% of the fixed hip-fire cadence, rounded to a whole server tick. */
 	public static final int GRAPESHOT_FOCUS_CYCLE_TICKS =

@@ -247,7 +247,7 @@ public final class AmmoInfoHud {
 			case "sculk_bolt" -> "幽匿";
 			case "explosive_bolt" -> "爆破";
 			case "rose_quartz_bolt" -> "玫石";
-			case "armor_piercing_bolt" -> "霰弹";
+			case "armor_piercing_bolt" -> "电浆弹";
 			default -> stack.getName().getString();
 		};
 	}

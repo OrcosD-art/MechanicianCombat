@@ -183,10 +183,13 @@ public class TkGunServer implements ModInitializer {
 	private static final int SUMMON_ANTENNA_FORTRESS_COOLDOWN_TICKS = 400;
 	private static final double SUMMON_ANTENNA_TARGET_RADIUS = 20.0D;
 	private static final double SUMMON_ANTENNA_FALLBACK_RANGE = 8.0D;
-	private static final int MISSILE_BOX_MAX_TARGETS = 6;
+	private static final int MISSILE_BOX_MAX_TARGETS = 9;
 	private static final int MISSILE_BOX_MARK_INTERVAL_TICKS = 1;
 	private static final int MISSILE_BOX_SHOT_INTERVAL_TICKS = 2;
-	private static final int MISSILE_BOX_COOLDOWN_TICKS = 120;
+	/** 导弹单枚独立冷却时长：0.5 秒（10 tick）。 */
+	private static final int MISSILE_BOX_RECHARGE_TICKS = 10;
+	/** 齐射结束后舱门闭合动画窗口（不阻止剩余已就绪导弹再次锁定）。 */
+	private static final int MISSILE_BOX_POD_CLOSE_TICKS = 10;
 	private static final double MISSILE_BOX_TARGET_RADIUS = 32.0D;
 	private static final double MISSILE_BOX_TURN_RADIANS =
 			Math.toRadians(12.0D);
@@ -329,10 +332,12 @@ public class TkGunServer implements ModInitializer {
 		boolean jumpSneakCancelled;
 		boolean jumpThrustSoundPlayed;
 		long lastJumpThrustSoundAt;
+		boolean missileBoxInstalled;
 		boolean missileAiming;
 		boolean missileFiring;
 		long missileNextMarkAt;
 		long missileCooldownUntil;
+		long missileNextRechargeAt;
 		long missileNextShotAt;
 		int missileShotIndex;
 		final java.util.List<UUID> missileTargets = new java.util.ArrayList<>();
@@ -1247,6 +1252,7 @@ public class TkGunServer implements ModInitializer {
 		TkGun.setServerHeavyGunResolver(TkGunServer::isHeavyGunActive);
 		SoulAnchorSkillService.register();
 		SoulAnchorMarks.register();
+		PlasmaBurnService.register();
 		ArmorHelmetController.register();
 		SoulChainAbility.register();
 		ServerLivingEntityEvents.AFTER_DAMAGE.register(
@@ -3067,6 +3073,10 @@ public class TkGunServer implements ModInitializer {
 				continue;
 			}
 			target.damage(owner.getDamageSources().playerAttack(owner), 5.0F);
+			if (target instanceof ServerPlayerEntity targetPlayer
+					&& isDodgeOrDashKnockbackImmune(targetPlayer)) {
+				continue;
+			}
 			Vec3d away = target.getPos().subtract(center);
 			Vec3d horizontal = new Vec3d(away.x, 0.0D, away.z);
 			if (horizontal.lengthSquared() < 1.0E-6D) {
@@ -3082,6 +3092,15 @@ public class TkGunServer implements ModInitializer {
 					new BannerKnockback(target.getUuid(), direction,
 							WAR_BANNER_KNOCKBACK_TICKS - 1));
 		}
+	}
+
+	public static boolean isDodgeOrDashKnockbackImmune(ServerPlayerEntity player) {
+		if (player == null || !player.isAlive() || player.getWorld() == null) {
+			return false;
+		}
+		PState st = STATES.get(player.getUuid());
+		return GunStateMachine.isDodgeOrDashKnockbackImmune(
+				st, player.getWorld().getTime());
 	}
 
 	private static boolean isWarBannerFriendly(
@@ -3431,18 +3450,23 @@ public class TkGunServer implements ModInitializer {
 		}
 		long now = player.getWorld().getTime();
 		BackpackCharge state = backpackState(player, now);
-		if (now < state.missileCooldownUntil) {
-			syncBackpackStatus(player, state, now);
-			return;
+		if (!state.missileBoxInstalled) {
+			state.missileBoxInstalled = true;
+			state.charges = MISSILE_BOX_MAX_TARGETS;
+			state.missileNextRechargeAt = 0L;
 		}
 		updateMissileAim(state, payload, now);
 		if (!payload.release()) {
 			if (!state.missileAiming && !state.missileFiring) {
-				if (!com.tk.gun.item.BackpackAmmoData.stored(player)
-						.isOf(Items.FIREWORK_ROCKET)) {
+				if (state.charges <= 0
+						|| !com.tk.gun.item.BackpackAmmoData.stored(player)
+								.isOf(Items.FIREWORK_ROCKET)) {
+					syncBackpackStatus(player, state, now);
 					return;
 				}
 				clearMissileTargets(player, state);
+				state.missileCooldownUntil = 0L;
+				state.missileNextRechargeAt = 0L;
 				state.missileAiming = true;
 				state.missileNextMarkAt = now;
 			}
@@ -3460,6 +3484,10 @@ public class TkGunServer implements ModInitializer {
 		state.missileFiring = !state.missileTargets.isEmpty();
 		state.missileNextShotAt = now;
 		state.missileShotIndex = 0;
+		if (!state.missileFiring && state.charges < MISSILE_BOX_MAX_TARGETS
+				&& state.missileNextRechargeAt <= 0L) {
+			state.missileNextRechargeAt = now + MISSILE_BOX_RECHARGE_TICKS;
+		}
 		syncBackpackStatus(player, state, now);
 	}
 
@@ -3498,22 +3526,43 @@ public class TkGunServer implements ModInitializer {
 			clearMissileState(player);
 			return;
 		}
+		if (!state.missileBoxInstalled) {
+			state.missileBoxInstalled = true;
+			state.charges = MISSILE_BOX_MAX_TARGETS;
+			state.missileNextRechargeAt = 0L;
+		}
 		if (state.missileCooldownUntil > 0 && now >= state.missileCooldownUntil) {
 			state.missileCooldownUntil = 0;
-			state.missileTargets.clear();
-			state.missileMarkedTargets.clear();
+			if (!state.missileAiming && !state.missileFiring) {
+				state.missileTargets.clear();
+				state.missileMarkedTargets.clear();
+			}
+		}
+		if (!state.missileAiming && !state.missileFiring) {
+			if (state.charges < MISSILE_BOX_MAX_TARGETS) {
+				if (state.missileNextRechargeAt <= 0L) {
+					state.missileNextRechargeAt = now + MISSILE_BOX_RECHARGE_TICKS;
+				} else if (now >= state.missileNextRechargeAt) {
+					state.charges++;
+					state.missileNextRechargeAt = state.charges < MISSILE_BOX_MAX_TARGETS
+							? now + MISSILE_BOX_RECHARGE_TICKS : 0L;
+				}
+			} else {
+				state.missileNextRechargeAt = 0L;
+			}
 		}
 		if (pruneMissileMarks(player, state)) {
 			syncBackpackStatus(player, state, now);
 		}
 		if (state.missileAiming) {
 			ItemStack ammo = com.tk.gun.item.BackpackAmmoData.stored(player);
-			if (!ammo.isOf(Items.FIREWORK_ROCKET)) {
+			if (state.charges <= 0 || !ammo.isOf(Items.FIREWORK_ROCKET)) {
 				clearMissileTargets(player, state);
 				state.missileAiming = false;
 				return;
 			}
-			int limit = Math.min(MISSILE_BOX_MAX_TARGETS, ammo.getCount());
+			int limit = Math.min(state.charges,
+					Math.min(MISSILE_BOX_MAX_TARGETS, ammo.getCount()));
 			if (now >= state.missileNextMarkAt
 					&& state.missileTargets.size() < limit) {
 				LivingEntity target = nextMissileTarget(player, state);
@@ -3602,6 +3651,9 @@ public class TkGunServer implements ModInitializer {
 
 	private static boolean fireMissileAt(ServerPlayerEntity player,
 			BackpackCharge state, LivingEntity target, int sequence, long now) {
+		if (state.charges <= 0) {
+			return false;
+		}
 		ItemStack stored = com.tk.gun.item.BackpackAmmoData.stored(player);
 		if (!stored.isOf(Items.FIREWORK_ROCKET)) {
 			return false;
@@ -3675,16 +3727,10 @@ public class TkGunServer implements ModInitializer {
 		projectile.setVelocity(coldVelocity);
 		projectile.velocityModified = true;
 
-		// Stage 1 audiovisual: directional pressurized cold-gas puff + rising mechanical pitch.
+		// Stage 1 audio: rising mechanical cold-ejection cue (no white smoke particles).
 		world.playSound(null, spawn.x, spawn.y, spawn.z,
 				SoundEvent.of(TkGun.SND_MISSILE_COLD_LAUNCH), SoundCategory.PLAYERS,
 				0.82F, 0.94F + (sequence % MISSILE_BOX_MAX_TARGETS) * 0.045F);
-		world.spawnParticles(ParticleTypes.CLOUD,
-				spawn.x, spawn.y, spawn.z,
-				4, 0.08D, 0.08D, 0.08D, 0.04D);
-		world.spawnParticles(ParticleTypes.POOF,
-				spawn.x, spawn.y, spawn.z,
-				2, 0.06D, 0.06D, 0.06D, 0.03D);
 
 		projectile.addCommandTag(CombatTargeting.BACKPACK_PROJECTILE_TAG);
 		BACKPACK_PROJECTILES.put(projectile.getUuid(),
@@ -3694,6 +3740,7 @@ public class TkGunServer implements ModInitializer {
 						target.getId(), player.getUuid(),
 						now + BACKPACK_PROJECTILE_TRACK_TICKS,
 						spawn, coldDirection, coldVelocity, sequence, now));
+		state.charges = Math.max(0, state.charges - 1);
 		com.tk.gun.item.BackpackAmmoData.consumeOne(player);
 		return true;
 	}
@@ -3730,7 +3777,9 @@ public class TkGunServer implements ModInitializer {
 		state.missileFiring = false;
 		state.missileNextShotAt = 0;
 		state.missileShotIndex = 0;
-		state.missileCooldownUntil = now + MISSILE_BOX_COOLDOWN_TICKS;
+		state.missileCooldownUntil = now + MISSILE_BOX_POD_CLOSE_TICKS;
+		state.missileNextRechargeAt = state.charges < MISSILE_BOX_MAX_TARGETS
+				? now + MISSILE_BOX_RECHARGE_TICKS : 0L;
 		// Launched marks remain visible until their entities are hit or die.
 		state.missileTargets.clear();
 		syncBackpackStatus(player, state, now);
@@ -3774,12 +3823,18 @@ public class TkGunServer implements ModInitializer {
 			return;
 		}
 		clearMissileTargets(player, state);
+		state.missileBoxInstalled = false;
 		state.missileAiming = false;
 		state.missileFiring = false;
 		state.missileNextMarkAt = 0;
 		state.missileNextShotAt = 0;
 		state.missileCooldownUntil = 0;
+		state.missileNextRechargeAt = 0;
 		state.missileShotIndex = 0;
+		if (state.launcherType
+				== com.tk.gun.item.BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
+			state.charges = 0;
+		}
 	}
 
 	private static void handleBackpackView(ServerPlayerEntity player,
@@ -4774,9 +4829,16 @@ public class TkGunServer implements ModInitializer {
 			state.nextAutoAttackAt = 0;
 			state.autoShotsOnTarget = 0;
 			state.nextChargeAt = 0;
+			boolean hasMissileBox = type
+					== com.tk.gun.item.BackpackUpgradeData.LauncherType.JUMP_THRUSTER
+					&& com.tk.gun.item.BackpackUpgradeData.canUseMissileBox(
+							equippedBackpack);
 			state.charges = type
 					== com.tk.gun.item.BackpackUpgradeData.LauncherType.AUTO
-					? AUTO_BACKPACK_MAX_CHARGES : 0;
+					? AUTO_BACKPACK_MAX_CHARGES
+					: hasMissileBox ? MISSILE_BOX_MAX_TARGETS : 0;
+			state.missileBoxInstalled = hasMissileBox;
+			state.missileNextRechargeAt = 0;
 			state.summonReadyUntil = 0;
 			state.summonCastUntil = 0;
 			state.jumpStartedAt = 0;
@@ -4814,7 +4876,9 @@ public class TkGunServer implements ModInitializer {
 				&& state.charges < maxCharges && state.nextChargeAt <= 0
 				&& !state.autoActive
 				&& state.launcherType
-						!= com.tk.gun.item.BackpackUpgradeData.LauncherType.SUMMON_ANTENNA) {
+						!= com.tk.gun.item.BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
+				&& state.launcherType
+						!= com.tk.gun.item.BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
 			state.nextChargeAt = now + backpackChargeInterval(state.launcherType);
 		}
 		return state;
@@ -4985,6 +5049,7 @@ public class TkGunServer implements ModInitializer {
 		return switch (type) {
 			case PORTABLE -> BACKPACK_MAX_CHARGES;
 			case AUTO -> AUTO_BACKPACK_MAX_CHARGES;
+			case JUMP_THRUSTER -> MISSILE_BOX_MAX_TARGETS;
 			default -> 0;
 		};
 	}
@@ -10463,7 +10528,7 @@ public class TkGunServer implements ModInitializer {
 		return new net.minecraft.entity.damage.DamageSource(entry, player, player);
 	}
 
-	private static net.minecraft.entity.damage.DamageSource gunDamageSource(ServerPlayerEntity player) {
+	public static net.minecraft.entity.damage.DamageSource gunDamageSource(ServerPlayerEntity player) {
 		net.minecraft.registry.RegistryKey<net.minecraft.entity.damage.DamageType> key =
 				net.minecraft.registry.RegistryKey.of(net.minecraft.registry.RegistryKeys.DAMAGE_TYPE,
 						TkGun.id("bolt"));
@@ -10623,46 +10688,25 @@ public class TkGunServer implements ModInitializer {
 				? new Vec3d(1.0D, 0.0D, 0.0D) : new Vec3d(0.0D, 1.0D, 0.0D);
 		Vec3d right = forward.crossProduct(reference).normalize();
 		Vec3d up = right.crossProduct(forward).normalize();
-		double spread = TkGun.GRAPESHOT_CONE_RADIUS / TkGun.GRAPESHOT_RANGE;
-		boolean grapeshotDamaged = applyGrapeshotDamage(world, player, muzzle, forward,
-				profile.damage(), effectiveRange, clearInvuln);
+		double travelRange = Math.min(effectiveRange,
+				grapeshotBlockDistance(world, player, muzzle, forward, effectiveRange));
 		com.tk.gun.entity.GrapeshotVolley volley =
-				new com.tk.gun.entity.GrapeshotVolley(player.getId(), muzzle, forward);
-		if (grapeshotDamaged) {
-			volley.notifyDamageHit(world, player);
-		}
+				new com.tk.gun.entity.GrapeshotVolley(
+						player.getId(), muzzle, forward, right, up,
+						effectiveRange, travelRange, profile.damage(), clearInvuln);
 
-		int spawned = 0;
-		double sectorAngle = Math.PI * 2.0D / TkGun.GRAPESHOT_PELLETS;
-		double patternRotation = player.getRandom().nextDouble() * Math.PI * 2.0D;
-		for (int i = 0; i < TkGun.GRAPESHOT_PELLETS; i++) {
-			// Stratified disk sampling: one pellet per angular sector and one
-			// area-balanced radial band. A random rotation and small jitter keep
-			// consecutive shots varied without allowing all pellets to clump.
-			double angle = patternRotation
-					+ (i + 0.5D) * sectorAngle
-					+ (player.getRandom().nextDouble() - 0.5D) * sectorAngle * 0.35D;
-			int radialBand = Math.floorMod(i * 3, TkGun.GRAPESHOT_PELLETS);
-			double areaFraction = (radialBand + player.getRandom().nextDouble())
-					/ TkGun.GRAPESHOT_PELLETS;
-			double radius = Math.sqrt(areaFraction) * spread;
-			Vec3d pelletDir = forward
-					.add(right.multiply(Math.cos(angle) * radius))
-					.add(up.multiply(Math.sin(angle) * radius))
-					.normalize();
-			double pelletRange = Math.min(effectiveRange,
-					grapeshotBlockDistance(world, player, muzzle, pelletDir, effectiveRange));
-			com.tk.gun.entity.BulletEntity pellet = spawnBullet(
-					world, player, muzzle, pelletDir, pelletRange, profile);
-			if (pellet != null) {
-				pellet.setGrapeshotVolley(volley);
-				spawned++;
-			}
+		com.tk.gun.entity.BulletEntity wave = spawnBullet(
+				world, player, muzzle, forward, travelRange, profile);
+		if (wave != null) {
+			wave.setGrapeshotVolley(volley);
+			// Immediate point-blank sweep near muzzle so enemies touching the barrel take damage on tick 0.
+			wave.sweepGrapeshotInitial(world);
 		}
-		TkGun.LOGGER.info("[mechaniciancombat] 霰弹：从枪口({}, {}, {}) 发射 {} 颗弹丸，锥角上限 {}°，飞行 {} 格 / {} tick",
-				round3(muzzle.x), round3(muzzle.y), round3(muzzle.z), spawned,
-				Math.round(Math.toDegrees(Math.atan(spread))), effectiveRange,
-				TkGun.GRAPESHOT_FLIGHT_TICKS);
+		TkGun.LOGGER.info("[mechaniciancombat] 电浆弹：从枪口({}, {}, {}) 发射扁平电浆波，半宽 {} 格，射程 {}/{} 格，基础伤害 {}（电浆燃烧目标 {}→{}）",
+				round3(muzzle.x), round3(muzzle.y), round3(muzzle.z),
+				round3(TkGun.GRAPESHOT_FLAT_HALF_WIDTH), round3(travelRange), round3(effectiveRange),
+				round3(profile.damage()), round3(profile.damage()),
+				round3(profile.damage() * TkGun.PLASMA_BURNING_MAX_MULTIPLIER));
 	}
 
 	private static double grapeshotBlockDistance(ServerWorld world, ServerPlayerEntity player,
@@ -10674,52 +10718,6 @@ public class TkGunServer implements ModInitializer {
 		return hit.getType() == net.minecraft.util.hit.HitResult.Type.MISS
 				? maxRange
 				: Math.min(maxRange, muzzle.distanceTo(hit.getPos()));
-	}
-
-	private static boolean applyGrapeshotDamage(ServerWorld world, ServerPlayerEntity player,
-											 Vec3d muzzle, Vec3d forward,
-											 float shotDamage, double effectiveRange,
-											 boolean clearInvuln) {
-		Vec3d end = muzzle.add(forward.multiply(effectiveRange));
-		double radius = TkGun.GRAPESHOT_DAMAGE_RADIUS;
-		net.minecraft.util.math.Box search = new net.minecraft.util.math.Box(
-				Math.min(muzzle.x, end.x) - radius, Math.min(muzzle.y, end.y) - radius,
-				Math.min(muzzle.z, end.z) - radius, Math.max(muzzle.x, end.x) + radius,
-				Math.max(muzzle.y, end.y) + radius, Math.max(muzzle.z, end.z) + radius);
-		float nearDamage = shotDamage;
-		float farDamage = nearDamage * 0.5F;
-		double nearThreshold = clearInvuln ? effectiveRange * 0.75D : 6.0D;
-		double radiusSq = radius * radius;
-		int hitCount = 0;
-		boolean damaged = false;
-		for (net.minecraft.entity.LivingEntity living : world.getEntitiesByClass(
-				net.minecraft.entity.LivingEntity.class, search,
-				e -> e != player && e.isAlive() && !e.isSpectator() && e.canHit()
-						&& CombatTargeting.isTargetable(e))) {
-			Vec3d center = living.getBoundingBox().getCenter();
-			Vec3d relative = center.subtract(muzzle);
-			double along = relative.dotProduct(forward);
-			if (along < 0.0D || along > effectiveRange) {
-				continue;
-			}
-			Vec3d axisPoint = muzzle.add(forward.multiply(along));
-			if (center.squaredDistanceTo(axisPoint) > radiusSq) {
-				continue;
-			}
-			if (clearInvuln) {
-				living.timeUntilRegen = 0;
-			}
-			damaged |= living.damage(gunDamageSource(player),
-					along <= nearThreshold ? nearDamage : farDamage);
-			Vec3d away = relative.subtract(forward.multiply(along));
-			if (away.horizontalLengthSquared() > 1.0E-6D) {
-				living.takeKnockback(0.35D, away.x, away.z);
-			}
-			hitCount++;
-		}
-		TkGun.LOGGER.info("[mechaniciancombat] 霰弹范围结算：{} 个实体，半径 {} 格，长度 {} 格",
-				hitCount, radius, effectiveRange);
-		return damaged;
 	}
 
 	private static void spawnRoseQuartz(ServerWorld world, ServerPlayerEntity player,
@@ -10830,6 +10828,9 @@ public class TkGunServer implements ModInitializer {
 	 * reward. The sword still ends at standstill; the hammer keeps it so the
 	 * authored idle-gallop state can remain active while stationary.
 	 */
+	/** 动能剑闪避冲刺停顿宽限（tick）：避免换向松键或瞬时碰撞卡顿 1~3 tick 直接打断冲刺。 */
+	private static final long KINETIC_SWORD_DODGE_IDLE_GRACE_TICKS = 4L;
+
 	private static void tickKineticSwordDodgeBoost(ServerPlayerEntity player,
 			PState st, long now) {
 		if (!st.kineticSwordDodgeBoost) {
@@ -10850,12 +10851,11 @@ public class TkGunServer implements ModInitializer {
 				|| st.state == TkGun.State.SLIDE
 				|| st.state == TkGun.State.SLIDE_READY
 				|| st.state == TkGun.State.SKILL_JUMP) {
+			st.meleeDodgeIdleSince = 0L;
 			return;
 		}
-		boolean backwardInput = TkGun.isKineticSword(player)
-				? st.kineticSwordBackwardInput
-				: isMovingBackward(player);
-		if (backwardInput) {
+		// 动能剑与雷霆战锤统一按客户端后退键意图判停，防止水流或实体挤压产生短暂反向速度时误断冲刺。
+		if (st.kineticSwordBackwardInput) {
 			stopKineticSwordDodgeBoost(player, st, "backward movement input");
 			return;
 		}
@@ -10864,7 +10864,13 @@ public class TkGunServer implements ModInitializer {
 				|| player.getVelocity().horizontalLength() > 0.03D
 				|| now <= st.basicCombatJumpBufferUntil;
 		if (!moving && TkGun.isKineticSword(player)) {
-			stopKineticSwordDodgeBoost(player, st, "standstill");
+			if (st.meleeDodgeIdleSince <= 0L) {
+				st.meleeDodgeIdleSince = now;
+			} else if (now - st.meleeDodgeIdleSince >= KINETIC_SWORD_DODGE_IDLE_GRACE_TICKS) {
+				stopKineticSwordDodgeBoost(player, st, "standstill");
+			}
+		} else {
+			st.meleeDodgeIdleSince = 0L;
 		}
 	}
 
@@ -10875,6 +10881,7 @@ public class TkGunServer implements ModInitializer {
 		}
 		st.kineticSwordDodgeBoost = false;
 		st.conditionDodgeWeapon = "";
+		st.meleeDodgeIdleSince = 0L;
 		player.setSprinting(false);
 		GunStateMachine.clearDash(player);
 		TkGun.LOGGER.info(

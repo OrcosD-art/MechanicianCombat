@@ -52,6 +52,8 @@ public class BulletEntity extends Entity {
 	private static final int ROSE_MAX_LINE_OF_SIGHT_CHECKS = 3;
 	private static final TrackedData<Integer> STYLE =
 			DataTracker.registerData(BulletEntity.class, TrackedDataHandlerRegistry.INTEGER);
+	private static final TrackedData<Float> FLIGHT_RANGE =
+			DataTracker.registerData(BulletEntity.class, TrackedDataHandlerRegistry.FLOAT);
 	/** 已经飞了几 tick（到 {@link TkGun#BULLET_MAX_TICKS} 兜底自毁） */
 	private int age;
 	/** 还要飞多远（格）：出生时算好，飞够就消失 */
@@ -74,6 +76,7 @@ public class BulletEntity extends Entity {
 	private Vec3d mortarTargetPos;
 	private Vec3d clientPrevVelocity = Vec3d.ZERO;
 	private Vec3d clientLastMotion = Vec3d.ZERO;
+	private Vec3d clientSpawnPos;
 
 	@FunctionalInterface
 	public interface GuidedImpactHandler {
@@ -94,6 +97,7 @@ public class BulletEntity extends Entity {
 		Vec3d d = dir.lengthSquared() < 1.0E-6D ? new Vec3d(0.0D, 0.0D, 1.0D) : dir.normalize();
 		setVelocity(d.multiply(speed));
 		remaining = Math.max(0.0D, distance);
+		dataTracker.set(FLIGHT_RANGE, (float) remaining);
 		grapeshotTravelled = 0.0D;
 		visualSteerDirection = null;
 		visualSteerTicks = 0;
@@ -137,6 +141,58 @@ public class BulletEntity extends Entity {
 
 	public void setGrapeshotVolley(GrapeshotVolley volley) {
 		this.grapeshotVolley = volley;
+	}
+
+	/** Point-blank sweep on spawn tick so targets touching the muzzle take damage immediately. */
+	public void sweepGrapeshotInitial(ServerWorld world) {
+		if (grapeshotVolley != null) {
+			grapeshotVolley.applyFlatSweep(world, 0.0D, 0.35D, grapeshotTouchedEntities);
+		}
+	}
+
+	public float flightRange() {
+		return dataTracker.get(FLIGHT_RANGE);
+	}
+
+	/** Smooth direction vector for orienting the flat 3D thermal wave model. */
+	public Vec3d thermalWaveDirection(float tickDelta) {
+		Vec3d v = getVelocity();
+		if (v.lengthSquared() > 1.0E-5D) {
+			return v.normalize();
+		}
+		if (clientLastMotion.lengthSquared() > 1.0E-6D) {
+			return clientLastMotion.normalize();
+		}
+		return new Vec3d(0.0D, 0.0D, 1.0D);
+	}
+
+	/**
+	 * Opacity in {@code [0, 1]} for the thermal wave model: opaque across the
+	 * main flight, then smoothly fading to transparent across the tail segment.
+	 */
+	public float thermalWaveAlpha(float tickDelta) {
+		float range = flightRange();
+		float progress;
+		if (range > 0.25F) {
+			if (clientSpawnPos == null) {
+				clientSpawnPos = new Vec3d(prevX, prevY, prevZ);
+			}
+			double rx = net.minecraft.util.math.MathHelper.lerp(tickDelta, prevX, getX());
+			double ry = net.minecraft.util.math.MathHelper.lerp(tickDelta, prevY, getY());
+			double rz = net.minecraft.util.math.MathHelper.lerp(tickDelta, prevZ, getZ());
+			double dist = clientSpawnPos.distanceTo(new Vec3d(rx, ry, rz));
+			progress = net.minecraft.util.math.MathHelper.clamp((float) (dist / range), 0.0F, 1.0F);
+		} else {
+			float totalTicks = Math.max(2.0F, TkGun.GRAPESHOT_FLIGHT_TICKS);
+			progress = net.minecraft.util.math.MathHelper.clamp((age + tickDelta) / totalTicks, 0.0F, 1.0F);
+		}
+		float start = TkGun.GRAPESHOT_FADE_START_PROGRESS;
+		if (progress <= start) {
+			return 1.0F;
+		}
+		float fade = net.minecraft.util.math.MathHelper.clamp(
+				1.0F - (progress - start) / (1.0F - start), 0.0F, 1.0F);
+		return fade * fade;
 	}
 
 	/** Configures this projectile for curved mortar arc flight with ~5m airburst. */
@@ -197,7 +253,31 @@ public class BulletEntity extends Entity {
 		baseTick();
 		age++;                            // 客户端也要走（渲染逐帧翻页用；位置由服务端同步 + 插值）
 		if (getWorld().isClient) {
-			if (bulletStyle() == STYLE_MORTAR_SHELL) {
+			int clientStyle = bulletStyle();
+			if (clientStyle == STYLE_GRAPESHOT) {
+				if (clientSpawnPos == null) {
+					clientSpawnPos = new Vec3d(prevX, prevY, prevZ);
+				}
+				Vec3d cur = getVelocity();
+				if (cur.lengthSquared() > 1.0E-5D) {
+					clientLastMotion = cur;
+					float maxRange = flightRange();
+					double soFar = clientSpawnPos.distanceTo(getPos());
+					double step = maxRange > 0.0F
+							? Math.min(cur.length(), Math.max(0.0D, maxRange - soFar))
+							: cur.length();
+					if (step > 1.0E-5D) {
+						Vec3d dir = cur.normalize();
+						setPosition(getX() + dir.x * step, getY() + dir.y * step,
+								getZ() + dir.z * step);
+					}
+				} else {
+					Vec3d delta = new Vec3d(getX() - prevX, getY() - prevY, getZ() - prevZ);
+					if (delta.lengthSquared() > 1.0E-6D) {
+						clientLastMotion = delta;
+					}
+				}
+			} else if (clientStyle == STYLE_MORTAR_SHELL) {
 				Vec3d cur = getVelocity();
 				if (cur.lengthSquared() > 1.0E-5D) {
 					clientPrevVelocity = cur;
@@ -287,17 +367,14 @@ public class BulletEntity extends Entity {
 				}
 			}
 		}
-		if (style == STYLE_GRAPESHOT && getWorld() instanceof ServerWorld serverWorld
-				&& !grapeshotContacts(serverWorld, from, getPos())) {
-			discard();
-			return;
-		}
-		if (style == STYLE_GRAPESHOT && getWorld() instanceof ServerWorld) {
+		if (style == STYLE_GRAPESHOT && getWorld() instanceof ServerWorld serverWorld) {
+			double prevTravelled = grapeshotTravelled;
 			grapeshotTravelled += stepDistance;
-			double nextSpeed = TkGun.GRAPESHOT_SPEED * Math.pow(
-					TkGun.GRAPESHOT_SPEED_DECAY_PER_BLOCK, grapeshotTravelled);
-			setVelocity(v.normalize().multiply(nextSpeed));
-			velocityModified = true;
+			if (grapeshotVolley != null) {
+				grapeshotVolley.applyFlatSweep(
+						serverWorld, prevTravelled, grapeshotTravelled,
+						grapeshotTouchedEntities);
+			}
 		}
 		remaining -= stepDistance;
 		if (remaining <= 0.0D && age >= TkGun.BULLET_MIN_TICKS) {
@@ -617,6 +694,7 @@ public class BulletEntity extends Entity {
 	@Override
 	protected void initDataTracker(DataTracker.Builder builder) {
 		builder.add(STYLE, STYLE_TRAIL);
+		builder.add(FLIGHT_RANGE, 0.0F);
 	}
 
 	@Override

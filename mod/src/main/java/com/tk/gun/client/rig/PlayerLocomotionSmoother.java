@@ -28,7 +28,14 @@ public final class PlayerLocomotionSmoother {
 			AbstractClientPlayerEntity player,
 			Map<String, BowgunPlayerAnimatorPose.BonePose> raw,
 			float tickDelta) {
-		return smooth(STATES, player, raw, tickDelta, true);
+		return smooth(STATES, player, raw, tickDelta, true, false);
+	}
+
+	public static Map<String, BowgunPlayerAnimatorPose.BonePose> smooth(
+			AbstractClientPlayerEntity player,
+			Map<String, BowgunPlayerAnimatorPose.BonePose> raw,
+			float tickDelta, boolean landingOverlayActive) {
+		return smooth(STATES, player, raw, tickDelta, true, landingOverlayActive);
 	}
 
 	public static Map<String, BowgunPlayerAnimatorPose.BonePose> smoothWeapon(
@@ -41,14 +48,15 @@ public final class PlayerLocomotionSmoother {
 			return raw;
 		}
 		return smooth(WEAPON_STATES, player, raw, tickDelta,
-				secondaryMotion);
+				secondaryMotion, false);
 	}
 
 	private static Map<String, BowgunPlayerAnimatorPose.BonePose> smooth(
 			Map<UUID, State> states,
 			AbstractClientPlayerEntity player,
 			Map<String, BowgunPlayerAnimatorPose.BonePose> raw,
-			float tickDelta, boolean secondaryMotion) {
+			float tickDelta, boolean secondaryMotion,
+			boolean landingOverlayActive) {
 		MinecraftClient client = MinecraftClient.getInstance();
 		if (cachedWorld != client.world) {
 			clear();
@@ -152,8 +160,10 @@ public final class PlayerLocomotionSmoother {
 		state.idleSettleSeconds = settledIdle
 				? state.idleSettleSeconds + dt : 0.0D;
 
+		// Keep airborne pose response crisp (0.055s) so 0.25s jump/run_jump clips
+		// retain their authored snap instead of getting blurred before landing.
 		double poseTau = onGround
-				? (moving ? 0.065D : 0.095D) : 0.12D;
+				? (moving ? 0.065D : 0.095D) : 0.055D;
 		float poseAlpha = (float) (1.0D - Math.exp(-dt / poseTau));
 		if (state.idleSettleSeconds > 0.25D) {
 			poseAlpha = 1.0F;
@@ -182,11 +192,14 @@ public final class PlayerLocomotionSmoother {
 				new HashMap<>(next);
 
 		if (secondaryMotion && player == client.player && !settledIdle) {
+			// When authored fall_back-idle is already depressing the chest, damp
+			// the extra procedural landing spring so the two do not double-bounce.
+			double landingSpringScale = landingOverlayActive ? 0.25D : 0.75D;
 			float chestBob = (float) (gaitSecondary
 					* (0.055D * state.walkIntensity
 							+ 0.085D * state.runIntensity)
 					+ state.verticalMotion * 0.55D
-					+ state.landingOffset * 0.75D);
+					+ state.landingOffset * landingSpringScale);
 			float chestPitch = (float) (gaitSecondary * 0.007D
 					+ state.sprintIntensity * 0.018D
 					+ airMotion * 0.06D);

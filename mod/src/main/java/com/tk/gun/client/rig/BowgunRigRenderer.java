@@ -762,10 +762,12 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 			return false;
 		}
 		var resource = TkGun.definition(player).animationResource();
-		return BowgunPlayerAnimatorPose.hasChannel(
-					resource, animatable.currentAnimation(), channel)
-				|| BowgunPlayerAnimatorPose.hasChannel(
-					resource, animatable.currentUpperAnimation(), channel);
+		for (String animation : animatable.currentPlayerPoseAnimations()) {
+			if (BowgunPlayerAnimatorPose.hasChannel(resource, animation, channel)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	// 2026-10-17：**第四十二/四十三轮的 chest 俯仰补偿整段撤销**（用户："撤销 42 与 43 轮俯仰角的修正"）。

@@ -1590,16 +1590,16 @@ public class TkGunClient implements ClientModInitializer {
 						curVel.z * scale);
 			}
 		}
-		boolean kineticMoveInput = kineticSword
+		boolean kineticMoveInput = basicCombatWeapon
 				&& hasMovementInput(client.player.getId());
 		// A decoupled sprint deliberately converts all camera-relative WASD
 		// input into body-forward steering. Report raw S as a boost-cancelling
 		// backward input only when the camera is coupled; otherwise S would stop
-		// the kinetic boost before the steering correction can turn and move.
-		boolean decoupledKineticSprint = kineticSword
+		// the melee dodge boost before the steering correction can turn and move.
+		boolean decoupledKineticSprint = basicCombatWeapon
 				&& GunClientState.dashing(client.player.getId())
 				&& ShoulderCouplingState.requiresDecoupledView(client);
-		boolean kineticBackwardInput = kineticSword
+		boolean kineticBackwardInput = basicCombatWeapon
 				&& client.options.backKey.isPressed()
 				&& !decoupledKineticSprint;
 		if (kineticMoveInput != kineticSwordMoveInput

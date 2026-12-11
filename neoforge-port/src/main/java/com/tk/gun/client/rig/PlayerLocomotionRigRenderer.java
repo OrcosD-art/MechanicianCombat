@@ -55,7 +55,8 @@ public final class PlayerLocomotionRigRenderer
 		}
 		if (currentFrame && "body".equals(bone.getName())) {
 			PlayerLocomotionPoseBridge.capture(
-					entity.getId(), pose, partialTick);
+					entity.getId(), pose, partialTick,
+					animatable.isLandingOverlayActive());
 		}
 	}
 }

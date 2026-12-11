@@ -99,8 +99,32 @@ public final class GunCamera {
 	private static int aimOutsideSide;
 	/** 上一次 tick 是否在右键瞄准，用来在按下右键时重置中心线。 */
 	private static boolean wasAiming;
-	/** 枪口水平瞄准扇区的半角。 */
+	/** 枪口水平瞄准扇区的半角（腰射）。 */
 	public static final float AIM_CONE_HALF_DEG = 25.0F;
+	/** 蹲射瞄准时，动态准星圈保持显示的最大水平误差角；超出后才临时显示方向箭头。 */
+	private static final float FOCUS_CONE_HALF_DEG = 45.0F;
+	/** 蹲射瞄准（A+B 融合）水平与竖直炮塔最大转速（度/tick；18°/tick = 360°/秒）。 */
+	private static final double FOCUS_TURN_MAX_DEG_PER_TICK = 18.0D;
+	/** Focus_hold 胸骨俯仰枢轴相对玩家脚底的高度（12px - 8px = 4px = 0.25 格）。 */
+	private static final double FOCUS_CHEST_PIVOT_Y = 0.25D;
+	/** Focus_hold 默认枪口相对玩家中心的右侧偏心距、垂直偏心距与前向枪管长（格）。 */
+	private static final double DEFAULT_FOCUS_LATERAL_OFFSET = 0.237D;
+	private static final double DEFAULT_FOCUS_VERTICAL_OFFSET = 0.62D;
+	private static final double DEFAULT_FOCUS_MUZZLE_FORWARD = 2.35D;
+	/** 蹲射稳态标定出的几何偏心常量（仅在 AIM_HOLD 稳态缓慢更新，避开后坐力与部署动画）。 */
+	private static double focusLateralOffset = DEFAULT_FOCUS_LATERAL_OFFSET;
+	private static double focusBarrelYawOffset;
+	private static double focusVerticalOffset = DEFAULT_FOCUS_VERTICAL_OFFSET;
+	private static double focusBarrelPitchOffset;
+	private static double focusMuzzleForward = DEFAULT_FOCUS_MUZZLE_FORWARD;
+	private static boolean focusCalibrationValid;
+	/** 开火后坐力结束后的标定冷静期（tick），防止后坐力回正尾帧污染静态几何标定。 */
+	private static int focusRecoilHoldUntil;
+	/** 蹲射解析竖向俯仰角（Bedrock 口径：抬头为正），供 TkGunMolang 按帧插值读取。 */
+	private static double focusPitchDeg;
+	private static double prevFocusPitchDeg;
+	private static boolean focusPitchValid;
+	private static boolean wasFocusAim;
 	/** 视觉枪口 yaw − 身体 yaw 的平滑补偿（度）。 */
 	private static double barrelOffsetSmoothed;
 	private static boolean barrelOffsetValid;
@@ -172,8 +196,29 @@ public final class GunCamera {
 		aimOutsideCone = false;
 		aimOutsideSide = 0;
 		wasAiming = false;
+		wasFocusAim = false;
+		focusLateralOffset = DEFAULT_FOCUS_LATERAL_OFFSET;
+		focusBarrelYawOffset = 0.0D;
+		focusVerticalOffset = DEFAULT_FOCUS_VERTICAL_OFFSET;
+		focusBarrelPitchOffset = 0.0D;
+		focusMuzzleForward = DEFAULT_FOCUS_MUZZLE_FORWARD;
+		focusCalibrationValid = false;
+		focusRecoilHoldUntil = 0;
+		focusPitchDeg = 0.0D;
+		prevFocusPitchDeg = 0.0D;
+		focusPitchValid = false;
 		releaseAimUntilKeyUp = false;
 		aimDecoupledReason = 0;
+	}
+
+	/** 蹲射 A+B 解析对齐是否正在驱动竖向 Molang 俯仰角。 */
+	public static boolean hasFocusBodyXRotation() {
+		return focusPitchValid;
+	}
+
+	/** 返回按帧插值后的蹲射解析竖向俯仰角（Bedrock 口径：抬头为正）。 */
+	public static double focusBodyXRotation(float partialTick) {
+		return MathHelper.lerp(partialTick, prevFocusPitchDeg, focusPitchDeg);
 	}
 
 	// ---------------------------------------------------------------- 每 tick
@@ -191,6 +236,9 @@ public final class GunCamera {
 			barrelOffsetSmoothed = 0.0D;
 			aimOutsideCone = false;
 			wasAiming = false;
+			wasFocusAim = false;
+			focusPitchValid = false;
+			focusCalibrationValid = false;
 			releaseAimUntilKeyUp = false;
 			aimDecoupledReason = 0;
 			return;
@@ -269,119 +317,194 @@ public final class GunCamera {
 				TkGun.LOGGER.info("[mechaniciancombat] 瞄准 -> 终止疾跑（进入站立射击）");
 			}
 		}
-		// 落点：没瞄准 = 枪口沿枪管直线打出去的那个点；瞄准 = 按炮塔速度转过去的那个点
-		//
-		// ⚠️ 2026-10-17 用户："当视角水平移动时玩家身体并未跟随，导致子弹从枪口横向飞出" ——
-		//    以前的规则是"只有长按右键 / 专注时才让身体跟视角转"，而且身体追的是**滞后的落点**、
-		//    子弹方向 `aimDir` 更只有 100°/秒 → 甩视角时身体和枪口留在旧朝向，子弹却按新方向飞，
-		//    看着就是"从枪口横向飞出去"。
-		//    现在改成：**手持弩炮期间，身体一直跟着视角的水平方向转**（跟随时以准星点为目标），
-		//    速率见 TURN_AIM / AIM_SLEW_DEG_PER_TICK，两者都提到能跟住甩枪的量级。
-		//    （`updateAim` 这里传 true = 每 tick 都算准星点，身体才有目标可追；着弹点圈仍然只在
-		//      长按右键时才画，见 GunReticle；腰射的子弹方向仍取实测枪管方向，见 shotDirection。）
-		updateAim(client, camera, true);
+		boolean focused = GunClientState.focusish(p.getId());
+		boolean focusAimActive = focused && aiming;
+		if (focusAimActive && !wasFocusAim) {
+			aimYawTarget = p.getYaw();
+			aimYawValid = true;
+		}
+		wasFocusAim = focusAimActive;
+		prevFocusPitchDeg = focusPitchDeg;
+
+		// 落点与瞄准更新：
+		// - 蹲射状态（A+B 融合）：弹道与动态准星圈严格走真实枪管方向（aim→locator），
+		//   同时解析计算“枪管直指准星落点”所需的水平偏心 yaw 与竖直仰角 pitch。
+		// - 腰射状态：保持原有逻辑不变。
+		updateAim(client, camera, true, focused, focusAimActive);
 		if (aimDir != null) {
-			// 长按右键：**整个模型转过去，让枪口真的对着落点**（用户 2026-10-15："长按右键的时候
-			// 这个模型的正面朝向必须对着着弹点……不然会出现枪口朝着一个方向、子弹打向另外一个方向"）。
-			//
-			// ⚠️ 转的是"**枪口 → 落点**"这条连线（而不是 aimDir 自己的 yaw）：枪是 chest 的子骨，
-			// 作者在走路/端枪的姿势里给 chest 拧了（比如 walk_* 的 45°、stand_shooting 的 14.9°），
-			// 所以"身体正面朝哪"和"枪口指哪"差着十几度。用**量出来的枪口点**算，这个差就自动被补掉。
-			//
-			// 这是个**收敛**的比例闭环：我们按"残余角度"转多少，枪口方向就跟着转多少（枪焊在身体上），
-			// 所以一 tick 之内残差就掉到 0 附近；上下倾角一律不动（抬枪角度是素材里的 Molang 在算）。
 			Vec3d muzzle = TkGunClient.muzzleWorldPos();
 			Vec3d aimPoint = TkGunClient.aimWorldPos();
-			// **实测枪管方向**：水平瞄准要按它算，不能假设"枪管 yaw = 身体 yaw"（见下）。
 			Vec3d barrel = TkGunClient.muzzleWorldDir();
-			// 目标点**优先取准星点**（屏幕正中那条射线打到的点），这样作者给 chest 拧的那些角度
-			// （walk_* 的 45°、stand_shooting 的 14.9°）会被"枪口 → 目标"这条线自动补掉。
 			Vec3d target = crosshairPoint != null ? crosshairPoint : aimTarget;
 			double residual = Double.NaN;
 			double wantYaw = Double.NaN;
 			double lineYaw = Double.NaN;
 			double lineError = Double.NaN;
-			if (muzzle != null && target != null) {
-				double hx = target.x - muzzle.x;
-				double hz = target.z - muzzle.z;
+			double barrelOffset = Double.NaN;
+			GunClientState.Entry actState = GunClientState.get(p.getId());
+			boolean action = actState != null
+					&& (actState.state.isDodgeMotion() || actState.state.isMortar());
+
+			if (focused && actState != null && (actState.state == TkGun.State.FIRE
+					|| actState.state == TkGun.State.OVERHEAT)) {
+				focusRecoilHoldUntil = ticks + 4;
+			}
+			if (focusAimActive) {
+				// 仅在蹲射稳态（AIM_HOLD、过完后坐冷静期且非急转）缓慢标定枪管偏心常量，避免后坐力/部署动画污染。
+				boolean steadyHold = actState != null && actState.state == TkGun.State.AIM_HOLD
+						&& ticks >= focusRecoilHoldUntil
+						&& Math.abs(MathHelper.wrapDegrees(p.getYaw() - p.prevYaw)) < 3.0F;
+				if (steadyHold && muzzle != null && barrel != null) {
+					calibrateFocusGeometry(p, muzzle, barrel);
+				}
+
 				Vec3d look = Vec3d.fromPolar(lookPitch, lookYaw);
-				// 目标太近或在枪口/相机后方时，改用视线前方 32 格的稳定点；
-				// 否则第三人身枪口的视差会让目标向量翻转，左右表现不对称。
-				if (hx * hx + hz * hz >= 4.0D
-						&& hx * look.x + hz * look.z >= 0.0D) {
-					wantYaw = Math.toDegrees(Math.atan2(-hx, hz));
-				} else {
-					double fx = look.x * 32.0D;
-					double fz = look.z * 32.0D;
-					if (fx * fx + fz * fz > 1.0E-6D) {
-						wantYaw = Math.toDegrees(Math.atan2(-fx, fz));
+				double farYaw = MathHelper.wrapDegrees(lookYaw - focusBarrelYawOffset);
+				double farPitch = MathHelper.clamp(-lookPitch, -45.0D, 75.0D);
+				double targetBodyYaw = farYaw;
+				double targetPitch = farPitch;
+
+				if (target != null) {
+					double dx = target.x - p.getX();
+					double dy = target.y - (p.getY() + FOCUS_CHEST_PIVOT_Y);
+					double dz = target.z - p.getZ();
+					double horizDist = Math.hypot(dx, dz);
+					double totalDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+					boolean inFront = dx * look.x + dz * look.z > 0.0D;
+					double closeBlend = inFront
+							? smoothstep(1.25D, 3.0D, totalDist) : 0.0D;
+					if (closeBlend > 1.0E-4D && horizDist > 0.5D) {
+						double phiDeg = Math.toDegrees(Math.atan2(-dx, dz));
+						double effHoriz = Math.max(horizDist,
+								Math.max(1.5D, Math.abs(focusLateralOffset) * 2.5D));
+						double sinLat = MathHelper.clamp(
+								focusLateralOffset / effHoriz, -0.7D, 0.7D);
+						double exactBarrelYaw = phiDeg - Math.toDegrees(Math.asin(sinLat));
+						double exactBodyYaw = MathHelper.wrapDegrees(
+								exactBarrelYaw - focusBarrelYawOffset);
+						wantYaw = exactBarrelYaw;
+						targetBodyYaw = MathHelper.wrapDegrees(
+								farYaw + MathHelper.wrapDegrees(exactBodyYaw - farYaw) * closeBlend);
+
+						double elevDeg = Math.toDegrees(
+								Math.atan2(dy, Math.max(0.25D, horizDist)));
+						double effDist = Math.max(totalDist,
+								Math.max(1.5D, Math.abs(focusVerticalOffset) * 2.5D));
+						double sinVert = MathHelper.clamp(
+								focusVerticalOffset / effDist, -0.7D, 0.7D);
+						double exactPitch = MathHelper.clamp(
+								elevDeg - Math.toDegrees(Math.asin(sinVert)), -45.0D, 75.0D);
+						targetPitch = MathHelper.clamp(
+								farPitch + (exactPitch - farPitch) * closeBlend, -45.0D, 75.0D);
 					}
 				}
-			}
-			if (Double.isNaN(wantYaw)) {
-				// 目标太近/缺失：**直接用相机 yaw**（最稳、左右对称），别再拿近点向量算
-				wantYaw = lookYaw;
-			}
-			// 真正的中心线：aim 定位点 → locator 枪口定位点。
-			if (aiming && aimPoint != null && muzzle != null) {
-				Vec3d line = muzzle.subtract(aimPoint);
-				if (line.x * line.x + line.z * line.z > 1.0E-6D) {
-					lineYaw = Math.toDegrees(Math.atan2(-line.x, line.z));
+				if (Double.isNaN(wantYaw)) {
+					wantYaw = lookYaw;
+				}
+				if (barrel != null && barrel.lengthSquared() > 0.5D) {
+					lineYaw = yawOf(barrel);
 					lineError = MathHelper.wrapDegrees(wantYaw - lineYaw);
-					double rawOffset = MathHelper.wrapDegrees(lineYaw - p.getYaw());
-					if (!barrelOffsetValid) {
-						barrelOffsetSmoothed = rawOffset;
-						barrelOffsetValid = true;
-					} else {
-						// 中心线相对身体的动画偏角也会随姿态变化；慢速平滑避免把关键帧抖动喂进 yaw。
-						barrelOffsetSmoothed += MathHelper.wrapDegrees(
-								rawOffset - barrelOffsetSmoothed) * 0.25D;
-					}
+					barrelOffset = MathHelper.wrapDegrees(lineYaw - p.getYaw());
 				}
-			}
-			// ⚠️ 2026-10-17 **撤销第四十三轮那个"实测枪管偏角"补偿**（用户："撤销 42 与 43 轮…"）：
-			//    枪管方向是**上一帧渲染时**捕捉的（`muzzleWorldDir()`），60°/tick 转身时它整整落后一 tick
-			//    —— 测试端日志里 `枪管-身体` 在转身瞬间跳到 ±40~92°、静止时才 −1~2°，就是它。
-			//    把这种旧值加进控制律只会把 yaw 环带飞（`身体残余` 一直在 40° 上下不收敛）。
-			//    所以控制律回到"身体追枪口 → 准星点"，枪管 yaw 只拿来**诊断**。
-			double barrelOffset = Double.NaN;      // 仅诊断：枪管 yaw − 身体 yaw
-			if (barrel != null && barrel.lengthSquared() > 0.5D) {
-				double barrelYaw = Math.toDegrees(Math.atan2(-barrel.x, barrel.z));
-				barrelOffset = MathHelper.wrapDegrees(barrelYaw - p.getYaw());
-				if (aiming) {
-					if (!barrelOffsetValid) {
-						barrelOffsetSmoothed = barrelOffset;
-						barrelOffsetValid = true;
-					} else {
-						barrelOffsetSmoothed += MathHelper.wrapDegrees(
-								barrelOffset - barrelOffsetSmoothed) * 0.35D;
-					}
+
+				double deltaYaw = MathHelper.wrapDegrees(targetBodyYaw - aimYawTarget);
+				if (Math.abs(deltaYaw) < 0.05D) {
+					aimYawTarget = MathHelper.wrapDegrees((float) targetBodyYaw);
+				} else {
+					double stepYaw = MathHelper.clamp(deltaYaw * 0.45D,
+							-FOCUS_TURN_MAX_DEG_PER_TICK, FOCUS_TURN_MAX_DEG_PER_TICK);
+					aimYawTarget = MathHelper.wrapDegrees((float) (aimYawTarget + stepYaw));
 				}
-			}
-			// 右键瞄准：目标身体 yaw = 准星 yaw − 中心线相对身体的平滑偏角。
-			// 这是“目标位置”而不是“每 tick 按误差再转一次”，不会形成衰减振荡。
-			double bodyWantYaw = aiming && barrelOffsetValid
-					? MathHelper.wrapDegrees(lookYaw - barrelOffsetSmoothed)
-					: (aiming ? lookYaw : wantYaw);
-			residual = MathHelper.wrapDegrees(bodyWantYaw - p.getYaw());
-			// 把这一 tick 的**目标 yaw** 记下来：渲染期由 `AimAlignment` 把差值加到根骨 `body` 上
-			// （ShoulderSurfing 解耦模式下会按它自己的 turning 逻辑改玩家 yaw，改 entity.yaw 追不上）。
-			// ⚠️ 2026-10-17 用户："瞄准状态下玩家身体依旧会旋转抽搐" —— 目标改成**相机 yaw**（稳定值），
-			//    不再用"枪口 → 准星点"（那一串依赖上一帧量到的枪口位置，转身/换目标时会抖：
-			//    身体一转 → 枪口动 → 目标 yaw 又变 → 一帧一跳 = 抽搐）。
-			//    枪口仍然对着准星方向：相机 yaw 就是准星方向，姿势里那点 chest/gun 偏角由下面的骨骼补角吃掉。
-			if (aiming) {
-				double delta = MathHelper.wrapDegrees(bodyWantYaw - aimYawTarget);
-				aimYawTarget = MathHelper.wrapDegrees((float) (
-						aimYawTarget + delta * 0.35D));
-				// 残差很小时直接吸附，避免长时间停在目标两侧。
-				if (Math.abs(delta) < 0.08D) {
-					aimYawTarget = MathHelper.wrapDegrees((float) bodyWantYaw);
+				aimYawValid = true;
+				residual = MathHelper.wrapDegrees(targetBodyYaw - p.getYaw());
+
+				if (!focusPitchValid) {
+					focusPitchDeg = farPitch;
+					prevFocusPitchDeg = farPitch;
+					focusPitchValid = true;
+				}
+				double deltaPitch = targetPitch - focusPitchDeg;
+				if (Math.abs(deltaPitch) < 0.05D) {
+					focusPitchDeg = targetPitch;
+				} else {
+					double stepPitch = MathHelper.clamp(deltaPitch * 0.45D,
+							-FOCUS_TURN_MAX_DEG_PER_TICK, FOCUS_TURN_MAX_DEG_PER_TICK);
+					focusPitchDeg = MathHelper.clamp(focusPitchDeg + stepPitch, -45.0D, 75.0D);
 				}
 			} else {
-				aimYawTarget = lookYaw;
+				// 退出蹲射瞄准后平滑归位到相机 pitch，避免竖向跳变。
+				if (focusPitchValid) {
+					double restPitch = MathHelper.clamp(-lookPitch, -45.0D, 75.0D);
+					double dp = restPitch - focusPitchDeg;
+					if (Math.abs(dp) < 0.1D) {
+						focusPitchDeg = restPitch;
+						focusPitchValid = false;
+					} else {
+						focusPitchDeg += dp * 0.45D;
+					}
+				}
+				if (muzzle != null && target != null) {
+					double hx = target.x - muzzle.x;
+					double hz = target.z - muzzle.z;
+					Vec3d look = Vec3d.fromPolar(lookPitch, lookYaw);
+					if (hx * hx + hz * hz >= 4.0D
+							&& hx * look.x + hz * look.z >= 0.0D) {
+						wantYaw = Math.toDegrees(Math.atan2(-hx, hz));
+					} else {
+						double fx = look.x * 32.0D;
+						double fz = look.z * 32.0D;
+						if (fx * fx + fz * fz > 1.0E-6D) {
+							wantYaw = Math.toDegrees(Math.atan2(-fx, fz));
+						}
+					}
+				}
+				if (Double.isNaN(wantYaw)) {
+					wantYaw = lookYaw;
+				}
+				if (aiming && aimPoint != null && muzzle != null) {
+					Vec3d line = muzzle.subtract(aimPoint);
+					if (line.x * line.x + line.z * line.z > 1.0E-6D) {
+						lineYaw = Math.toDegrees(Math.atan2(-line.x, line.z));
+						lineError = MathHelper.wrapDegrees(wantYaw - lineYaw);
+						double rawOffset = MathHelper.wrapDegrees(lineYaw - p.getYaw());
+						if (!barrelOffsetValid) {
+							barrelOffsetSmoothed = rawOffset;
+							barrelOffsetValid = true;
+						} else {
+							barrelOffsetSmoothed += MathHelper.wrapDegrees(
+									rawOffset - barrelOffsetSmoothed) * 0.25D;
+						}
+					}
+				}
+				if (barrel != null && barrel.lengthSquared() > 0.5D) {
+					double barrelYaw = Math.toDegrees(Math.atan2(-barrel.x, barrel.z));
+					barrelOffset = MathHelper.wrapDegrees(barrelYaw - p.getYaw());
+					if (aiming) {
+						if (!barrelOffsetValid) {
+							barrelOffsetSmoothed = barrelOffset;
+							barrelOffsetValid = true;
+						} else {
+							barrelOffsetSmoothed += MathHelper.wrapDegrees(
+									barrelOffset - barrelOffsetSmoothed) * 0.35D;
+						}
+					}
+				}
+				double bodyWantYaw = aiming && barrelOffsetValid
+						? MathHelper.wrapDegrees(lookYaw - barrelOffsetSmoothed)
+						: (aiming ? lookYaw : wantYaw);
+				residual = MathHelper.wrapDegrees(bodyWantYaw - p.getYaw());
+				if (aiming) {
+					double delta = MathHelper.wrapDegrees(bodyWantYaw - aimYawTarget);
+					aimYawTarget = MathHelper.wrapDegrees((float) (
+							aimYawTarget + delta * 0.35D));
+					if (Math.abs(delta) < 0.08D) {
+						aimYawTarget = MathHelper.wrapDegrees((float) bodyWantYaw);
+					}
+				} else {
+					aimYawTarget = lookYaw;
+				}
+				aimYawValid = true;
 			}
-			aimYawValid = true;
 			// 诊断（瞄准时每 2 秒一行，验收"水平真的对上了"）：枪管 yaw 应该追到 `目标 yaw`。
 			if (aiming && ticks % 40 == 0) {
 				TkGun.LOGGER.info("[mechaniciancombat] 瞄准水平：中心线yaw={} 准星yaw={} 身体yaw={} 枪管-身体={}°"
@@ -394,17 +517,7 @@ public final class GunCamera {
 						Math.round(residual * 10.0) / 10.0,
 						barrelOffsetValid ? Math.round(barrelOffsetSmoothed * 10.0) / 10.0 : "-");
 			}
-			// 2026-10-17 用户："撤销所有关于视角修改的内容，我将重新使用 ShoulderSurfing" ——
-			// 回到原来的分工：**相机/解耦交给 ShoulderSurfing**，本模组只负责把**身体**往"枪口 → 准星点"转
-			// （瞄准时；非瞄准时不动朝向）。渲染期补角、自带越肩相机、自建鼠标层全部撤掉了。
-			// **翻滚 / 滑铲期间不转身体**（用户 2026-10-17："长按右键与翻滚状态同时进行时会出现
-			// 翻滚动画疑似倒放并进入腰射状态"）：这两段是整套全身动画，再一边滚一边追准星拧身体，
-			// 画面就像在倒放/抽搐。翻滚结束后（IDLE）再恢复跟准星。
-			GunClientState.Entry actState = GunClientState.get(p.getId());
-			boolean action = actState != null
-					&& (actState.state.isDodgeMotion() || actState.state.isMortar());
-			// 翻滚 / 滑铲期间把渲染插值的上一帧 yaw 钉住当前值：不然战斗翻滚那边把 yaw 改一下，
-			// 这一帧就会从旧朝向**插值甩过去**（用户报的"翻滚后进入 idle 仍然倒转"就是这种甩）。
+			// 翻滚 / 滑铲期间把渲染插值的上一帧 yaw 钉住当前值，避免插值倒转。
 			if (action) {
 				p.prevYaw = p.getYaw();
 			}
@@ -417,6 +530,16 @@ public final class GunCamera {
 			aimYawResidual = residual;
 		} else {
 			aimYawResidual = Double.NaN;
+			if (!focusAimActive && focusPitchValid) {
+				double restPitch = MathHelper.clamp(-lookPitch, -45.0D, 75.0D);
+				double dp = restPitch - focusPitchDeg;
+				if (Math.abs(dp) < 0.1D) {
+					focusPitchDeg = restPitch;
+					focusPitchValid = false;
+				} else {
+					focusPitchDeg += dp * 0.45D;
+				}
+			}
 		}
 		if (VERBOSE && (aiming != lastLoggedAiming || ticks % 100 == 0)) {
 			lastLoggedAiming = aiming;
@@ -489,7 +612,61 @@ public final class GunCamera {
 	 *
 	 * <p>枪口位置从头到尾不变（子弹永远从 locator 出来），变的只有方向 —— 这就是"落点和枪管直线解耦"。
 	 */
-	private static void updateAim(MinecraftClient client, Camera camera, boolean aiming) {
+	private static void calibrateFocusGeometry(PlayerEntity p, Vec3d muzzle, Vec3d barrel) {
+		Vec3d b = barrel.normalize();
+		double horizLen = Math.hypot(b.x, b.z);
+		if (horizLen < 0.25D) {
+			return;
+		}
+		double bx = b.x / horizLen;
+		double bz = b.z / horizLen;
+		// Right normal of horizontal barrel direction: b_horiz x (0, 1, 0) = (-bz, 0, bx).
+		double nx = -bz;
+		double nz = bx;
+		double relX = muzzle.x - p.getX();
+		double relZ = muzzle.z - p.getZ();
+		double measuredLat = MathHelper.clamp(relX * nx + relZ * nz, -0.8D, 0.8D);
+		double barrelYaw = Math.toDegrees(Math.atan2(-b.x, b.z));
+		double measuredYawOff = MathHelper.clamp(
+				MathHelper.wrapDegrees(barrelYaw - p.getYaw()), -15.0D, 15.0D);
+
+		double pitchRad = Math.asin(MathHelper.clamp(b.y, -1.0D, 1.0D));
+		double dFwd = relX * bx + relZ * bz;
+		double dY = muzzle.y - (p.getY() + FOCUS_CHEST_PIVOT_Y);
+		double cosP = Math.cos(pitchRad);
+		double sinP = Math.sin(pitchRad);
+		double measuredVert = MathHelper.clamp(
+				dY * cosP - dFwd * sinP, -0.5D, 1.5D);
+		double measuredFwd = MathHelper.clamp(
+				dFwd * cosP + dY * sinP, 0.5D, 4.0D);
+		double expectedPitch = focusPitchValid
+				? focusPitchDeg : MathHelper.clamp(-lookPitch, -45.0D, 75.0D);
+		double measuredPitchOff = MathHelper.clamp(
+				Math.toDegrees(pitchRad) - expectedPitch, -10.0D, 10.0D);
+
+		if (!focusCalibrationValid) {
+			focusLateralOffset = measuredLat;
+			focusBarrelYawOffset = measuredYawOff;
+			focusVerticalOffset = measuredVert;
+			focusMuzzleForward = measuredFwd;
+			focusBarrelPitchOffset = measuredPitchOff;
+			focusCalibrationValid = true;
+		} else {
+			focusLateralOffset += (measuredLat - focusLateralOffset) * 0.15D;
+			focusBarrelYawOffset += (measuredYawOff - focusBarrelYawOffset) * 0.15D;
+			focusVerticalOffset += (measuredVert - focusVerticalOffset) * 0.15D;
+			focusMuzzleForward += (measuredFwd - focusMuzzleForward) * 0.15D;
+			focusBarrelPitchOffset += (measuredPitchOff - focusBarrelPitchOffset) * 0.15D;
+		}
+	}
+
+	private static double smoothstep(double edge0, double edge1, double x) {
+		double t = MathHelper.clamp((x - edge0) / (edge1 - edge0), 0.0D, 1.0D);
+		return t * t * (3.0D - 2.0D * t);
+	}
+
+	private static void updateAim(MinecraftClient client, Camera camera, boolean aiming,
+								  boolean focused, boolean focusAimActive) {
 		if (client.world == null) {
 			crosshairPoint = null;
 			aimDir = null;
@@ -504,6 +681,46 @@ public final class GunCamera {
 			aimTarget = null;
 			return;
 		}
+		Vec3d cameraLook = Vec3d.fromPolar(camera.getPitch(), camera.getYaw());
+		if (focused) {
+			// A+B 融合（蹲射）：相机准星点仅用于驱动解析几何对齐目标；
+			// 水平方向严格沿真实渲染枪管（aim→locator），竖直俯仰与枪口高度采用无后坐力稳态仰角，
+			// 过滤掉 Focus_shooting* 后坐力动画导致的准星上下抖动，同时保留真实垂直瞄准追随。
+			crosshairPoint = cast(client, camera.getPos(), cameraLook);
+			Vec3d trueBarrel = barrel.normalize();
+			aimConeBaseYaw = yawOf(trueBarrel);
+			aimConeBaseValid = true;
+			Vec3d stableBarrel = trueBarrel;
+			Vec3d stableOrigin = muzzle;
+			double horizLen = Math.hypot(trueBarrel.x, trueBarrel.z);
+			if (horizLen > 0.05D) {
+				double expectedPitch = focusPitchValid
+						? focusPitchDeg : MathHelper.clamp(-camera.getPitch(), -45.0D, 75.0D);
+				double stablePitchRad = Math.toRadians(
+						MathHelper.clamp(expectedPitch + focusBarrelPitchOffset, -55.0D, 85.0D));
+				double cosP = Math.cos(stablePitchRad);
+				double sinP = Math.sin(stablePitchRad);
+				double bx = trueBarrel.x / horizLen;
+				double bz = trueBarrel.z / horizLen;
+				stableBarrel = new Vec3d(bx * cosP, sinP, bz * cosP).normalize();
+				if (client.player != null) {
+					double stableMuzzleY = client.player.getY() + FOCUS_CHEST_PIVOT_Y
+							+ focusVerticalOffset * cosP + focusMuzzleForward * sinP;
+					stableOrigin = new Vec3d(muzzle.x, stableMuzzleY, muzzle.z);
+				}
+			}
+			aimDir = stableBarrel;
+			aimTarget = cast(client, stableOrigin, stableBarrel);
+			if (focusAimActive) {
+				double coneDelta = MathHelper.wrapDegrees(camera.getYaw() - aimConeBaseYaw);
+				aimOutsideCone = Math.abs(coneDelta) > FOCUS_CONE_HALF_DEG;
+				aimOutsideSide = aimOutsideCone ? (coneDelta > 0.0D ? -1 : 1) : 0;
+			} else {
+				aimOutsideCone = false;
+				aimOutsideSide = 0;
+			}
+			return;
+		}
 		if (!aiming) {
 			crosshairPoint = null;
 			aimDir = null;              // 松开右键 = 炮塔复位，下次瞄准从"枪管方向"起步（不跳变）
@@ -511,10 +728,8 @@ public final class GunCamera {
 			return;
 		}
 		// 准星点 = 屏幕正中那条射线打到的第一个东西（方块或生物）
-		crosshairPoint = cast(client, camera.getPos(),
-				Vec3d.fromPolar(camera.getPitch(), camera.getYaw()));
+		crosshairPoint = cast(client, camera.getPos(), cameraLook);
 		Vec3d want = crosshairPoint.subtract(muzzle);
-		Vec3d cameraLook = Vec3d.fromPolar(camera.getPitch(), camera.getYaw());
 		double hx = want.x;
 		double hz = want.z;
 		if (hx * hx + hz * hz < 4.0D
@@ -626,7 +841,9 @@ public final class GunCamera {
 	 * 所以"圈画在哪 = 子弹会打哪"。
 	 */
 	public static Vec3d shotDirection(MinecraftClient client) {
-		if (aiming(client) && aimDir != null) {
+		if (aimDir != null && (aiming(client)
+				|| (client.player != null
+						&& GunClientState.focusish(client.player.getId())))) {
 			return aimDir;
 		}
 		return TkGunClient.muzzleWorldDir();

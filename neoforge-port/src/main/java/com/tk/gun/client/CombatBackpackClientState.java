@@ -102,7 +102,7 @@ public final class CombatBackpackClientState {
 		}
 		Entry entry = ENTRIES.computeIfAbsent(player.getId(), ignored -> new Entry());
 		if (entry.missilePhase == CombatBackpackStatusPayload.MISSILE_AIM
-				|| entry.missilePhase == CombatBackpackStatusPayload.MISSILE_CD) {
+				|| entry.charges <= 0) {
 			return false;
 		}
 		sendMissileBoxAction(player, false);
@@ -626,6 +626,12 @@ public final class CombatBackpackClientState {
 	public static int charges(int playerId) {
 		Entry entry = ENTRIES.get(playerId);
 		return entry == null ? 0 : entry.charges;
+	}
+
+	public static int missileLockedCount(int playerId) {
+		Entry entry = ENTRIES.get(playerId);
+		return entry == null || entry.missileTargetIds == null
+				? 0 : entry.missileTargetIds.length;
 	}
 
 	public static int remainingTicks(int playerId) {

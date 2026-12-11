@@ -209,6 +209,11 @@ public final class TkGunMolang {
 			if (GunClientState.isMortar(player.getId())) {
 				return 0.0D;
 			}
+			net.minecraft.client.MinecraftClient client =
+					net.minecraft.client.MinecraftClient.getInstance();
+			if (client.player == player && GunCamera.hasFocusBodyXRotation()) {
+				return GunCamera.focusBodyXRotation(partialTick(actor));
+			}
 			return -player.getPitch(partialTick(actor));   // 玩家身上"身体的俯仰"和头是同一个（MC 只有一份 pitch）
 		}
 		return actor.animatable() instanceof LivingEntity

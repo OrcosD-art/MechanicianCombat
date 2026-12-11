@@ -45,6 +45,12 @@ public final class PlayerLocomotionPoseBridge implements IAnimation {
 	public static void capture(int playerId,
 			Map<String, BowgunPlayerAnimatorPose.BonePose> bones,
 			float tickDelta) {
+		capture(playerId, bones, tickDelta, false);
+	}
+
+	public static void capture(int playerId,
+			Map<String, BowgunPlayerAnimatorPose.BonePose> bones,
+			float tickDelta, boolean landingOverlayActive) {
 		MinecraftClient client = MinecraftClient.getInstance();
 		if (client.world == null) {
 			return;
@@ -56,7 +62,8 @@ public final class PlayerLocomotionPoseBridge implements IAnimation {
 			return;
 		}
 		Map<String, BowgunPlayerAnimatorPose.BonePose> smoothed =
-				PlayerLocomotionSmoother.smooth(player, bones, tickDelta);
+				PlayerLocomotionSmoother.smooth(
+						player, bones, tickDelta, landingOverlayActive);
 		POSES.put(player.getUuid(), new PoseSnapshot(
 				Map.copyOf(smoothed), client.world.getTime()));
 	}
