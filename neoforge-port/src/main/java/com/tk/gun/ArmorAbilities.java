@@ -114,15 +114,6 @@ public final class ArmorAbilities {
 				player.setVelocity(vel.x, dampedY, vel.z);
 				player.velocityModified = true;
 			}
-			if ((now & 1L) == 0L) {
-				ServerWorld world = player.getServerWorld();
-				world.spawnParticles(ParticleTypes.FLAME,
-						player.getX(), player.getY() + 0.12D, player.getZ(),
-						2, 0.16D, 0.05D, 0.16D, 0.025D);
-				world.spawnParticles(ParticleTypes.CLOUD,
-						player.getX(), player.getY() + 0.08D, player.getZ(),
-						1, 0.14D, 0.04D, 0.14D, 0.015D);
-			}
 			return false;
 		}
 		if (!installed || !player.isAlive() || player.isSpectator()
@@ -165,12 +156,6 @@ public final class ArmorAbilities {
 		world.playSound(null, player.getX(), player.getY(), player.getZ(),
 				net.minecraft.sound.SoundEvent.of(TkGun.SND_VENT),
 				SoundCategory.PLAYERS, 0.75F, 1.25F);
-		world.spawnParticles(ParticleTypes.FLAME,
-				player.getX(), player.getY() + 0.15D, player.getZ(),
-				8, 0.22D, 0.08D, 0.22D, 0.045D);
-		world.spawnParticles(ParticleTypes.CLOUD,
-				player.getX(), player.getY() + 0.10D, player.getZ(),
-				6, 0.24D, 0.06D, 0.24D, 0.035D);
 		return true;
 	}
 
@@ -217,18 +202,22 @@ public final class ArmorAbilities {
 			return true;
 		}
 		long now = player.getWorld().getTime();
+		int maxCharges = ArmorUpgradeData.maxShieldCharges(player);
+		int currentCharges = ArmorUpgradeData.shieldCharges(chest, maxCharges);
 		if (ArmorUpgradeData.shieldCooldownUntil(chest) > now
-				|| ArmorUpgradeData.shieldCharges(chest) <= 0) {
+				|| currentCharges <= 0) {
 			return true;
 		}
 
-		int nextCharges = ArmorUpgradeData.shieldCharges(chest) - 1;
+		boolean chargedShield = ArmorUpgradeData.hasWardenSkill(
+				player, ArmorUpgradeData.WardenSkill.CHARGED_SHIELD);
+		int nextCharges = currentCharges - 1;
 		ArmorUpgradeData.setShieldCharges(chest, nextCharges);
 		if (nextCharges == 0) {
 			ArmorUpgradeData.setShieldRechargeKills(chest, 0);
 			ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
-			ArmorUpgradeData.setShieldRechargeWindowUntil(
-					chest, now + SHIELD_RECHARGE_WINDOW_TICKS);
+			ArmorUpgradeData.setShieldRechargeWindowUntil(chest,
+					chargedShield ? now + SHIELD_RECHARGE_WINDOW_TICKS : 0L);
 			ArmorUpgradeData.setShieldCooldownUntil(
 					chest, now + SHIELD_DEPLETED_COOLDOWN_TICKS);
 		} else {
@@ -248,9 +237,12 @@ public final class ArmorAbilities {
 				player.getY() + 1.25D,
 				player.getZ() + Math.cos(Math.toRadians(player.getYaw())),
 				10, 0.25D, 0.25D, 0.25D, 0.05D);
-		player.sendMessage(Text.translatable(nextCharges == 0
-				? "message.mechaniciancombat.shield_depleted"
-				: "message.mechaniciancombat.shield_blocked"), true);
+		String messageKey = nextCharges == 0
+				? (chargedShield
+						? "message.mechaniciancombat.shield_depleted"
+						: "message.mechaniciancombat.shield_depleted_basic")
+				: "message.mechaniciancombat.shield_blocked";
+		player.sendMessage(Text.translatable(messageKey), true);
 		sendSnapshot(player);
 		return false;
 	}
@@ -302,10 +294,13 @@ public final class ArmorAbilities {
 			return;
 		}
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
-		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)) {
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)
+				|| !ArmorUpgradeData.hasWardenSkill(
+						player, ArmorUpgradeData.WardenSkill.CHARGED_SHIELD)) {
 			return;
 		}
-		int charges = ArmorUpgradeData.shieldCharges(chest);
+		int maxCharges = ArmorUpgradeData.maxShieldCharges(player);
+		int charges = ArmorUpgradeData.shieldCharges(chest, maxCharges);
 		if (charges != 0) {
 			return;
 		}
@@ -322,8 +317,7 @@ public final class ArmorAbilities {
 			ArmorUpgradeData.setShieldCooldownUntil(chest, 0L);
 			ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
 			ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
-			ArmorUpgradeData.setShieldCharges(
-					chest, ArmorUpgradeData.MAX_SHIELD_CHARGES);
+			ArmorUpgradeData.setShieldCharges(chest, maxCharges);
 		} else {
 			ArmorUpgradeData.setShieldRechargeKills(chest, kills);
 		}
@@ -335,10 +329,16 @@ public final class ArmorAbilities {
 		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)) {
 			return false;
 		}
-		int charges = ArmorUpgradeData.shieldCharges(chest);
+		int maxCharges = ArmorUpgradeData.maxShieldCharges(player);
+		int rawCharges = ArmorUpgradeData.shieldCharges(chest);
+		int charges = Math.min(rawCharges, maxCharges);
+		boolean changed = false;
+		if (rawCharges > maxCharges) {
+			ArmorUpgradeData.setShieldCharges(chest, maxCharges);
+			changed = true;
+		}
 		long now = player.getWorld().getTime();
 		long cooldown = ArmorUpgradeData.shieldCooldownUntil(chest);
-		boolean changed = false;
 		if (cooldown > 0L && now >= cooldown) {
 			ArmorUpgradeData.setShieldCooldownUntil(chest, 0L);
 			changed = true;
@@ -348,12 +348,11 @@ public final class ArmorAbilities {
 				ArmorUpgradeData.setShieldRechargeKills(chest, 0);
 				ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
 				ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
-				ArmorUpgradeData.setShieldCharges(
-						chest, ArmorUpgradeData.MAX_SHIELD_CHARGES);
+				ArmorUpgradeData.setShieldCharges(chest, maxCharges);
 			}
 			return changed;
 		}
-		if (charges >= ArmorUpgradeData.MAX_SHIELD_CHARGES) {
+		if (charges >= maxCharges) {
 			if (ArmorUpgradeData.shieldRechargeAt(chest) > 0L) {
 				ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
 				changed = true;
@@ -374,7 +373,7 @@ public final class ArmorAbilities {
 			}
 			ArmorUpgradeData.setShieldRechargeAt(
 					chest,
-					nextCharges < ArmorUpgradeData.MAX_SHIELD_CHARGES
+					nextCharges < maxCharges
 							? now + SHIELD_RECHARGE_INTERVAL_TICKS : 0L);
 			changed = true;
 		}
@@ -384,17 +383,54 @@ public final class ArmorAbilities {
 	public static void sendSnapshot(ServerPlayerEntity player) {
 		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
 		long now = player.getWorld().getTime();
+		int maxCharges = ArmorUpgradeData.maxShieldCharges(player);
 		ServerPlayNetworking.send(player, new com.tk.gun.net.ArmorAbilityPayload(
 				ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2),
 				ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C1),
 				ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C3),
 				isBootSlowFallActive(player),
-				ArmorUpgradeData.shieldCharges(chest),
+				ArmorUpgradeData.shieldCharges(chest, maxCharges),
 				ArmorUpgradeData.shieldRechargeKills(chest),
 				(int) Math.max(0,
 						ArmorUpgradeData.shieldRechargeWindowUntil(chest) - now),
 				(int) Math.max(0, ArmorUpgradeData.shieldCooldownUntil(chest) - now),
 				(int) Math.max(0, ArmorUpgradeData.totemCooldownUntil(chest) - now)));
+	}
+
+	/** Synchronizes chestplate shield charges after unlocking or clearing shield skills. */
+	public static void syncShieldCap(ServerPlayerEntity player,
+			boolean refillIfReady) {
+		if (player == null) {
+			return;
+		}
+		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
+		if (chest.isEmpty()) {
+			return;
+		}
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)) {
+			ArmorUpgradeData.setShieldCharges(chest, 0);
+			ArmorUpgradeData.setShieldCooldownUntil(chest, 0L);
+			ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
+			ArmorUpgradeData.setShieldRechargeKills(chest, 0);
+			ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
+			return;
+		}
+		int maxCharges = ArmorUpgradeData.maxShieldCharges(player);
+		long now = player.getWorld().getTime();
+		if (refillIfReady && ArmorUpgradeData.shieldCooldownUntil(chest) <= now) {
+			ArmorUpgradeData.setShieldCharges(chest, maxCharges);
+			ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
+			return;
+		}
+		int current = ArmorUpgradeData.shieldCharges(chest);
+		if (current > maxCharges) {
+			ArmorUpgradeData.setShieldCharges(chest, maxCharges);
+		}
+		if (!ArmorUpgradeData.hasWardenSkill(
+				player, ArmorUpgradeData.WardenSkill.CHARGED_SHIELD)) {
+			ArmorUpgradeData.setShieldRechargeKills(chest, 0);
+			ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
+		}
 	}
 
 	/** Clears every persistent cooldown/recharge gate on the equipped chestplate. */
@@ -410,7 +446,41 @@ public final class ArmorAbilities {
 		ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
 		if (ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)) {
 			ArmorUpgradeData.setShieldCharges(
-					chest, ArmorUpgradeData.MAX_SHIELD_CHARGES);
+					chest, ArmorUpgradeData.maxShieldCharges(player));
+		}
+		sendSnapshot(player);
+	}
+
+	/** Clears transient F1 boot retro-burn and fall-immunity timers. */
+	public static void clearBootState(ServerPlayerEntity player) {
+		if (player == null) {
+			return;
+		}
+		BOOT_RETRO_UNTIL.remove(player.getUuid());
+		BOOT_FALL_IMMUNE_UNTIL.remove(player.getUuid());
+	}
+
+	/**
+	 * Resets passive/cooldown state when switching to a different undersuit
+	 * profession so old profession buffs and timers do not bleed across trees.
+	 */
+	public static void resetForProfessionSwitch(ServerPlayerEntity player) {
+		if (player == null) {
+			return;
+		}
+		clearBootState(player);
+		player.getItemCooldownManager().remove(TkGunServer.PAULDRON_LEFT);
+		player.getItemCooldownManager().remove(TkGunServer.UNDYING_TOTEM_PART);
+		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
+		if (!chest.isEmpty()) {
+			ArmorUpgradeData.setShieldCooldownUntil(chest, 0L);
+			ArmorUpgradeData.setTotemCooldownUntil(chest, 0L);
+			ArmorUpgradeData.setShieldRechargeAt(chest, 0L);
+			ArmorUpgradeData.setShieldRechargeKills(chest, 0);
+			ArmorUpgradeData.setShieldRechargeWindowUntil(chest, 0L);
+			ArmorUpgradeData.setShieldCharges(chest,
+					ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C2)
+							? ArmorUpgradeData.maxShieldCharges(player) : 0);
 		}
 		sendSnapshot(player);
 	}

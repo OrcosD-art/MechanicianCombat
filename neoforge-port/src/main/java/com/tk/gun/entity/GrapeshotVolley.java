@@ -155,8 +155,9 @@ public final class GrapeshotVolley {
 					target.damage(TkGunServer.gunDamageSource(owner), damage);
 				}
 			}
-			world.spawnParticles(TkGunParticles.GRAPESHOT_IMPACT,
-					center.x, center.y, center.z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+			TkGunServer.broadcastProjectileImpactFx(world, owner, center,
+					com.tk.gun.net.ProjectileImpactFxPayload.Kind
+							.GRAPESHOT_IMPACT);
 			playMergedHitSound(world, center);
 		}
 	}

@@ -29,7 +29,8 @@ public final class BackpackAmmoReturnState extends PersistentState {
 
 	public record Entry(UUID transactionId, UUID playerUuid,
 			UUID backpackId, ItemStack backpackTemplate,
-			ItemStack storedAmmo, long createdAt) {
+			ItemStack storedAmmo, long createdAt, int attempts,
+			long nextRetryAt) {
 	}
 
 	private final List<Entry> entries = new ArrayList<>();
@@ -57,8 +58,24 @@ public final class BackpackAmmoReturnState extends PersistentState {
 								backpackTemplate));
 		entries.add(new Entry(UUID.randomUUID(), playerUuid, backpackId,
 				backpackTemplate.copy(), storedAmmo.copy(),
-				System.currentTimeMillis()));
+				System.currentTimeMillis(), 0, 0L));
 		markDirty();
+	}
+
+	public void defer(UUID transactionId, int attempts,
+			long nextRetryAt) {
+		for (int index = 0; index < entries.size(); index++) {
+			Entry entry = entries.get(index);
+			if (!entry.transactionId().equals(transactionId)) {
+				continue;
+			}
+			entries.set(index, new Entry(entry.transactionId(),
+					entry.playerUuid(), entry.backpackId(),
+					entry.backpackTemplate(), entry.storedAmmo(),
+					entry.createdAt(), attempts, nextRetryAt));
+			markDirty();
+			return;
+		}
 	}
 
 	public void consume(UUID transactionId) {
@@ -109,7 +126,9 @@ public final class BackpackAmmoReturnState extends PersistentState {
 				}
 				state.entries.add(new Entry(transactionId, playerUuid,
 						backpackId, backpack, stored,
-						entry.getLong("CreatedAt")));
+						entry.getLong("CreatedAt"),
+						Math.max(0, entry.getInt("Attempts")),
+						Math.max(0L, entry.getLong("NextRetryAt"))));
 			} catch (RuntimeException ignored) {
 				// A malformed entry must not prevent the world from loading.
 			}
@@ -133,6 +152,8 @@ public final class BackpackAmmoReturnState extends PersistentState {
 			encoded.put("StoredAmmo",
 					entry.storedAmmo().encodeAllowEmpty(lookup));
 			encoded.putLong("CreatedAt", entry.createdAt());
+			encoded.putInt("Attempts", entry.attempts());
+			encoded.putLong("NextRetryAt", entry.nextRetryAt());
 			list.add(encoded);
 		}
 		nbt.put(ENTRIES_KEY, list);

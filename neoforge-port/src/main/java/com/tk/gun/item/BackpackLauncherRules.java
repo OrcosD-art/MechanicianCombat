@@ -17,15 +17,18 @@ public final class BackpackLauncherRules {
 		if (entity == null) {
 			return false;
 		}
-		BackpackUpgradeData.LauncherType type = BackpackUpgradeData.launcherType(
-				BackpackPlatform.stack(entity));
+		ItemStack backpack = BackpackPlatform.stack(entity);
+		if (!BackpackUpgradeData.canUseLauncher(backpack)) {
+			return false;
+		}
+		BackpackUpgradeData.LauncherType type =
+				BackpackUpgradeData.launcherType(backpack);
 		return type == BackpackUpgradeData.LauncherType.PORTABLE
 				|| type == BackpackUpgradeData.LauncherType.AUTO
 				|| type == BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
 				|| type == BackpackUpgradeData.LauncherType.BATTLE_BANNER
 				|| (type == BackpackUpgradeData.LauncherType.JUMP_THRUSTER
-				&& BackpackUpgradeData.canUseMissileBox(
-						BackpackPlatform.stack(entity)));
+				&& BackpackUpgradeData.canUseMissileBox(backpack));
 	}
 
 	/** Only these installed launchers expose the extra backpack ammunition slot. */
@@ -38,16 +41,20 @@ public final class BackpackLauncherRules {
 			return false;
 		}
 		return switch (BackpackUpgradeData.launcherType(backpack)) {
-			case PORTABLE, AUTO, BATTLE_BANNER -> true;
+			case AUTO -> ArmorUpgradeData.hasGunnerLauncher(backpack);
+			case BATTLE_BANNER -> true;
 			case JUMP_THRUSTER -> BackpackUpgradeData.canUseMissileBox(backpack);
 			default -> false;
 		};
 	}
 
 	public static boolean isBattleBannerInstalled(LivingEntity entity) {
-		return entity != null
-				&& BackpackUpgradeData.launcherType(
-						BackpackPlatform.stack(entity))
+		if (entity == null) {
+			return false;
+		}
+		ItemStack backpack = BackpackPlatform.stack(entity);
+		return BackpackUpgradeData.canUseLauncher(backpack)
+				&& BackpackUpgradeData.launcherType(backpack)
 						== BackpackUpgradeData.LauncherType.BATTLE_BANNER;
 	}
 
@@ -69,15 +76,25 @@ public final class BackpackLauncherRules {
 			return false;
 		}
 		return stack.isOf(Items.FIREWORK_ROCKET)
-				|| stack.isOf(Items.TIPPED_ARROW)
 				|| stack.isOf(Items.WIND_CHARGE)
+				|| stack.isOf(Items.FIRE_CHARGE)
+				|| stack.isOf(Items.TNT)
+				|| isMoltenBolt(stack)
 				|| isTridentLike(stack);
 	}
 
+	/** Ironfounder Bolt (Molten Trident ammo) supported by shoulder auto-turret. */
+	public static boolean isMoltenBolt(ItemStack stack) {
+		return stack != null && !stack.isEmpty()
+				&& TkGunServer.BOLT != null
+				&& stack.isOf(TkGunServer.BOLT);
+	}
+
+	/** Strictly vanilla tridents (excludes Ironfounder Bolt). */
 	public static boolean isTridentLike(ItemStack stack) {
 		return stack != null && !stack.isEmpty()
-				&& (stack.getItem() instanceof TridentItem
-				|| (TkGunServer.BOLT != null && stack.isOf(TkGunServer.BOLT)));
+				&& stack.getItem() instanceof TridentItem
+				&& (TkGunServer.BOLT == null || !stack.isOf(TkGunServer.BOLT));
 	}
 
 	private BackpackLauncherRules() {

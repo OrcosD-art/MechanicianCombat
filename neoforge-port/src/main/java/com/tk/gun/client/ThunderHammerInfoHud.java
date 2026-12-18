@@ -85,7 +85,9 @@ public final class ThunderHammerInfoHud {
 				charge = TkGun.thunderHammerExStage(entry.elapsed);
 			} else if (entry.thunderHammerExAttack
 					|| entry.thunderHammerExReturning) {
-				charge = entry.thunderHammerExStage;
+				charge = entry.thunderHammerExStage
+						== TkGun.THUNDER_HAMMER_EX_STAGE_FALL_SLAM
+						? 0 : entry.thunderHammerExStage;
 			}
 		}
 		ItemStack held = client.player.getMainHandStack();

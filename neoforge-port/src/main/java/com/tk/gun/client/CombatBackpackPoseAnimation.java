@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.tk.gun.TkGun;
 import com.tk.gun.item.CombatBackpackAnimation;
+import com.tk.gun.item.ProfessionBackpackVisual;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.Identifier;
 import software.bernie.geckolib.animation.state.BoneSnapshot;
@@ -25,14 +26,11 @@ import java.util.TreeMap;
  * for the local and remote players.</p>
  */
 public final class CombatBackpackPoseAnimation {
-	private static final Identifier RESOURCE =
-			TkGun.id("animations/entity/combat_backpack.animation.json");
-	private static final Identifier JUMP_COOLDOWN_RESOURCE =
-			TkGun.id("animations/entity/jump_backpack_states.animation.json");
-	private static Map<String, Clip> clips;
+	private static final Map<Identifier, Map<String, Clip>> CLIPS_BY_VARIANT =
+			new HashMap<>();
 
 	public static void clearCache() {
-		clips = null;
+		CLIPS_BY_VARIANT.clear();
 	}
 
 	public static String clipName(CombatBackpackAnimation.Phase phase) {
@@ -67,12 +65,9 @@ public final class CombatBackpackPoseAnimation {
 		};
 	}
 
-	public static void apply(GeoBone bone, CombatBackpackAnimation.Phase phase,
-			double seconds) {
-		apply(bone, phase, seconds, false);
-	}
-
-	public static void apply(GeoBone bone, CombatBackpackAnimation.Phase phase,
+	public static void apply(GeoBone bone,
+			ProfessionBackpackVisual.AssetSpec spec,
+			CombatBackpackAnimation.Phase phase,
 			double seconds, boolean jumpThruster) {
 		BoneSnapshot initial = bone.getInitialSnapshot();
 		if (initial != null) {
@@ -87,11 +82,14 @@ public final class CombatBackpackPoseAnimation {
 			bone.setScaleZ(initial.getScaleZ());
 		}
 
+		if (spec == null || spec.staticModel()) {
+			return;
+		}
 		String name = clipName(phase, jumpThruster);
 		if (name == null) {
 			return;
 		}
-		Clip clip = clips().get(name);
+		Clip clip = clipsFor(spec).get(name);
 		BoneChannels channels = clip == null ? null : clip.bones().get(bone.getName());
 		if (channels == null) {
 			return;
@@ -124,7 +122,11 @@ public final class CombatBackpackPoseAnimation {
 
 	/** Applies missile-bay motion on top of the backpack's current base pose. */
 	public static void applyMissileOverlay(GeoBone bone,
+			ProfessionBackpackVisual.AssetSpec spec,
 			CombatBackpackAnimation.Phase phase, double seconds) {
+		if (spec == null || spec.staticModel()) {
+			return;
+		}
 		if (phase != CombatBackpackAnimation.Phase.MISSILE_AIM
 				&& phase != CombatBackpackAnimation.Phase.MISSILE_CD) {
 			return;
@@ -133,7 +135,7 @@ public final class CombatBackpackPoseAnimation {
 				&& !"missile_right".equals(bone.getName())) {
 			return;
 		}
-		Clip clip = clips().get(clipName(phase));
+		Clip clip = clipsFor(spec).get(clipName(phase));
 		BoneChannels channels =
 				clip == null ? null : clip.bones().get(bone.getName());
 		if (channels == null) {
@@ -163,21 +165,27 @@ public final class CombatBackpackPoseAnimation {
 		}
 	}
 
-	private static Map<String, Clip> clips() {
-		if (clips != null) {
-			return clips;
+	private static Map<String, Clip> clipsFor(
+			ProfessionBackpackVisual.AssetSpec spec) {
+		Map<String, Clip> cached = CLIPS_BY_VARIANT.get(spec.variantKey());
+		if (cached != null) {
+			return cached;
 		}
 		Map<String, Clip> loaded = new HashMap<>();
 		MinecraftClient client = MinecraftClient.getInstance();
 		try {
-			loadClips(client, loaded, RESOURCE);
-			loadClips(client, loaded, JUMP_COOLDOWN_RESOURCE);
+			loadClips(client, loaded, spec.animationLocation());
+			for (Identifier extra : spec.extraAnimationLocations()) {
+				loadClips(client, loaded, extra);
+			}
 		} catch (Exception exception) {
-			TkGun.LOGGER.error("[mechaniciancombat] Failed to load backpack state animation {}",
-					RESOURCE, exception);
+			TkGun.LOGGER.error(
+					"[mechaniciancombat] Failed to load backpack state animation {} for variant {}",
+					spec.animationLocation(), spec.variantKey(), exception);
 		}
-		clips = Map.copyOf(loaded);
-		return clips;
+		Map<String, Clip> frozen = Map.copyOf(loaded);
+		CLIPS_BY_VARIANT.put(spec.variantKey(), frozen);
+		return frozen;
 	}
 
 	private static void loadClips(MinecraftClient client, Map<String, Clip> loaded,

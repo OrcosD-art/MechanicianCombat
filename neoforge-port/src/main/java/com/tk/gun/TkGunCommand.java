@@ -187,6 +187,7 @@ public final class TkGunCommand {
 									return 1;
 								})))
 				.then(CommandManager.literal("recipeeditor")
+						.requires(source -> com.tk.gun.LocalTestTools.enabled())
 						.executes(ctx -> {
 							ServerPlayerEntity player =
 									ctx.getSource().getPlayerOrThrow();

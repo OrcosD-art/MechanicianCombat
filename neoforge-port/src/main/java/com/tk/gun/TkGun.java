@@ -21,7 +21,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r1532-2026-12-14";
+	public static final String BUILD = "r1614-2026-12-19";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -75,7 +75,11 @@ public final class TkGun {
 		/** Authored fall_attack_over_to_idle recovery with movement locked. */
 		FALL_ATTACK_RECOVERY(23),
 		/** Focus-state roll resolved into movement: play the authored focus-roll-run clip. */
-		ROLL_TO_RUN(24);
+		ROLL_TO_RUN(24),
+		/** Fortress Destroyer in-place kneel morph from Focus_hold to Mortar_hold (0.35 s). */
+		FOCUS_TO_MORTAR(25),
+		/** Fortress Destroyer in-place kneel morph from Mortar_hold to Focus_hold (0.35 s). */
+		MORTAR_TO_FOCUS(26);
 
 		private static final State[] BY_ID;
 
@@ -98,13 +102,14 @@ public final class TkGun {
 
 		public boolean isAiming() {
 			return this == AIM || this == AIM_FAST || this == AIM_ROLL
-					|| this == AIM_SLIDE || this == AIM_HOLD;
+					|| this == AIM_SLIDE || this == AIM_HOLD
+					|| this == MORTAR_TO_FOCUS;
 		}
 
 		/** Focus deployment transition animations (excludes AIM_HOLD). */
 		public boolean isAimDeploy() {
 			return this == AIM || this == AIM_FAST || this == AIM_ROLL
-					|| this == AIM_SLIDE;
+					|| this == AIM_SLIDE || this == MORTAR_TO_FOCUS;
 		}
 
 		public boolean isRolling() {
@@ -121,7 +126,8 @@ public final class TkGun {
 
 		public boolean isMortar() {
 			return this == MORTAR_READY || this == MORTAR_HOLD
-					|| this == MORTAR_FIRE || this == MORTAR_OVER;
+					|| this == MORTAR_FIRE || this == MORTAR_OVER
+					|| this == FOCUS_TO_MORTAR;
 		}
 
 		/** Indefinite stance-hold states kept active until the server exits them. */
@@ -149,7 +155,8 @@ public final class TkGun {
 
 		public boolean blocksFire() {
 			return isDodgeMotion() || isSkillAirborne()
-					|| this == MORTAR_READY || this == MORTAR_FIRE || this == MORTAR_OVER
+					|| this == MORTAR_READY || this == FOCUS_TO_MORTAR
+					|| this == MORTAR_FIRE || this == MORTAR_OVER
 					|| this == OVERHEAT || this == RELOAD || this == OVER
 					|| this == MELEE;
 		}
@@ -168,8 +175,8 @@ public final class TkGun {
 
 		public boolean blocksDodgeUnconditionally() {
 			return isAimDeploy() || isDodgeMotion() || isSkillAirborne()
-					|| this == MORTAR_READY || this == MORTAR_FIRE
-					|| this == MORTAR_OVER;
+					|| this == MORTAR_READY || this == FOCUS_TO_MORTAR
+					|| this == MORTAR_FIRE || this == MORTAR_OVER;
 		}
 
 		public final byte id;
@@ -261,12 +268,18 @@ public final class TkGun {
 	public static final double MORTAR_SCATTER_CONE_HALF_DEG = 22.5D;
 	public static final float MORTAR_TURN_DEG_PER_TICK = 8.0F;
 	public static final int MORTAR_READY_TICKS = (int) Math.ceil(0.625D * 20.0D);
+	/** In-place kneel morph between Focus_hold and Mortar_hold (0.35 s = 7 ticks). */
+	public static final int MORTAR_SWITCH_TICKS = (int) Math.ceil(0.35D * 20.0D);
 	public static final int MORTAR_HOLD_TICKS = 600;
 	public static final int MORTAR_FIRE_TICKS = (int) Math.ceil(0.375D * 20.0D);
 	public static final int MORTAR_FIRE_SHOT_TICK = 1;
 	public static final int MORTAR_OVER_TICKS = (int) Math.ceil(0.5D * 20.0D);
 	public static final int[] MORTAR_READY_SOUND_TICKS = {0, 7, 8};
 	public static final String[] MORTAR_READY_SOUND_KEYS = {
+			"double_axe_swing01", "mag", "double_axe_swing01"
+	};
+	public static final int[] FOCUS_TO_MORTAR_SOUND_TICKS = {0, 3, 5};
+	public static final String[] FOCUS_TO_MORTAR_SOUND_KEYS = {
 			"double_axe_swing01", "mag", "double_axe_swing01"
 	};
 	public static final int[] MORTAR_FIRE_SOUND_TICKS = {1};
@@ -314,10 +327,27 @@ public final class TkGun {
 	public static final int[] KINETIC_SWORD_SPECIAL_CUT_TICKS = {
 			14, 9, 9, 9, 9, 14
 	};
-	/** Boost-consuming ATK5 at authored speed, with a 2-block forward step. */
-	public static final int KINETIC_SWORD_ACCEL_ATTACK_TICKS = 11;
-	public static final int KINETIC_SWORD_ACCEL_MOVE_END_TICK = 10;
-	public static final double KINETIC_SWORD_ACCEL_DISTANCE = 2.0D;
+	/** Boost-consuming sprint attack using the authored GS_run_ATK clip (0.75 s = 15 ticks). */
+	public static final int KINETIC_SWORD_RUN_ATTACK_TICKS =
+			(int) Math.ceil(0.75D * 20.0D);
+	/** Authored GS_run_ATK damage commands at 0.125 s and 0.375 s. */
+	public static final int[] KINETIC_SWORD_RUN_ATTACK_DAMAGE_TICKS = {
+			(int) Math.ceil(0.125D * 20.0D),
+			(int) Math.ceil(0.375D * 20.0D)
+	};
+	/** Both damage frames affect a six-block diameter centred on the player. */
+	public static final double KINETIC_SWORD_RUN_ATTACK_RADIUS = 3.0D;
+	/**
+	 * The sprint attack keeps the captured run velocity and fades it smoothly.
+	 * No fixed travel distance is imposed, so faster entries carry farther.
+	 */
+	public static final double KINETIC_SWORD_RUN_ATTACK_INERTIA_FRICTION = 0.93D;
+	/** Faster handoff fade once GS_run_ATK enters recovery or ATK_2-5. */
+	public static final double KINETIC_SWORD_RUN_ATTACK_HANDOFF_FRICTION = 0.88D;
+	/** Server-velocity fallback when the entity reports zero while sprint input is active. */
+	public static final double KINETIC_SWORD_RUN_ATTACK_FALLBACK_SPEED = 0.42D;
+	public static final double KINETIC_SWORD_RUN_ATTACK_MAX_CARRY_SPEED = 0.78D;
+	public static final double KINETIC_SWORD_RUN_ATTACK_MIN_SPEED = 0.035D;
 	/** All six authored back-idle clips are 0.5 seconds. */
 	public static final int KINETIC_SWORD_BACK_IDLE_TICKS = 10;
 	public static final float KINETIC_SWORD_DAMAGE = 9.0F;
@@ -360,12 +390,16 @@ public final class TkGun {
 	 * state window wide enough for the complete-clip auto release.
 	 */
 	public static final int THUNDER_HAMMER_EX_HOLD_TICKS = 100;
-	/** Stage 1/2 starts damage at 0.1667 s; stage 3/4 starts at the 0.25 s impact. */
+	/** Stage 1/2 starts damage at 0.1667 s; stage 3/4 aligns with the 0.2917 s ground impact. */
 	public static final int THUNDER_HAMMER_EX_STAGE12_HIT_TICK = 4;
-	public static final int THUNDER_HAMMER_EX_STAGE34_HIT_TICK = 5;
+	public static final int THUNDER_HAMMER_EX_STAGE34_HIT_TICK = 6;
+	/** Stage 5: derived fall-attack landing slam (skips 0.167s backswing; impacts at 0.125s = tick 3). */
+	public static final int THUNDER_HAMMER_EX_STAGE_FALL_SLAM = 5;
+	public static final int THUNDER_HAMMER_EX_FALL_SLAM_HIT_TICK = 3;
 	/** Both released attacks keep the launch controller alive until travel completes. */
 	public static final int THUNDER_HAMMER_EX_STAGE12_TICKS = 16;
 	public static final int THUNDER_HAMMER_EX_STAGE34_TICKS = 17;
+	public static final int THUNDER_HAMMER_EX_FALL_SLAM_TICKS = 12;
 	public static final int THUNDER_HAMMER_EX_RETURN_TICKS = 10;
 	public static final int THUNDER_HAMMER_EX_LAUNCH_TICKS = 12;
 	public static final double THUNDER_HAMMER_EX_LAUNCH_DISTANCE = 20.0D;
@@ -385,6 +419,8 @@ public final class TkGun {
 	public static final int THUNDER_HAMMER_EX_STAGE1_COOLDOWN_TICKS = 60;
 	/** Shared melee attack yaw limit: 6 degrees/tick (120 degrees/second). */
 	public static final float MELEE_ATTACK_TURN_DEG_PER_TICK = 6.0F;
+	/** Per-tick yaw limit during unboosted / thruster-off melee fall-attack descent. */
+	public static final float FALL_ATTACK_UNBOOSTED_TURN_DEG_PER_TICK = 6.0F;
 	public static final float THUNDER_HAMMER_EX_AIM_TURN_DEG_PER_TICK =
 			MELEE_ATTACK_TURN_DEG_PER_TICK;
 
@@ -463,9 +499,17 @@ public final class TkGun {
 	}
 
 	public static String thunderHammerExAttackAnimation(int stage) {
+		if (stage == THUNDER_HAMMER_EX_STAGE_FALL_SLAM) {
+			return "GH-EX_ATK_fall_slam";
+		}
 		return stage <= 2
 				? "GH-EX_ATK_stage1/2"
 				: "GH-EX_ATK_stage3/4";
+	}
+
+	public static boolean isThunderHammerSlamAnimation(String name) {
+		return "GH-EX_ATK_stage3/4".equals(name)
+				|| "GH-EX_ATK_fall_slam".equals(name);
 	}
 
 	public static String thunderHammerExEntryAnimation(int combo) {
@@ -562,12 +606,15 @@ public final class TkGun {
 	public static final float DIAMOND_AXE_DAMAGE = 9.0F;
 	/** Silent Storm launch arc: six blocks upward and roughly twelve forward. */
 	public static final double SKILL_JUMP_HORIZONTAL_SPEED = 1.31D;
+	/** Equipping the jump thruster doubles Silent Storm's horizontal launch distance. */
+	public static final double SKILL_JUMP_THRUSTER_DISTANCE_MULTIPLIER = 2.0D;
 	public static final double SKILL_JUMP_VERTICAL_SPEED = 1.11D;
-	/** Horizontal inertia is doubled once when ascent changes to descent. */
-	public static final double SKILL_JUMP_FALL_INERTIA_MULTIPLIER = 2.0D;
+	/** Silent Storm takeoff forgiveness: 2-tick coyote time & 4-tick pre-landing buffer. */
+	public static final int SKILL_JUMP_COYOTE_TICKS = 2;
+	public static final int SKILL_JUMP_BUFFER_TICKS = 4;
 	/** Safety lifetime; normal landing ends the state earlier. */
 	public static final int SKILL_JUMP_MAX_TICKS = 40;
-	/** Backpack-assisted apex hover: 2.5 seconds, followed by a normal descent. */
+	/** Backpack-assisted apex hover: 2.5 seconds, triggered by pre-inputting Dodge. */
 	public static final int SKILL_JUMP_HOVER_TICKS = 50;
 	/** Extended safety lifetime while the jump backpack may own the apex hover. */
 	public static final int SKILL_JUMP_THRUSTER_MAX_TICKS = 200;
@@ -597,6 +644,8 @@ public final class TkGun {
 	public static final int KINETIC_SWORD_EX2_TICKS = 5;
 	/** Authored GS_ATK_6_EX3 slam duration (0.375 s = 8 ticks). */
 	public static final int KINETIC_SWORD_EX3_TICKS = 8;
+	/** Authored GS_ATK_6_EX3 ground-impact blade keyframe (0.2917 s = tick 6). */
+	public static final int KINETIC_SWORD_EX3_IMPACT_TICK = 6;
 	/** Safety cap if GS_ATK_6_EX3 is triggered over a deep drop. */
 	public static final int KINETIC_SWORD_EX3_MAX_TICKS = 80;
 	/** Authored GS_ATK_6_EX3_back-idle recovery (0.5 s = 10 ticks). */
@@ -624,17 +673,73 @@ public final class TkGun {
 	public static final int KINETIC_SWORD_JUMP_MAX_TICKS = 30;
 	/** Continuous Space hold ticks during melee SKILL_JUMP before backpack thruster ignites. */
 	public static final int MELEE_THRUSTER_HOLD_IGNITE_TICKS = 5;
-	/** Boosted melee jump thruster glide: 40% gravity reduction (60% with F1 boot thruster) + decaying forward burst. */
+	/** Overdrive energy drain multiplier (8x) for melee vertical/boosted jump thruster climbs. */
+	public static final int MELEE_THRUSTER_ENERGY_DRAIN_MULTIPLIER = 8;
+	/** Boosted melee jump thruster: constant forward burst speed + sustained upward climb. */
 	public static final double MELEE_THRUSTER_GLIDE_GRAVITY_REDUCTION = 0.40D;
 	public static final double MELEE_THRUSTER_GLIDE_BOOT_GRAVITY_REDUCTION = 0.60D;
 	public static final double MELEE_THRUSTER_GLIDE_BURST_SPEED = 0.92D;
 	public static final double MELEE_THRUSTER_GLIDE_BASE_SPEED = 0.44D;
 	public static final double MELEE_THRUSTER_GLIDE_DECAY_RATE = 0.18D;
-	/** Normal melee jump thruster vertical ascent: decaying upward burst + walk-speed horizontal cap. */
+	public static final double MELEE_THRUSTER_BOOSTED_CLIMB_VY = 0.28D;
+	/** Normal melee jump thruster vertical ascent: constant non-decaying upward rise + walk-speed horizontal cap. */
 	public static final double MELEE_THRUSTER_VERTICAL_BURST_RISE = 0.56D;
 	public static final double MELEE_THRUSTER_VERTICAL_BASE_RISE = 0.24D;
 	public static final double MELEE_THRUSTER_VERTICAL_DECAY_RATE = 0.22D;
 	public static final double MELEE_THRUSTER_VERTICAL_WALK_SPEED = 0.215D;
+	/** Hold ticks (0.1 s) before right-click fall-attack ignites 8x overdrive thrust. */
+	public static final int BASIC_COMBAT_FALL_ATTACK_THRUST_HOLD_TICKS = 2;
+	/** Authored fall-attack / GS_run_fall-attack windup length (0.25 s = 5 ticks) with slow descent. */
+	public static final int BASIC_COMBAT_FALL_ATTACK_WINDUP_TICKS = 5;
+	public static final double BASIC_COMBAT_FALL_ATTACK_SLOW_DESCENT_VY = -0.08D;
+	/** Crisp downward velocity kick applied once windup/overdrive releases into plunge. */
+	public static final double BASIC_COMBAT_FALL_ATTACK_PLUNGE_VY = -0.45D;
+	/** Ground lookahead pre-trigger window (matches 0.125s = 2.5 tick slam strike). */
+	public static final double THUNDER_HAMMER_FALL_LOOKAHEAD_ETA_TICKS = 2.5D;
+	public static final double THUNDER_HAMMER_FALL_LOOKAHEAD_MAX_DIST = 2.6D;
+	public static final int BASIC_COMBAT_FALL_ATTACK_MAX_TICKS = 200;
+	/** Vanilla 1.21.1 Mace smash vertical drop threshold (blocks). */
+	public static final double BASIC_COMBAT_FALL_ATTACK_MIN_FALL_HEIGHT = 1.5D;
+	/** Light radial push for hammer fall-attack landing (no 20-block strong knockback). */
+	public static final double THUNDER_HAMMER_FALL_ATTACK_RADIAL_KNOCKBACK = 0.25D;
+
+	/**
+	 * Vanilla 1.21.1 Mace vertical fall-damage curve aligned onto Thunder Hammer base damage:
+	 * +4/block for 0..3, +2/block for 3..8, +1/block beyond 8 (triggered when fallHeight > 1.5).
+	 */
+	public static float thunderHammerVerticalFallDamage(double fallHeight) {
+		if (fallHeight <= BASIC_COMBAT_FALL_ATTACK_MIN_FALL_HEIGHT) {
+			return THUNDER_HAMMER_DAMAGE;
+		}
+		double bonus;
+		if (fallHeight <= 3.0D) {
+			bonus = 4.0D * fallHeight;
+		} else if (fallHeight <= 8.0D) {
+			bonus = 12.0D + 2.0D * (fallHeight - 3.0D);
+		} else {
+			bonus = 22.0D + (fallHeight - 8.0D);
+		}
+		return (float) (THUNDER_HAMMER_DAMAGE + bonus);
+	}
+
+	/**
+	 * Horizontal distance-scaled landing damage for boosted sprint-jump fall attacks:
+	 * +2.0/block for 3..12, +1.0/block for 12..28, +0.5/block beyond 28.
+	 */
+	public static float thunderHammerHorizontalFallDamage(double horizontalDistance) {
+		double d = Math.max(0.0D, horizontalDistance);
+		double bonus;
+		if (d <= 3.0D) {
+			bonus = 0.0D;
+		} else if (d <= 12.0D) {
+			bonus = 2.0D * (d - 3.0D);
+		} else if (d <= 28.0D) {
+			bonus = 18.0D + (d - 12.0D);
+		} else {
+			bonus = 34.0D + 0.5D * (d - 28.0D);
+		}
+		return (float) (THUNDER_HAMMER_DAMAGE + bonus);
+	}
 	/** Jump thruster extends the gun slide to 10 blocks and doubles its duration. */
 	public static final double SLIDE_THRUSTER_DISTANCE = 10.0D;
 	public static final double SLIDE_THRUSTER_DISTANCE_MULTIPLIER =
@@ -646,13 +751,18 @@ public final class TkGun {
 	public static final int JUMP_BACKPACK_START_BOOST_TICKS = 5;
 	public static final double JUMP_BACKPACK_START_SPEED_MULTIPLIER = 1.25D;
 	public static final int JUMP_BACKPACK_CLOSE_TICKS = 8;
-	public static final int JUMP_BACKPACK_ENERGY_MAX_PIXELS = 28;
+	/**
+	 * Jump backpack energy bar: 68 px total width split into 34 cells of 2 px each
+	 * so HUD drain/recovery animates smoothly in exact 2 px steps while keeping
+	 * the original ~3.5 s burn / ~7 s ground recovery / ~14 s fall recovery cadence.
+	 */
+	public static final int JUMP_BACKPACK_ENERGY_MAX_PIXELS = 68;
 	public static final int JUMP_BACKPACK_ENERGY_STEP_PIXELS = 2;
-	public static final int JUMP_BACKPACK_ENERGY_DRAIN_TICKS = 5;
-	public static final int JUMP_BACKPACK_ENERGY_FALL_RECOVERY_TICKS = 20;
-	public static final int JUMP_BACKPACK_ENERGY_GROUND_RECOVERY_TICKS = 10;
-	public static final int JUMP_BACKPACK_ENERGY_EMPTY_RECOVERY_TICKS = 5;
-	public static final int JUMP_BACKPACK_LOW_ENERGY_PIXELS = 7;
+	public static final int JUMP_BACKPACK_ENERGY_DRAIN_TICKS = 2;
+	public static final int JUMP_BACKPACK_ENERGY_FALL_RECOVERY_TICKS = 8;
+	public static final int JUMP_BACKPACK_ENERGY_GROUND_RECOVERY_TICKS = 4;
+	public static final int JUMP_BACKPACK_ENERGY_EMPTY_RECOVERY_TICKS = 2;
+	public static final int JUMP_BACKPACK_LOW_ENERGY_PIXELS = 17;
 	public static final double JUMP_BACKPACK_BOOST_RISE = 0.16D;
 	public static final double JUMP_BACKPACK_IGNITE_IMPULSE_Y = 0.26D;
 	public static final double JUMP_BACKPACK_HORIZONTAL_SPEED = 0.75D;
@@ -665,20 +775,42 @@ public final class TkGun {
 	public static final double JUMP_BACKPACK_HOVER_DESCENT_SPEED = 0.04D;
 	public static final double JUMP_BACKPACK_MIN_START_RISE = 0.5D;
 	public static final double JUMP_BACKPACK_MAX_HEIGHT = 6.0D;
-	/** Slow Falling duration before the fall attack acquires and dives at a target. */
-	public static final int SKILL_FALL_SLOW_TICKS = 5;
-	/** 30 blocks per second at 20 ticks per second. */
-	public static final double SKILL_FALL_DIVE_SPEED = 1.5D;
-	/** Forward length and total width of the downward target search footprint. */
-	public static final double SKILL_FALL_SEARCH_LENGTH = 12.0D;
-	public static final double SKILL_FALL_SEARCH_WIDTH = 6.0D;
+	/** Seamless dive transition: 0-tick airborne pause before diving along the crosshair. */
+	public static final int SKILL_FALL_SLOW_TICKS = 0;
+	/** Accelerating dive speed curve (blocks per tick). */
+	public static final double SKILL_FALL_DIVE_SPEED_MIN = 1.4D;
+	public static final double SKILL_FALL_DIVE_SPEED_MAX = 2.0D;
+	public static final double SKILL_FALL_DIVE_ACCEL_PER_TICK = 0.12D;
 	/** Safety lifetime for the airborne dive state. */
 	public static final int SKILL_FALL_ATTACK_MAX_TICKS = 200;
+	/** Authored fall_attack clip (0.5 s) compressed to 0.38 s, then holds tail pose through 1.0 s slide. */
+	public static final double SKILL_FALL_LANDING_ANIM_SPEED = 0.5D / 0.38D;
+	public static final int SKILL_FALL_LANDING_SLIDE_TICKS = 20;
+	public static final double SKILL_FALL_LANDING_SLIDE_SPEED_MIN = 0.65D;
+	public static final double SKILL_FALL_LANDING_SLIDE_SPEED_MAX = 0.95D;
+	public static final double SKILL_FALL_LANDING_SLIDE_THRUSTER_SPEED_MAX = 1.15D;
+	public static final double SKILL_FALL_LANDING_SLIDE_DECAY_POWER = 1.85D;
+	/** Front-path shoulder-bump push during the first 12 ticks of the landing slide. */
+	public static final int SKILL_FALL_SLIDE_PUSH_TICKS = 12;
+	public static final double SKILL_FALL_SLIDE_PUSH_RADIUS = 1.4D;
+	public static final double SKILL_FALL_SLIDE_PUSH_STRENGTH = 0.75D;
+	public static final float SKILL_FALL_SLIDE_PUSH_DAMAGE = 3.0F;
+	/** Earliest tick within fall_attack touchdown (0.25 s = 5 ticks) where dodge may cancel the slide. */
+	public static final int SKILL_FALL_DODGE_CANCEL_TICK = 5;
+	/** Tick within fall_attack slide (0.38 s ≈ 8 ticks) where body reaches tail pose (y=-8) and hands off to AIM_SLIDE / back-brake cancel. */
+	public static final int SKILL_FALL_QUICK_FOCUS_TRANSITION_TICK = 8;
 	/** Authored fall_attack_over_to_idle is 0.5 s; one extra tick holds its final key. */
 	public static final int SKILL_FALL_RECOVERY_TICKS =
 			(int) Math.ceil(0.5D * 20.0D) + 1;
 	public static final double SKILL_FALL_EXPLOSION_RADIUS = 6.0D;
+	public static final double SKILL_FALL_INNER_RADIUS = 3.0D;
+	public static final float SKILL_FALL_OUTER_FLOOR = 0.45F;
 	public static final float SKILL_FALL_EXPLOSION_DAMAGE = 20.0F;
+	public static final double SKILL_FALL_HIGH_DROP_THRESHOLD = 8.0D;
+	public static final float SKILL_FALL_BOOST_DAMAGE_MULTIPLIER = 1.25F;
+	public static final double SKILL_FALL_BOOST_RADIUS_BONUS = 1.5D;
+	public static final int SKILL_FALL_SLOWNESS_TICKS = 40;
+	public static final int SKILL_FALL_QUICK_FOCUS_TICKS = 15;
 
 	public static String meleeAnimation(int step) {
 		return "ATK_" + Math.max(1, Math.min(4, step));
@@ -918,7 +1050,10 @@ public final class TkGun {
 	/** 80% of the fixed hip-fire cadence, rounded to a whole server tick. */
 	public static final int GRAPESHOT_FOCUS_CYCLE_TICKS =
 			Math.max(1, Math.round(SHOT_CYCLE_TICKS * GRAPESHOT_FOCUS_CYCLE_MULTIPLIER));
-	public static final double ROSE_QUARTZ_GUIDANCE_RADIUS = 6.0D;
+	public static final double ROSE_QUARTZ_SPEED = 1.5D;
+	public static final double ROSE_QUARTZ_GUIDANCE_RADIUS = 10.0D;
+	public static final int ROSE_QUARTZ_LOCK_CONFIRM_TICKS = 3;
+	public static final float ROSE_QUARTZ_MAX_TURN_DEG_PER_TICK = 25.0F;
 	public static final float ROSE_QUARTZ_DAMAGE = 5.0F;
 	public static final int ROSE_QUARTZ_FOCUS_CYCLE_TICKS = GRAPESHOT_FOCUS_CYCLE_TICKS;
 
@@ -1033,7 +1168,9 @@ public final class TkGun {
 				player.getEquippedStack(
 						net.minecraft.entity.EquipmentSlot.HEAD);
 		if (!(suit.getItem()
-				instanceof com.tk.gun.item.MechanicianUndersuitItem)) {
+				instanceof com.tk.gun.item.MechanicianUndersuitItem)
+				|| !com.tk.gun.item.SuitProfessionRegistry
+						.resolve(suit).intrinsicBackpackCore()) {
 			return;
 		}
 		if (!com.tk.gun.item.BackpackUpgradeData.hasCore(suit)) {
@@ -1157,6 +1294,10 @@ public final class TkGun {
 	public static final Identifier SND_CHAIN = id("chain");
 	/** Backpack target acquisition cue. */
 	public static final Identifier SND_BACKPACK_LOCK_ON = id("backpack_lock_on");
+	/** Strider jump thruster ignition, synthesized loop, and flameout sounds. */
+	public static final Identifier SND_THRUSTER_ACTIVATED = id("thruster_activated");
+	public static final Identifier SND_THRUSTER_LOOP = id("thruster_loop");
+	public static final Identifier SND_THRUSTER_OVER = id("thruster_over");
 	/** 熔铁弩矢（三叉戟式弹药）开火声：素材 `枪击.ogg`。 */
 	public static final Identifier SND_GUNSHOT = id("gunshot");
 	/** Per-ammo heavy cannon launch sounds from `炮/sound/重炮`. */

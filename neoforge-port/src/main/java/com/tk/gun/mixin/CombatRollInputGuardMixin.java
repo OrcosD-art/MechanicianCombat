@@ -21,6 +21,13 @@ public abstract class CombatRollInputGuardMixin {
 		if (!(player instanceof ClientPlayerEntity)) {
 			return;
 		}
+		if (com.tk.gun.item.MechanicianUndersuitItem
+				.isWearingFullSet(player) || TkGun.holdingGun(player)) {
+			// Mod dodge is merged onto the sprint key; suppress Combat Roll's
+			// separate roll trigger while wearing full armor or holding a mod weapon.
+			cir.setReturnValue(false);
+			return;
+		}
 		boolean holdingGun = TkGun.holdingGun(player);
 		if (holdingGun && (GunClientState.combatRollSuppressed(player.getId())
 				|| SoulAnchorSkillClientState.chainSlideLocksDodge(player.getId()))) {

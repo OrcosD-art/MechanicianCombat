@@ -24,6 +24,10 @@ public abstract class BackpackLoyaltyPickupMixin {
 			net.minecraft.entity.player.PlayerEntity player,
 			CallbackInfoReturnable<Boolean> cir) {
 		TridentEntity trident = (TridentEntity) (Object) this;
+		if (com.tk.gun.FloatingTridentService.isFloatingTrident(trident)) {
+			cir.setReturnValue(false);
+			return;
+		}
 		if (!(player instanceof ServerPlayerEntity serverPlayer)
 				|| trident.getOwner() != player
 				|| !TkGunServer.isBackpackProjectile(trident)
@@ -43,7 +47,8 @@ public abstract class BackpackLoyaltyPickupMixin {
 		ItemStack returned = weapon.copyWithCount(1);
 		boolean accepted = BackpackAmmoData.storeIncoming(serverPlayer, returned);
 		if (accepted) {
-			TkGunServer.restoreBackpackChargeAfterLoyalty(serverPlayer);
+			// Return the Loyalty trident cleanly into backpack ammo storage
+			// without refunding free turret charges, preserving the 3s/1.5s CD.
 			cir.setReturnValue(true);
 		}
 	}

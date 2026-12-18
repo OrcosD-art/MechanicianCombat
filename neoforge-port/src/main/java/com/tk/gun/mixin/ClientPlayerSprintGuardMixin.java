@@ -27,9 +27,14 @@ public abstract class ClientPlayerSprintGuardMixin {
 			boolean nonGunAnchor =
 					SoulAnchorSkillClientState.nonGunAnchorActive(
 							player.getId());
-			boolean vanillaSprintBlocked = TkGun.holdingGun(player)
-					&& (!TkGun.isMeleeWeapon(player)
-							|| TkGun.isBasicCombatWeapon(player))
+			boolean modSprintOwned = !player.getAbilities().flying
+					&& !player.isSpectator()
+					&& ((TkGun.holdingGun(player)
+							&& (!TkGun.isMeleeWeapon(player)
+									|| TkGun.isBasicCombatWeapon(player)))
+					|| com.tk.gun.item.MechanicianUndersuitItem
+							.canUseArmorDodge(player));
+			boolean vanillaSprintBlocked = modSprintOwned
 					&& !GunClientState.dashing(player.getId());
 			if (anchorReady || nonGunAnchor || vanillaSprintBlocked) {
 				ci.cancel();

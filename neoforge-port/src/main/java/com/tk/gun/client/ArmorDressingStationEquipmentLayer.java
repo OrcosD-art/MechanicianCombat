@@ -74,10 +74,12 @@ public final class ArmorDressingStationEquipmentLayer
 				matrices.push();
 				try {
 					matrices.translate(0.0D, STATION_WAIST_Y, 0.0D);
-					CombatBackpackGeoRenderer.get(
-							CombatBackpackGeoRenderer.usesBannerBackpack(backpack))
-							.renderAttached(backpack, player, matrices,
-									consumers, light, tickDelta);
+					CombatBackpackGeoRenderer renderer =
+							CombatBackpackGeoRenderer.getForStack(backpack);
+					if (renderer != null) {
+						renderer.renderAttached(backpack, player, matrices,
+								consumers, light, tickDelta);
+					}
 				} finally {
 					matrices.pop();
 				}

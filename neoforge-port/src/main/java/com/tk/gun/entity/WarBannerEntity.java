@@ -4,6 +4,7 @@ import com.tk.gun.TkGun;
 import com.tk.gun.TkGunServer;
 import com.tk.gun.TkGunParticles;
 import com.tk.gun.CombatTargeting;
+import com.tk.gun.item.ArmorUpgradeData;
 import com.tk.gun.item.BackpackUpgradeData;
 import com.tk.gun.item.BackpackPlatform;
 import com.tk.gun.item.CombatBackpackItem;
@@ -151,6 +152,10 @@ public final class WarBannerEntity extends Entity implements GeoEntity {
 			return;
 		}
 		int remaining = Math.max(1, LIFETIME_TICKS - lifetimeAge);
+		PlayerEntity bannerOwner = owner();
+		boolean ownerCharged = bannerOwner != null
+				&& ArmorUpgradeData.hasWardenSkill(
+						bannerOwner, ArmorUpgradeData.WardenSkill.CHARGED_BANNER);
 		for (LivingEntity target : world.getEntitiesByClass(
 				LivingEntity.class,
 				getBoundingBox().expand(AURA_RADIUS),
@@ -161,8 +166,16 @@ public final class WarBannerEntity extends Entity implements GeoEntity {
 					> AURA_RADIUS * AURA_RADIUS) {
 				continue;
 			}
+			int absorptionAmp = 0;
+			if (ownerCharged && target == bannerOwner) {
+				StatusEffectInstance current =
+						target.getStatusEffect(StatusEffects.ABSORPTION);
+				if (current != null && current.getAmplifier() >= 1) {
+					absorptionAmp = 1;
+				}
+			}
 			target.addStatusEffect(new StatusEffectInstance(
-					StatusEffects.ABSORPTION, remaining, 0,
+					StatusEffects.ABSORPTION, remaining, absorptionAmp,
 					true, false, true));
 			target.addStatusEffect(new StatusEffectInstance(
 					StatusEffects.STRENGTH, remaining, 0,
@@ -203,10 +216,10 @@ public final class WarBannerEntity extends Entity implements GeoEntity {
 	}
 
 	public boolean isOwnerAuraActive() {
-		return ownerKeepsBannerActive();
+		return isOwnerInsideAura();
 	}
 
-	private boolean ownerKeepsBannerActive() {
+	private boolean isOwnerInsideAura() {
 		PlayerEntity owner = owner();
 		if (owner == null) {
 			return false;
@@ -220,6 +233,14 @@ public final class WarBannerEntity extends Entity implements GeoEntity {
 		Vec3d center = new Vec3d(getX(), getY() + LOCATOR_HEIGHT, getZ());
 		return owner.getPos().squaredDistanceTo(center)
 				<= AURA_RADIUS * AURA_RADIUS;
+	}
+
+	private boolean ownerKeepsBannerActive() {
+		PlayerEntity owner = owner();
+		return owner != null
+				&& isOwnerInsideAura()
+				&& ArmorUpgradeData.hasWardenSkill(
+						owner, ArmorUpgradeData.WardenSkill.CHARGED_BANNER);
 	}
 
 	@Override

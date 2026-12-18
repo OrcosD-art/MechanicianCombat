@@ -1,6 +1,7 @@
 package com.tk.gun.client.rig;
 
 import net.minecraft.client.render.LightmapTextureManager;
+import net.minecraft.client.render.OverlayTexture;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
@@ -43,7 +44,7 @@ public final class KineticSwordEnergyLayer
 			renderer.renderCube(poseStack,
 					KineticSwordEnergyEffect.remapUv(cube, frame),
 					energy, LightmapTextureManager.MAX_LIGHT_COORDINATE,
-					packedOverlay, colour);
+					OverlayTexture.DEFAULT_UV, colour);
 			poseStack.pop();
 		}
 	}

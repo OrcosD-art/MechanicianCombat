@@ -30,7 +30,12 @@ public final class ThunderHammerParticleEvents {
 			new ConcurrentHashMap<>();
 	private static final Map<UUID, Long> LAST_GROUND_DUST =
 			new ConcurrentHashMap<>();
-	private static final long GROUND_DUST_REPEAT_TICKS = 2L;
+	private static final Map<Integer, Long> PENDING_STAGE34_IMPACT =
+			new ConcurrentHashMap<>();
+	private static final Map<Integer, Long> STAGE34_IMPACT_REACHED =
+			new ConcurrentHashMap<>();
+	private static final long GROUND_DUST_REPEAT_TICKS = 5L;
+	private static final long STAGE34_HITSTOP_WINDOW_TICKS = 10L;
 
 	public static boolean play(PlayerEntity player, String effect,
 			String locator) {
@@ -67,6 +72,25 @@ public final class ThunderHammerParticleEvents {
 			case "thunder_big" -> {
 				boolean chargeLocator = "EFFECT_1".equals(marker)
 						|| "EFFECT_2".equals(marker);
+				if (!chargeLocator && "effects".equals(marker)) {
+					STAGE34_IMPACT_REACHED.put(player.getId(), now);
+					MinecraftClient client = MinecraftClient.getInstance();
+					boolean localFirstPerson = client.player == player
+							&& client.options.getPerspective().isFirstPerson();
+					if (localFirstPerson) {
+						// In first-person, BowgunRigRenderer hides the local third-person
+						// rig and the FPA item renderer is in camera-local space. Compute
+						// the ground impact directly ahead of the player at the authored
+						// hammer slam distance so it always matches the server strike.
+						emitStage34GroundImpact(player, now,
+								resolveFirstPersonSlamPosition(player));
+						return true;
+					}
+					// In third-person, defer until this exact render frame finishes
+					// updating the "effects" bone world position after super.renderRecursively.
+					PENDING_STAGE34_IMPACT.put(player.getId(), now);
+					return true;
+				}
 				player.getWorld().addParticle(
 						chargeLocator
 								? TkGunParticles.THUNDER_BIG_CHARGE
@@ -123,9 +147,76 @@ public final class ThunderHammerParticleEvents {
 		return true;
 	}
 
+	/**
+	 * Flushes a deferred stage 3/4 ground impact immediately after the current
+	 * frame resolves the live world position of the hammer's {@code effects} bone.
+	 */
+	public static void onEffectsLocatorUpdated(PlayerEntity player,
+			Vec3d effectsWorldPos) {
+		if (player == null || effectsWorldPos == null
+				|| player.getWorld() == null) {
+			return;
+		}
+		Long queuedTick = PENDING_STAGE34_IMPACT.remove(player.getId());
+		if (queuedTick == null) {
+			return;
+		}
+		long now = player.getWorld().getTime();
+		if (Math.abs(now - queuedTick) > 2L) {
+			return;
+		}
+		emitStage34GroundImpact(player, now,
+				snapToGround(player, effectsWorldPos));
+	}
+
+	/**
+	 * True once GH-EX_ATK_stage3/4 has actually reached its ground-impact
+	 * keyframe, preventing hitstop from freezing the hammer mid-air before contact.
+	 */
+	public static boolean isStage34ImpactReached(PlayerEntity player) {
+		if (player == null || player.getWorld() == null) {
+			return false;
+		}
+		Long reached = STAGE34_IMPACT_REACHED.get(player.getId());
+		if (reached == null) {
+			return false;
+		}
+		long age = player.getWorld().getTime() - reached;
+		return age >= 0L && age <= STAGE34_HITSTOP_WINDOW_TICKS;
+	}
+
+	private static void emitStage34GroundImpact(PlayerEntity player, long now,
+			Vec3d impactPos) {
+		STAGE34_IMPACT_REACHED.put(player.getId(), now);
+		if (claimGroundDust(player, now)
+				&& player.getWorld() instanceof ClientWorld world) {
+			world.addParticle(
+					TkGunParticles.THUNDER_BIG,
+					impactPos.x, impactPos.y, impactPos.z,
+					0.0D, 0.0D, 0.0D);
+			RoundAttackClientState.spawnFixed(player, impactPos,
+					"GH-EX_ATK_stage3/4");
+			ParticleUtil.spawnSmashAttackParticles(world,
+					groundBlockPos(world, impactPos), 750);
+		}
+	}
+
+	private static Vec3d resolveFirstPersonSlamPosition(PlayerEntity player) {
+		double yawRad = Math.toRadians(player.getYaw());
+		double forwardX = -Math.sin(yawRad);
+		double forwardZ = Math.cos(yawRad);
+		Vec3d raw = player.getPos().add(
+				forwardX * TkGun.THUNDER_HAMMER_EX_STAGE34_FORWARD_OFFSET,
+				0.25D,
+				forwardZ * TkGun.THUNDER_HAMMER_EX_STAGE34_FORWARD_OFFSET);
+		return snapToGround(player, raw);
+	}
+
 	public static void clear() {
 		LAST_EVENTS.clear();
 		LAST_GROUND_DUST.clear();
+		PENDING_STAGE34_IMPACT.clear();
+		STAGE34_IMPACT_REACHED.clear();
 		EnergyParticle.clearAllAttached();
 		GolemEnergyParticle.clearAllAttached();
 	}
@@ -139,6 +230,8 @@ public final class ThunderHammerParticleEvents {
 		GolemEnergyParticle.clearAttached(player.getId());
 		LAST_EVENTS.remove(player.getUuid());
 		LAST_GROUND_DUST.remove(player.getUuid());
+		PENDING_STAGE34_IMPACT.remove(player.getId());
+		STAGE34_IMPACT_REACHED.remove(player.getId());
 	}
 
 	/**
@@ -173,16 +266,7 @@ public final class ThunderHammerParticleEvents {
 		if (position != null) {
 			if ("thunder_big".equals(effect)
 					&& "effects".equals(locator)) {
-				Vec3d end = position.subtract(0.0D, 8.0D, 0.0D);
-				BlockHitResult hit = player.getWorld().raycast(
-						new RaycastContext(
-								position.add(0.0D, 0.05D, 0.0D),
-								end, RaycastContext.ShapeType.COLLIDER,
-								RaycastContext.FluidHandling.NONE,
-								player));
-				if (hit.getType() == HitResult.Type.BLOCK) {
-					return hit.getPos();
-				}
+				return snapToGround(player, position);
 			}
 			return position;
 		}
@@ -191,6 +275,17 @@ public final class ThunderHammerParticleEvents {
 				: client.getRenderTickCounter().getTickDelta(false);
 		return player.getEyePos().add(player.getRotationVec(
 				(float) partialTick).multiply(0.75D));
+	}
+
+	private static Vec3d snapToGround(PlayerEntity player, Vec3d position) {
+		Vec3d end = position.subtract(0.0D, 8.0D, 0.0D);
+		BlockHitResult hit = player.getWorld().raycast(
+				new RaycastContext(
+						position.add(0.0D, 1.0D, 0.0D),
+						end, RaycastContext.ShapeType.COLLIDER,
+						RaycastContext.FluidHandling.NONE,
+						player));
+		return hit.getType() == HitResult.Type.BLOCK ? hit.getPos() : position;
 	}
 
 	private ThunderHammerParticleEvents() {

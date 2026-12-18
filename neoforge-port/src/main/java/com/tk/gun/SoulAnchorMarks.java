@@ -1,14 +1,20 @@
 package com.tk.gun;
 
+import com.tk.gun.item.ArmorUpgradeData;
 import com.tk.gun.net.SoulAnchorStatusPayload;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.mob.Angerable;
+import net.minecraft.entity.mob.Monster;
+import net.minecraft.particle.ParticleTypes;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
 import java.util.ArrayList;
@@ -31,7 +37,60 @@ public final class SoulAnchorMarks {
 
 	public static void register() {
 		ServerTickEvents.END_SERVER_TICK.register(SoulAnchorMarks::tick);
+		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+			if (source != null
+					&& source.getAttacker() instanceof ServerPlayerEntity killer) {
+				propagateOnKill(entity, killer);
+			} else {
+				MARKS.remove(entity.getUuid());
+			}
+		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> MARKS.clear());
+	}
+
+	/**
+	 * Soul Vortex passive: killing a marked target spreads the 15s anchor mark
+	 * to all hostile entities within a 10x10 horizontal box around the victim.
+	 */
+	public static void propagateOnKill(LivingEntity killed,
+			ServerPlayerEntity killer) {
+		if (killed == null || killer == null) {
+			return;
+		}
+		boolean wasMarked = isMarked(killed);
+		MARKS.remove(killed.getUuid());
+		if (!wasMarked || !ArmorUpgradeData.hasBinderSoulVortex(killer)
+				|| !(killed.getWorld() instanceof ServerWorld world)) {
+			return;
+		}
+		Vec3d center = killed.getBoundingBox().getCenter();
+		Box area = new Box(
+				center.x - 5.0D, center.y - 5.0D, center.z - 5.0D,
+				center.x + 5.0D, center.y + 5.0D, center.z + 5.0D);
+		int spreadCount = 0;
+		for (LivingEntity candidate : world.getEntitiesByClass(
+				LivingEntity.class, area,
+				entity -> entity != killer && entity != killed
+						&& entity.isAlive() && !entity.isSpectator()
+						&& entity.canHit()
+						&& CombatTargeting.isTargetable(entity)
+						&& !CombatTargeting.isFriendlyTo(entity, killer)
+						&& isHostileTarget(entity))) {
+			mark(candidate, killer);
+			spreadCount++;
+		}
+		if (spreadCount > 0) {
+			world.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME,
+					center.x, center.y, center.z,
+					16, 1.8D, 0.6D, 1.8D, 0.04D);
+			TkGunServer.playSound(killer, TkGun.SND_CHAIN, 0.85F, 1.35F);
+		}
+	}
+
+	private static boolean isHostileTarget(LivingEntity entity) {
+		return entity instanceof Monster
+				|| (entity instanceof Angerable angerable
+						&& angerable.hasAngerTime());
 	}
 
 	public static void mark(LivingEntity target, ServerPlayerEntity owner) {

@@ -1,9 +1,12 @@
 package com.tk.gun.client;
 
+import com.tk.gun.item.ArmorUpgradeData;
 import com.tk.gun.item.MechanicianUndersuitItem;
 import com.tk.gun.net.HelmetStatePayload;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.ItemStack;
 
 import java.util.Map;
 import java.util.UUID;
@@ -42,7 +45,7 @@ public final class HelmetClientState {
 	}
 
 	public static Pose pose(LivingEntity entity) {
-		State state = STATES.get(entity.getUuid());
+		State state = resolveState(entity);
 		if (state == null) {
 			return new Pose("收起", HELMET_STABLE_SECONDS);
 		}
@@ -57,13 +60,13 @@ public final class HelmetClientState {
 	}
 
 	public static Transition transition(LivingEntity entity) {
-		State state = entity == null ? null : STATES.get(entity.getUuid());
+		State state = resolveState(entity);
 		return state == null ? null : new Transition(state.expanded(),
 				state.startedAt(), state.durationTicks());
 	}
 
 	public static boolean isClosedState(LivingEntity entity) {
-		State state = entity == null ? null : STATES.get(entity.getUuid());
+		State state = resolveState(entity);
 		return state != null && state.expanded();
 	}
 
@@ -73,7 +76,7 @@ public final class HelmetClientState {
 	 * occluded immediately when the fold animation begins.
 	 */
 	public static boolean isVisorOccluded(LivingEntity entity) {
-		State state = entity == null ? null : STATES.get(entity.getUuid());
+		State state = resolveState(entity);
 		if (state == null) {
 			return false;
 		}
@@ -104,7 +107,7 @@ public final class HelmetClientState {
 		if (!MechanicianUndersuitItem.isWearingOuterSet(entity)) {
 			return false;
 		}
-		State state = STATES.get(entity.getUuid());
+		State state = resolveState(entity);
 		if (state == null) {
 			return false;
 		}
@@ -127,6 +130,33 @@ public final class HelmetClientState {
 				+ tickDelta;
 		return Math.max(0.0F,
 				Math.min(state.durationTicks(), elapsedTicks)) / 20.0F;
+	}
+
+	/**
+	 * The server packet can arrive before the client world-change reset. Falling
+	 * back to the synchronized chestplate keeps a closed helmet visually closed
+	 * without requiring the player to press G after re-entering a save.
+	 */
+	private static State resolveState(LivingEntity entity) {
+		if (entity == null) {
+			return null;
+		}
+		State networked = STATES.get(entity.getUuid());
+		if (networked != null) {
+			return networked;
+		}
+		if (!(entity instanceof PlayerEntity player)
+				|| !MechanicianUndersuitItem.isWearingOuterSet(player)) {
+			return null;
+		}
+		ItemStack chest = ArmorUpgradeData.equippedChestplate(player);
+		if (chest.isEmpty()) {
+			return null;
+		}
+		return new State(
+				ArmorUpgradeData.helmetExpanded(chest),
+				ArmorUpgradeData.helmetTransitionStarted(chest),
+				ArmorUpgradeData.helmetTransitionDuration(chest));
 	}
 
 	private static boolean transitionActive(State state) {

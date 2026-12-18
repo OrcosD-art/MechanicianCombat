@@ -44,7 +44,7 @@ public record ProjectileShotProfile(String ammoPath, Kind kind,
 					0.35F, 0.0D, 1.5D);
 			case "rose_quartz_bolt" -> new ProjectileShotProfile(path,
 					Kind.ROSE_QUARTZ, BulletEntity.STYLE_ROSE_QUARTZ,
-					TkGun.BULLET_SPEED, TkGun.HITSCAN_RANGE,
+					TkGun.ROSE_QUARTZ_SPEED, TkGun.HITSCAN_RANGE,
 					TkGun.ROSE_QUARTZ_DAMAGE, 0.0F,
 					TkGun.ROSE_QUARTZ_GUIDANCE_RADIUS, 1.0D);
 			case "sculk_bolt" -> new ProjectileShotProfile(path,

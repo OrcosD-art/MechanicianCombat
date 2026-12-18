@@ -1,6 +1,7 @@
 package com.tk.gun.net;
 
 import com.tk.gun.TkGun;
+import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.packet.CustomPayload;
@@ -13,6 +14,7 @@ public record SoulChainPayload(List<ChainNode> nodes,
 							  int durationTicks) implements CustomPayload {
 	public record ChainNode(int entityId, double x, double y, double z) {
 	}
+	private static final int MAX_NODES = 128;
 
 	public static final CustomPayload.Id<SoulChainPayload> ID =
 			new CustomPayload.Id<>(TkGun.id("soul_chain_effect"));
@@ -31,6 +33,10 @@ public record SoulChainPayload(List<ChainNode> nodes,
 					},
 					buf -> {
 						int count = buf.readVarInt();
+						if (count < 0 || count > MAX_NODES) {
+							throw new DecoderException(
+									"Invalid soul-chain node count: " + count);
+						}
 						List<ChainNode> nodes = new ArrayList<>(count);
 						for (int index = 0; index < count; index++) {
 							nodes.add(new ChainNode(

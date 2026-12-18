@@ -306,9 +306,12 @@ public class MoltenTridentEntity extends TridentEntity {
 				&& (living.getHealth() + living.getAbsorptionAmount() < totalHealthBefore
 				|| living.hurtTime > hurtTimeBefore || !living.isAlive())) {
 			Vec3d impact = result.getPos();
-			world.spawnParticles(com.tk.gun.TkGunParticles.GRAPESHOT_IMPACT,
-					impact.x, impact.y, impact.z, 1,
-					0.0D, 0.0D, 0.0D, 0.0D);
+			TkGunServer.broadcastProjectileImpactFx(world,
+					getOwner() instanceof ServerPlayerEntity owner
+							? owner : null,
+					impact,
+					com.tk.gun.net.ProjectileImpactFxPayload.Kind
+							.GRAPESHOT_IMPACT);
 		}
 		// 自定义实体类型不满足原版引雷的 direct_attacker=minecraft:trident 条件，这里补上。
 		mechaniciancombat$applyChanneling(result.getEntity(), null, getWeaponStack());

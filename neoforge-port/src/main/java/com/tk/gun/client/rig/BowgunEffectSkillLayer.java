@@ -3,6 +3,7 @@ package com.tk.gun.client.rig;
 import com.tk.gun.TkGun;
 import com.tk.gun.client.GunClientState;
 import net.minecraft.client.render.LightmapTextureManager;
+import net.minecraft.client.render.OverlayTexture;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
@@ -61,7 +62,7 @@ public final class BowgunEffectSkillLayer extends GeoRenderLayer<BowgunRig> {
 		for (GeoCube cube : bone.getCubes()) {
 			poseStack.push();
 			this.renderer.renderCube(poseStack, rescaleUv(cube), effectBuffer,
-					LightmapTextureManager.MAX_LIGHT_COORDINATE, packedOverlay,
+					LightmapTextureManager.MAX_LIGHT_COORDINATE, OverlayTexture.DEFAULT_UV,
 					0xFFFFFFFF);
 			poseStack.pop();
 		}

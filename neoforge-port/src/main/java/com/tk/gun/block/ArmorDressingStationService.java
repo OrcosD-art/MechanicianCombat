@@ -103,7 +103,7 @@ public final class ArmorDressingStationService {
 				|| isRunning(world, station.getPos())) {
 			return false;
 		}
-		if (!hasCompleteInventorySet(player)) {
+		if (!hasCompleteAvailableSet(player)) {
 			if (hasBackpackForModification(player)) {
 				return mountForBackpackOnly(player, station);
 			}
@@ -111,7 +111,8 @@ public final class ArmorDressingStationService {
 					"message.mechaniciancombat.requires_armor_inventory"), true);
 			return false;
 		}
-		if (!canEquipUndersuit(player)) {
+		if (!MechanicianUndersuitItem.isEquipped(player)
+				&& !canEquipUndersuit(player)) {
 			player.sendMessage(Text.translatable(
 					"message.mechaniciancombat.requires_undersuit_slot"), true);
 			return false;
@@ -371,6 +372,12 @@ public final class ArmorDressingStationService {
 		return false;
 	}
 
+	public static void clearServerState() {
+		SESSIONS.clear();
+		MOUNTED.clear();
+		DRESSING_SOUND_MASKS.clear();
+	}
+
 	/** Station position used by workstation-local controls such as backpack visibility. */
 	public static BlockPos mountedStationPos(ServerPlayerEntity player) {
 		if (!isMounted(player)) {
@@ -410,11 +417,13 @@ public final class ArmorDressingStationService {
 			return mountAt(player, player.getServerWorld(),
 					station.getPos(), station, position, yaw,
 					returnYaw, returnPitch);
-		} else if (hasAnyInventoryArmorPart(player)) {
+		} else if (hasCompleteAvailableSet(player)) {
 			return startActiveDressing(player, station);
 		} else if (hasBackpackForModification(player)) {
 			return mountForBackpackOnly(player, station);
 		}
+		player.sendMessage(Text.translatable(
+				"message.mechaniciancombat.requires_armor_inventory"), true);
 		return false;
 	}
 
@@ -757,32 +766,31 @@ public final class ArmorDressingStationService {
 				returnYaw, returnPitch);
 	}
 
-	private static boolean hasCompleteInventorySet(ServerPlayerEntity player) {
-		return findSlot(player, MechanicianUndersuitItem.class) >= 0
-				&& findArmorSlot(player,
-						MechanicianArmorPiece.CHESTPLATE) >= 0
-				&& findArmorSlot(player,
-						MechanicianArmorPiece.LEGGINGS) >= 0
-				&& findArmorSlot(player,
-						MechanicianArmorPiece.BOOTS) >= 0;
+	private static boolean isEquippedArmorPiece(ServerPlayerEntity player,
+			EquipmentSlot slot, MechanicianArmorPiece piece) {
+		return player.getEquippedStack(slot).getItem() instanceof MechanicianArmorItem armor
+				&& armor.piece() == piece;
 	}
 
-	private static boolean hasAnyInventoryArmorPart(
-			ServerPlayerEntity player) {
-		boolean undersuitEquipped =
-				MechanicianUndersuitItem.isEquipped(player);
-		boolean undersuitAvailable =
-				findSlot(player, MechanicianUndersuitItem.class) >= 0;
-		if (!undersuitEquipped && (!undersuitAvailable
-				|| !canEquipUndersuit(player))) {
-			return false;
-		}
-		return undersuitAvailable || findArmorSlot(player,
-						MechanicianArmorPiece.CHESTPLATE) >= 0
-				|| findArmorSlot(player,
-						MechanicianArmorPiece.LEGGINGS) >= 0
-				|| findArmorSlot(player,
-						MechanicianArmorPiece.BOOTS) >= 0;
+	/**
+	 * True only when the player possesses a complete 4-piece Mechanician suit
+	 * (undersuit + chestplate + leggings + boots) across equipped slots and
+	 * inventory. Partial sets must never be allowed to enter the dressing
+	 * station or equip incomplete pieces.
+	 */
+	private static boolean hasCompleteAvailableSet(ServerPlayerEntity player) {
+		boolean hasUndersuit = MechanicianUndersuitItem.isEquipped(player)
+				|| findSlot(player, MechanicianUndersuitItem.class) >= 0;
+		boolean hasChest = isEquippedArmorPiece(player, EquipmentSlot.CHEST,
+				MechanicianArmorPiece.CHESTPLATE)
+				|| findArmorSlot(player, MechanicianArmorPiece.CHESTPLATE) >= 0;
+		boolean hasLegs = isEquippedArmorPiece(player, EquipmentSlot.LEGS,
+				MechanicianArmorPiece.LEGGINGS)
+				|| findArmorSlot(player, MechanicianArmorPiece.LEGGINGS) >= 0;
+		boolean hasBoots = isEquippedArmorPiece(player, EquipmentSlot.FEET,
+				MechanicianArmorPiece.BOOTS)
+				|| findArmorSlot(player, MechanicianArmorPiece.BOOTS) >= 0;
+		return hasUndersuit && hasChest && hasLegs && hasBoots;
 	}
 
 	private static boolean canEquipUndersuit(ServerPlayerEntity player) {
@@ -790,7 +798,7 @@ public final class ArmorDressingStationService {
 	}
 
 	private static boolean equipCompleteSet(ServerPlayerEntity player) {
-		if (!hasCompleteInventorySet(player)) {
+		if (!hasCompleteAvailableSet(player)) {
 			player.sendMessage(Text.translatable(
 					"message.mechaniciancombat.armor_equip_failed"), true);
 			return false;
@@ -799,11 +807,11 @@ public final class ArmorDressingStationService {
 				&& !equipUndersuit(player)) {
 			return false;
 		}
-		equipArmor(player, MechanicianArmorPiece.CHESTPLATE,
+		equipArmorIfMissing(player, MechanicianArmorPiece.CHESTPLATE,
 				EquipmentSlot.CHEST);
-		equipArmor(player, MechanicianArmorPiece.LEGGINGS,
+		equipArmorIfMissing(player, MechanicianArmorPiece.LEGGINGS,
 				EquipmentSlot.LEGS);
-		equipArmor(player, MechanicianArmorPiece.BOOTS,
+		equipArmorIfMissing(player, MechanicianArmorPiece.BOOTS,
 				EquipmentSlot.FEET);
 		player.currentScreenHandler.syncState();
 		com.tk.gun.ArmorAbilities.sendSnapshot(player);
@@ -811,6 +819,11 @@ public final class ArmorDressingStationService {
 	}
 
 	private static boolean equipAvailableParts(ServerPlayerEntity player) {
+		if (!hasCompleteAvailableSet(player)) {
+			player.sendMessage(Text.translatable(
+					"message.mechaniciancombat.armor_equip_failed"), true);
+			return false;
+		}
 		boolean changed = false;
 		if (!MechanicianUndersuitItem.isEquipped(player)) {
 			changed = equipUndersuit(player);
@@ -828,7 +841,7 @@ public final class ArmorDressingStationService {
 				MechanicianArmorPiece.BOOTS, EquipmentSlot.FEET);
 		player.currentScreenHandler.syncState();
 		com.tk.gun.ArmorAbilities.sendSnapshot(player);
-		return changed;
+		return MechanicianUndersuitItem.isWearingFullSet(player);
 	}
 
 	private static boolean equipUndersuit(ServerPlayerEntity player) {

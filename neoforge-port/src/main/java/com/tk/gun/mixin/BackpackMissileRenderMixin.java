@@ -140,20 +140,33 @@ public abstract class BackpackMissileRenderMixin {
 		if (world == null) {
 			return;
 		}
-		if (rocket.isSilent()) {
+		if (rocket.isSilent() || age < 3) {
 			return;
 		}
 		double tailDist = 0.45D;
 		double tx = rocket.getX() - dir.x * tailDist;
 		double ty = rocket.getY() + 0.12D - dir.y * tailDist;
 		double tz = rocket.getZ() - dir.z * tailDist;
-		// Ignited rocket flame & smoke trail emitted locally at 20 Hz.
-		world.addParticle(ParticleTypes.FLAME,
-				tx, ty, tz,
-				-dir.x * 0.05D, -dir.y * 0.05D, -dir.z * 0.05D);
-		world.addParticle(ParticleTypes.SMOKE,
-				tx, ty, tz,
-				-dir.x * 0.03D, -dir.y * 0.03D + 0.01D, -dir.z * 0.03D);
+		net.minecraft.client.MinecraftClient client =
+				net.minecraft.client.MinecraftClient.getInstance();
+		if (client != null && client.gameRenderer != null
+				&& client.gameRenderer.getCamera() != null) {
+			Vec3d camPos = client.gameRenderer.getCamera().getPos();
+			if (camPos.squaredDistanceTo(tx, ty, tz) < 3.5D * 3.5D) {
+				return;
+			}
+		}
+		// Throttled rocket flame (10 Hz) & light smoke (5 Hz) trail to keep vision clear.
+		if ((age % 2) == 0) {
+			world.addParticle(ParticleTypes.FLAME,
+					tx, ty, tz,
+					-dir.x * 0.05D, -dir.y * 0.05D, -dir.z * 0.05D);
+		}
+		if ((age % 4) == 0) {
+			world.addParticle(ParticleTypes.SMOKE,
+					tx, ty, tz,
+					-dir.x * 0.03D, -dir.y * 0.03D + 0.01D, -dir.z * 0.03D);
+		}
 	}
 
 	@Unique

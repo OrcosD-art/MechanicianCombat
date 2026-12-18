@@ -22,7 +22,8 @@ import java.util.Map;
 
 public final class CombatBackpackClientState {
 	private static final int FIRE_RESULT_TIMEOUT_TICKS = 40;
-	private static final int MAX_CHARGES = 10;
+	private static final int MAX_CHARGES =
+			com.tk.gun.item.ArmorUpgradeData.GUNNER_MAX_CHARGES;
 	private static final double PROJECTILE_OFFSET_X = -3.0D / 16.0D;
 	private static final double PROJECTILE_OFFSET_Y = 13.0D / 16.0D;
 	private static final double PROJECTILE_OFFSET_Z = 8.0D / 16.0D;
@@ -51,8 +52,11 @@ public final class CombatBackpackClientState {
 		boolean missileAnimationInitialized;
 		int missileAnimationStartedAt;
 		int openSoundAt = -1;
+		int openMechAt = -1;
 		int closeSoundAt = -1;
+		int closeMechAt = -1;
 		long bannerCastUntil;
+		long recoilStartedNs = -1L;
 	}
 
 	private static final Map<Integer, Entry> ENTRIES = new HashMap<>();
@@ -63,9 +67,12 @@ public final class CombatBackpackClientState {
 		if (player == null) {
 			return;
 		}
+		ItemStack backpack = BackpackPlatform.stack(player);
+		if (!BackpackUpgradeData.canUseLauncher(backpack)) {
+			return;
+		}
 		BackpackUpgradeData.LauncherType launcherType =
-				BackpackUpgradeData.launcherType(
-						BackpackPlatform.stack(player));
+				BackpackUpgradeData.launcherType(backpack);
 		if (launcherType == BackpackUpgradeData.LauncherType.NONE
 				|| launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
 			return;
@@ -150,19 +157,35 @@ public final class CombatBackpackClientState {
 					|| state.launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER;
 			if (suppressMechanismSounds) {
 				state.openSoundAt = -1;
+				state.openMechAt = -1;
 				state.closeSoundAt = -1;
+				state.closeMechAt = -1;
 			}
 			if (pair.getKey() == localPlayerId()
 					&& !suppressMechanismSounds
 					&& state.openSoundAt >= 0 && ticks >= state.openSoundAt) {
 				state.openSoundAt = -1;
-				playBackpackSound("open");
+				playBackpackOpenStart();
+				state.openMechAt = ticks + 2;
+			}
+			if (pair.getKey() == localPlayerId()
+					&& !suppressMechanismSounds
+					&& state.openMechAt >= 0 && ticks >= state.openMechAt) {
+				state.openMechAt = -1;
+				playBackpackOpenFollowup();
 			}
 			if (pair.getKey() == localPlayerId()
 					&& !suppressMechanismSounds
 					&& state.closeSoundAt >= 0 && ticks >= state.closeSoundAt) {
 				state.closeSoundAt = -1;
-				playBackpackSound("close");
+				playBackpackCloseStart();
+				state.closeMechAt = ticks + 2;
+			}
+			if (pair.getKey() == localPlayerId()
+					&& !suppressMechanismSounds
+					&& state.closeMechAt >= 0 && ticks >= state.closeMechAt) {
+				state.closeMechAt = -1;
+				playBackpackCloseFollowup();
 			}
 		}
 		ClientPlayerEntity player = client.player;
@@ -170,13 +193,13 @@ public final class CombatBackpackClientState {
 			return;
 		}
 		Entry entry = ENTRIES.computeIfAbsent(player.getId(), ignored -> new Entry());
-		if (BackpackPlatform.stack(player).isEmpty()) {
+		ItemStack backpack = BackpackPlatform.stack(player);
+		if (backpack.isEmpty() || !BackpackUpgradeData.canUseLauncher(backpack)) {
 			reset(player.getId());
 			return;
 		}
 		BackpackUpgradeData.LauncherType equippedLauncher =
-				BackpackUpgradeData.launcherType(
-						BackpackPlatform.stack(player));
+				BackpackUpgradeData.launcherType(backpack);
 		boolean summonPreviewActive =
 				equippedLauncher == BackpackUpgradeData.LauncherType.SUMMON_ANTENNA
 				&& (entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_READY
@@ -187,7 +210,9 @@ public final class CombatBackpackClientState {
 						|| summonPreviewActive
 						|| ticks < entry.bannerCastUntil)) {
 			sendView(player);
-			nextViewSyncAt = ticks + 2;
+			boolean autoLocked = equippedLauncher == BackpackUpgradeData.LauncherType.AUTO
+					&& entry.targetEntityId >= 0;
+			nextViewSyncAt = ticks + (autoLocked ? 1 : 2);
 		}
 		if (entry.firingRequested
 				&& ticks - entry.firingRequestedAt >= FIRE_RESULT_TIMEOUT_TICKS) {
@@ -197,7 +222,29 @@ public final class CombatBackpackClientState {
 	}
 
 	private static void sendAction(ClientPlayerEntity player) {
-		Vec3d front = projectileSpawnPosition(player);
+		BackpackUpgradeData.LauncherType launcherType =
+				BackpackUpgradeData.launcherType(BackpackPlatform.stack(player));
+		double fx;
+		double fy;
+		double fz;
+		if (launcherType == BackpackUpgradeData.LauncherType.AUTO) {
+			Vec3d liveMuzzle = CombatBackpackGeoRenderer.liveAutoMuzzlePosition(player.getId());
+			if (liveMuzzle != null) {
+				fx = liveMuzzle.x;
+				fy = liveMuzzle.y;
+				fz = liveMuzzle.z;
+			} else {
+				// First-person: let the server use its live aimed shoulder fallback.
+				fx = Double.NaN;
+				fy = Double.NaN;
+				fz = Double.NaN;
+			}
+		} else {
+			Vec3d front = projectileSpawnPosition(player);
+			fx = front.x;
+			fy = front.y;
+			fz = front.z;
+		}
 		MinecraftClient client = MinecraftClient.getInstance();
 		Camera camera = client.gameRenderer.getCamera();
 		Vec3d cameraPos = camera.getPos();
@@ -209,7 +256,7 @@ public final class CombatBackpackClientState {
 		double halfHorizontalTan = halfVerticalTan
 				* framebufferWidth / (double) framebufferHeight;
 		ClientPlayNetworking.send(new com.tk.gun.net.CombatBackpackFirePayload(
-				front.x, front.y, front.z,
+				fx, fy, fz,
 				cameraPos.x, cameraPos.y, cameraPos.z,
 				camera.getYaw(), camera.getPitch(),
 				halfHorizontalTan, halfVerticalTan));
@@ -255,9 +302,23 @@ public final class CombatBackpackClientState {
 		MinecraftClient client = MinecraftClient.getInstance();
 		Camera camera = client.gameRenderer.getCamera();
 		Vec3d cameraPos = camera.getPos();
+		double verticalFov = Math.toRadians(
+				Math.max(1.0D, Math.min(170.0D, GunCamera.renderedFovDegrees())));
+		double halfVerticalTan = Math.tan(verticalFov * 0.5D);
+		int framebufferWidth = Math.max(1, client.getWindow().getFramebufferWidth());
+		int framebufferHeight = Math.max(1, client.getWindow().getFramebufferHeight());
+		double halfHorizontalTan = halfVerticalTan
+				* framebufferWidth / (double) framebufferHeight;
+		Vec3d muzzleOffset = CombatBackpackGeoRenderer.liveAutoMuzzleOffset(player.getId());
+		boolean hasMuzzle = muzzleOffset != null;
 		ClientPlayNetworking.send(new com.tk.gun.net.CombatBackpackViewPayload(
 				cameraPos.x, cameraPos.y, cameraPos.z,
-				camera.getYaw(), camera.getPitch()));
+				camera.getYaw(), camera.getPitch(),
+				halfHorizontalTan, halfVerticalTan,
+				hasMuzzle,
+				hasMuzzle ? muzzleOffset.x : 0.0D,
+				hasMuzzle ? muzzleOffset.y : 0.0D,
+				hasMuzzle ? muzzleOffset.z : 0.0D));
 	}
 
 	public static void applyStatus(int ownerEntityId, int targetEntityId, int phase,
@@ -273,10 +334,11 @@ public final class CombatBackpackClientState {
 		}
 		Entry entry = ENTRIES.computeIfAbsent(ownerEntityId, ignored -> new Entry());
 		int previousPhase = entry.phase;
+		int previousCharges = entry.charges;
 		BackpackUpgradeData.LauncherType previousType = entry.launcherType;
 		entry.targetEntityId = Math.max(-1, targetEntityId);
 		entry.phase = Math.max(CombatBackpackStatusPayload.PHASE_READY,
-				Math.min(CombatBackpackStatusPayload.PHASE_BANNER_CD,
+				Math.min(CombatBackpackStatusPayload.PHASE_HOVERING,
 						phase));
 		entry.missilePhase = Math.max(CombatBackpackStatusPayload.MISSILE_NONE,
 				Math.min(CombatBackpackStatusPayload.MISSILE_CD, missilePhase));
@@ -311,6 +373,11 @@ public final class CombatBackpackClientState {
 			entry.turretActivationAt = -1;
 			entry.turretCdLatched = false;
 			entry.turretCdStartedAt = -1;
+			entry.aimLatched = false;
+			entry.animationInitialized = false;
+			entry.missileAnimationInitialized = false;
+			entry.missileTargetIds = new int[0];
+			entry.recoilStartedNs = -1L;
 		}
 		if (turretActivatedNow) {
 			entry.turretActivationAt = ticks;
@@ -343,13 +410,21 @@ public final class CombatBackpackClientState {
 				entry.turretCdStartedAt = ticks;
 			}
 		}
-		entry.charges = Math.max(0, Math.min(MAX_CHARGES, charges));
+		int clampedCharges = Math.max(0, Math.min(MAX_CHARGES, charges));
+		if (entry.launcherType == BackpackUpgradeData.LauncherType.AUTO
+				&& previousType == BackpackUpgradeData.LauncherType.AUTO
+				&& clampedCharges < previousCharges) {
+			entry.recoilStartedNs = System.nanoTime();
+		}
+		entry.charges = clampedCharges;
 		entry.remainingTicks = Math.max(0, remainingTicks);
-		if (entry.phase == CombatBackpackStatusPayload.PHASE_MARKED) {
-			entry.aimLatched = true;
-		} else if (entry.phase == CombatBackpackStatusPayload.PHASE_COOLDOWN
+		if (entry.phase == CombatBackpackStatusPayload.PHASE_COOLDOWN
 				|| entry.phase == CombatBackpackStatusPayload.PHASE_SUMMON_DORMANT) {
 			entry.aimLatched = false;
+		} else if (entry.phase == CombatBackpackStatusPayload.PHASE_MARKED
+				|| entry.phase == CombatBackpackStatusPayload.PHASE_AUTO_ACTIVE
+				|| entry.phase == CombatBackpackStatusPayload.PHASE_AUTO_PAUSED) {
+			entry.aimLatched = true;
 		}
 		JumpBackpackClientState.applyStatus(ownerEntityId, entry.phase,
 				entry.remainingTicks);
@@ -434,10 +509,15 @@ public final class CombatBackpackClientState {
 		CombatBackpackAnimation.Phase previous = entry.animationPhase;
 		entry.animationPhase = next;
 		// Start newly-loaded jump backpacks cleanly at the held last frame of CD
-		// (retracted), and only animate retraction when closing from active flight.
+		// (retracted), and also settle directly to the end frame while a GUI
+		// screen (e.g. equipment modification table) is open to prevent repeated
+		// deployment replays during protocol switches.
+		MinecraftClient client = MinecraftClient.getInstance();
+		boolean inScreen = client != null && client.currentScreen != null;
 		if (!wasInitialized
-				&& entry.launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER
-				&& next == CombatBackpackAnimation.Phase.CD) {
+				&& ((entry.launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER
+						&& next == CombatBackpackAnimation.Phase.CD)
+					|| inScreen)) {
 			entry.animationStartedAt = ticks - 100;
 		} else {
 			entry.animationStartedAt = ticks;
@@ -448,14 +528,18 @@ public final class CombatBackpackClientState {
 					previous, next, playerId);
 		}
 		entry.openSoundAt = -1;
+		entry.openMechAt = -1;
 		entry.closeSoundAt = -1;
-		if (entry.launcherType == BackpackUpgradeData.LauncherType.BATTLE_BANNER
+		entry.closeMechAt = -1;
+		if (inScreen
+				|| entry.launcherType == BackpackUpgradeData.LauncherType.BATTLE_BANNER
 				|| entry.launcherType == BackpackUpgradeData.LauncherType.JUMP_THRUSTER
 				|| playerId != localPlayerId()) {
 			return;
 		}
 		if (next == CombatBackpackAnimation.Phase.READY) {
-			playBackpackSound("open");
+			playBackpackOpenStart();
+			entry.openMechAt = ticks + 2;
 			entry.closeSoundAt = ticks + 6;
 		} else if (next == CombatBackpackAnimation.Phase.CD) {
 			entry.openSoundAt = ticks + 1;
@@ -485,14 +569,39 @@ public final class CombatBackpackClientState {
 		return client.player == null ? -1 : client.player.getId();
 	}
 
-	private static void playBackpackSound(String name) {
+	private static void playBackpackOpenStart() {
+		// Mechanical latch release + subtle shulker-box base undertone.
+		playLocalSound(TkGun.SND_HELMET_MECH5, 1.08F, 0.55F);
+		playLocalSound(TkGun.id("backpack_open"), 1.05F,
+				TkGun.BACKPACK_SOUND_VOLUME * 0.36F);
+	}
+
+	private static void playBackpackOpenFollowup() {
+		// Servo slide + light pneumatic hiss (aligned with helmet/station style).
+		playLocalSound(TkGun.SND_HELMET_MECH2, 1.12F, 0.42F);
+		playLocalSound(TkGun.SND_HELMET_STEAM_HISS, 1.25F, 0.20F);
+	}
+
+	private static void playBackpackCloseStart() {
+		// Armor-station mechanical bolt retraction + subtle shulker-box close undertone.
+		playLocalSound(TkGun.SND_ARMOR_DRESSING_BOLT, 1.15F, 0.48F);
+		playLocalSound(TkGun.id("backpack_close"), 1.02F,
+				TkGun.BACKPACK_SOUND_VOLUME * 0.36F);
+	}
+
+	private static void playBackpackCloseFollowup() {
+		// Crisp mechanical lock-in click.
+		playLocalSound(TkGun.SND_HELMET_MECH3, 0.95F, 0.52F);
+	}
+
+	private static void playLocalSound(net.minecraft.util.Identifier soundId,
+			float pitch, float volume) {
 		MinecraftClient client = MinecraftClient.getInstance();
 		if (client.getSoundManager() == null) {
 			return;
 		}
-		SoundEvent sound = SoundEvent.of(TkGun.id("backpack_" + name));
 		client.getSoundManager().play(PositionedSoundInstance.master(
-				sound, 1.0F, TkGun.BACKPACK_SOUND_VOLUME));
+				SoundEvent.of(soundId), pitch, volume));
 	}
 
 	public static CombatBackpackAnimation.Phase phase(int playerId) {
@@ -628,6 +737,27 @@ public final class CombatBackpackClientState {
 		return entry == null ? 0 : entry.charges;
 	}
 
+	/**
+	 * Normalized axial recoil impulse in {@code [0, 1]} for the shoulder auto
+	 * turret, triggered for all nearby viewers when ammo charge decrements.
+	 */
+	public static float autoTurretRecoilFactor(int playerId) {
+		Entry entry = ENTRIES.get(playerId);
+		if (entry == null || entry.recoilStartedNs < 0L) {
+			return 0.0F;
+		}
+		double elapsedSec = (System.nanoTime() - entry.recoilStartedNs) / 1.0E9D;
+		if (elapsedSec < 0.0D || elapsedSec >= 0.24D) {
+			return 0.0F;
+		}
+		if (elapsedSec < 0.035D) {
+			return (float) Math.sin((elapsedSec / 0.035D) * (Math.PI * 0.5D));
+		}
+		double u = (elapsedSec - 0.035D) / 0.205D;
+		double inv = 1.0D - u;
+		return (float) (inv * inv);
+	}
+
 	public static int missileLockedCount(int playerId) {
 		Entry entry = ENTRIES.get(playerId);
 		return entry == null || entry.missileTargetIds == null
@@ -644,6 +774,7 @@ public final class CombatBackpackClientState {
 			return switch (entry.phase) {
 				case CombatBackpackStatusPayload.PHASE_READY_TO_FLY,
 						CombatBackpackStatusPayload.PHASE_FLYING,
+						CombatBackpackStatusPayload.PHASE_HOVERING,
 						CombatBackpackStatusPayload.PHASE_FALLING ->
 						CombatBackpackAnimation.Phase.FLYING;
 				case CombatBackpackStatusPayload.PHASE_CLOSE,

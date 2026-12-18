@@ -42,14 +42,20 @@ public final class BackpackPlatform {
 			ConcurrentHashMap.newKeySet();
 	private static final Map<UUID, PlatformState> LAST_SENT_STATES =
 			new HashMap<>();
+	private static final Map<UUID, RenderCache> RENDER_CACHE =
+			new HashMap<>();
 
 	private record PlatformState(boolean unlocked, boolean visible) {
+	}
+
+	private record RenderCache(ItemStack stack, long tick) {
 	}
 
 	public static ItemStack stack(LivingEntity entity) {
 		ItemStack suit = suit(entity);
 		return suit.isEmpty()
 				|| !MechanicianUndersuitItem.isWearingFullSet(entity)
+				|| !SuitProfessionRegistry.supportsBackpack(suit)
 				? ItemStack.EMPTY : suit;
 	}
 
@@ -79,8 +85,27 @@ public final class BackpackPlatform {
 	 * Model-only stack. Returning empty here must never disable backpack logic.
 	 */
 	public static ItemStack renderStack(LivingEntity entity) {
+		long tick = entity == null || entity.getWorld() == null
+				? 0L : entity.getWorld().getTime();
+		if (tick > 0L && tick % 200L == 0L) {
+			RENDER_CACHE.values().removeIf(
+					entry -> entry.tick() < tick - 200L);
+		}
+		RenderCache cached = entity == null ? null
+				: RENDER_CACHE.get(entity.getUuid());
+		if (cached != null && cached.tick() == tick) {
+			return cached.stack();
+		}
 		ItemStack backpack = stack(entity);
-		if (backpack.isEmpty() || !isVisible(backpack)) {
+		SuitProfession profession = backpack.isEmpty()
+				? null : SuitProfessionRegistry.resolve(backpack);
+		if (backpack.isEmpty() || !isVisible(backpack)
+				|| profession == null
+				|| profession.resolveBackpackVisual(backpack) == null) {
+			if (entity != null) {
+				RENDER_CACHE.put(entity.getUuid(),
+						new RenderCache(ItemStack.EMPTY, tick));
+			}
 			return ItemStack.EMPTY;
 		}
 		ItemStack render = new ItemStack(
@@ -88,11 +113,19 @@ public final class BackpackPlatform {
 		NbtCompound data = backpack.getOrDefault(
 				DataComponentTypes.CUSTOM_DATA, NbtComponent.DEFAULT)
 				.copyNbt();
-		if (!data.getKeys().isEmpty()) {
-			NbtComponent.set(DataComponentTypes.CUSTOM_DATA, render,
-					custom -> custom.copyFrom(data));
+		data.putString(SuitProfessionRegistry.PROFESSION_DATA_KEY,
+				profession.id().toString());
+		NbtComponent.set(DataComponentTypes.CUSTOM_DATA, render,
+				custom -> custom.copyFrom(data));
+		if (entity != null) {
+			RENDER_CACHE.put(entity.getUuid(),
+					new RenderCache(render, tick));
 		}
 		return render;
+	}
+
+	public static void clearRenderCache() {
+		RENDER_CACHE.clear();
 	}
 
 	public static boolean setVisible(LivingEntity entity, boolean visible) {
@@ -265,7 +298,7 @@ public final class BackpackPlatform {
 	public static boolean migrateLegacyVirtualBackpack(
 			ServerPlayerEntity player) {
 		ItemStack suit = suit(player);
-		if (suit.isEmpty()) {
+		if (suit.isEmpty() || !SuitProfessionRegistry.supportsBackpack(suit)) {
 			return false;
 		}
 		NbtCompound suitData = suit.getOrDefault(
@@ -318,6 +351,7 @@ public final class BackpackPlatform {
 			ArmorEquipmentTransaction.end(player);
 		}
 		player.getInventory().markDirty();
+		RENDER_CACHE.remove(player.getUuid());
 		markStateDirty(player);
 	}
 

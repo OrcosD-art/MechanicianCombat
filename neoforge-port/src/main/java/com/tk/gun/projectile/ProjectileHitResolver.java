@@ -31,12 +31,21 @@ public final class ProjectileHitResolver {
 	}
 
 	private record Candidate(Entity entity, Vec3d point, double distance,
-			Vec3d center) {
+			Vec3d losTarget) {
 	}
 
 	public static Hit resolve(ServerWorld world, Entity source,
 			Vec3d start, Vec3d direction, double range, double radius) {
 		Vec3d end = start.add(direction.normalize().multiply(range));
+		Box search = Box.from(start).stretch(end.subtract(start))
+				.expand(radius + TARGET_MOTION_SEARCH_MARGIN);
+		List<Entity> candidates = world.getOtherEntities(source, search,
+				candidate -> validTarget(source, candidate));
+		return resolve(world, source, start, end, radius, candidates);
+	}
+
+	public static Hit resolve(ServerWorld world, Entity source,
+			Vec3d start, Vec3d end, double radius) {
 		Box search = Box.from(start).stretch(end.subtract(start))
 				.expand(radius + TARGET_MOTION_SEARCH_MARGIN);
 		List<Entity> candidates = world.getOtherEntities(source, search,
@@ -58,7 +67,7 @@ public final class ProjectileHitResolver {
 			if (candidate.distance() > blockDistance) {
 				break;
 			}
-			if (!hasLineOfSight(world, source, start, candidate.center())) {
+			if (!hasLineOfSight(world, source, start, candidate.losTarget())) {
 				continue;
 			}
 			return new Hit(new EntityHitResult(candidate.entity(),
@@ -103,32 +112,49 @@ public final class ProjectileHitResolver {
 			return List.of();
 		}
 		Vec3d direction = delta.multiply(1.0D / length);
+		double radiusSq = radius * radius;
 		List<Candidate> result = new ArrayList<>();
 		for (Entity candidate : candidates) {
 			if (!validTarget(source, candidate)) {
 				continue;
 			}
 			Box bounds = predictedBounds(candidate);
-			Vec3d center = bounds.getCenter();
-			double along = center.subtract(start).dotProduct(direction);
-			if (along < 0.0D) {
+			if (bounds.contains(start)) {
+				result.add(new Candidate(candidate, start, 0.0D, start));
 				continue;
 			}
 			java.util.Optional<Vec3d> direct = bounds.raycast(start, end);
-			double clampedAlong = Math.min(length, along);
+			if (direct.isPresent()) {
+				Vec3d point = direct.get();
+				result.add(new Candidate(candidate, point,
+						start.distanceTo(point), point));
+				continue;
+			}
+			if (radius <= 0.0D) {
+				continue;
+			}
+			Vec3d center = bounds.getCenter();
+			double along = center.subtract(start).dotProduct(direction);
+			if (along < -radius || along > length + radius) {
+				continue;
+			}
+			double clampedAlong = Math.max(0.0D, Math.min(length, along));
 			Vec3d closest = start.add(direction.multiply(clampedAlong));
 			double dx = Math.max(Math.max(bounds.minX - closest.x, 0.0D),
 					closest.x - bounds.maxX);
+			double dy = Math.max(Math.max(bounds.minY - closest.y, 0.0D),
+					closest.y - bounds.maxY);
 			double dz = Math.max(Math.max(bounds.minZ - closest.z, 0.0D),
 					closest.z - bounds.maxZ);
-			if (direct.isEmpty()
-					&& Math.sqrt(dx * dx + dz * dz) > radius) {
+			if (dx * dx + dy * dy + dz * dz > radiusSq) {
 				continue;
 			}
-			Vec3d point = direct.orElse(center);
-			double distance = direct.isPresent()
-					? start.distanceTo(point) : clampedAlong;
-			result.add(new Candidate(candidate, point, distance, center));
+			Vec3d clampedPoint = new Vec3d(
+					Math.max(bounds.minX, Math.min(bounds.maxX, closest.x)),
+					Math.max(bounds.minY, Math.min(bounds.maxY, closest.y)),
+					Math.max(bounds.minZ, Math.min(bounds.maxZ, closest.z)));
+			result.add(new Candidate(candidate, clampedPoint, clampedAlong,
+					clampedPoint));
 		}
 		result.sort(Comparator.comparingDouble(Candidate::distance));
 		return result;
@@ -147,7 +173,9 @@ public final class ProjectileHitResolver {
 	private static boolean validTarget(Entity source, Entity candidate) {
 		return candidate != source && candidate.isAlive()
 				&& !candidate.isSpectator() && candidate.canHit()
-				&& CombatTargeting.isTargetable(candidate);
+				&& candidate.isAttackable()
+				&& CombatTargeting.isTargetable(candidate)
+				&& !CombatTargeting.isFriendlyTo(candidate, source);
 	}
 
 	private ProjectileHitResolver() {

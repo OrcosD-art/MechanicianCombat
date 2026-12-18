@@ -16,10 +16,14 @@ public abstract class ClientPlayerSprintStartMixin {
 	private void mechaniciancombat$blockArmedSprintStart(
 			CallbackInfoReturnable<Boolean> cir) {
 		ClientPlayerEntity player = (ClientPlayerEntity) (Object) this;
-		if ((TkGun.holdingGun(player)
-				&& (!TkGun.isMeleeWeapon(player)
-						|| TkGun.isBasicCombatWeapon(player))
-				&& !GunClientState.dashing(player.getId()))
+		boolean modSprintOwned = !player.getAbilities().flying
+				&& !player.isSpectator()
+				&& ((TkGun.holdingGun(player)
+						&& (!TkGun.isMeleeWeapon(player)
+								|| TkGun.isBasicCombatWeapon(player)))
+				|| com.tk.gun.item.MechanicianUndersuitItem
+						.canUseArmorDodge(player));
+		if ((modSprintOwned && !GunClientState.dashing(player.getId()))
 				|| SoulAnchorSkillClientState.nonGunAnchorActive(
 						player.getId())) {
 			cir.setReturnValue(false);

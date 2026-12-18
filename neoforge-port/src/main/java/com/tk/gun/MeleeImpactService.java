@@ -128,6 +128,16 @@ public final class MeleeImpactService {
 				new CameraShakePayload(ticks, critical, intensityScale));
 	}
 
+	public static void sendVerticalSlamFeedback(ServerPlayerEntity player,
+			int ticks, float intensityScale, int hitstopTicks) {
+		if (player == null || (ticks <= 0 && hitstopTicks <= 0)) {
+			return;
+		}
+		ServerPlayNetworking.send(player,
+				new CameraShakePayload(Math.max(0, ticks), true,
+						intensityScale, true, Math.max(0, hitstopTicks)));
+	}
+
 	public static void sendGunShotShake(ServerPlayerEntity player) {
 		sendCameraShake(player, RANGED_IMPACT_TICKS, false,
 				GUN_SHOT_SHAKE_SCALE);

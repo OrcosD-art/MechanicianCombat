@@ -234,6 +234,42 @@ function clone(value) {
     return JSON.parse(JSON.stringify(value));
 }
 
+function convertFallbackVector(vector, channelName) {
+    const converted = vector.slice(0, 3).map(value => Number(value || 0));
+    if (channelName === "rotation") {
+        converted[0] = -converted[0];
+        converted[1] = -converted[1];
+    } else if (channelName === "position") {
+        converted[0] = -converted[0];
+    }
+    return converted;
+}
+
+function convertFallbackChannel(channel, channelName) {
+    for (const key of Object.keys(channel || {})) {
+        const value = channel[key];
+        if (key === "vector" && Array.isArray(value)) {
+            channel[key] = convertFallbackVector(value, channelName);
+        } else if (value && Array.isArray(value.vector)) {
+            value.vector = convertFallbackVector(
+                value.vector, channelName);
+        } else if (value && Array.isArray(value.pre)
+                && Array.isArray(value.post)) {
+            value.pre = convertFallbackVector(value.pre, channelName);
+            value.post = convertFallbackVector(value.post, channelName);
+        }
+    }
+}
+
+function convertFallbackAxes(document) {
+    for (const animation of Object.values(document.animations || {})) {
+        for (const bone of Object.values(animation.bones || {})) {
+            convertFallbackChannel(bone.rotation, "rotation");
+            convertFallbackChannel(bone.position, "position");
+        }
+    }
+}
+
 function bakeSteps(document, model) {
     const steps = sourceSteps(model);
     let added = 0;
@@ -312,6 +348,12 @@ animationDocument.format_version = "1.8.0";
 const restoredKeys = restoreAuthoredKeys(
     animationDocument, job.modelJson);
 const stepKeys = bakeSteps(animationDocument, job.modelJson);
+if (String(geckoStatus).startsWith("unavailable")) {
+    // compileBedrockAnimation emits Blockbench coordinates. The runtime rig
+    // uses X-mirrored geometry, whose rotations convert as (-X, -Y, Z) and
+    // positions as (-X, Y, Z).
+    convertFallbackAxes(animationDocument);
+}
 const timelines = sourceTimelines(job.modelJson);
 for (const [name, events] of Object.entries(timelines)) {
     if (animationDocument.animations[name]) {

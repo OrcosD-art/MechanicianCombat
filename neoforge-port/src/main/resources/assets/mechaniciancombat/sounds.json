@@ -415,6 +415,30 @@
                                             }
                                         ]
                          },
+    "thruster_activated":  {
+                               "sounds":  [
+                                              {
+                                                  "name":  "mechaniciancombat:thruster_activated",
+                                                  "stream":  false
+                                              }
+                                          ]
+                           },
+    "thruster_loop":  {
+                          "sounds":  [
+                                         {
+                                             "name":  "mechaniciancombat:thruster_loop",
+                                             "stream":  false
+                                         }
+                                     ]
+                      },
+    "thruster_over":  {
+                          "sounds":  [
+                                         {
+                                             "name":  "mechaniciancombat:thruster_over",
+                                             "stream":  false
+                                         }
+                                     ]
+                      },
     "golem_swing":  {
                         "sounds":  [
                                        {

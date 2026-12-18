@@ -4,6 +4,7 @@ import com.tk.gun.TkGun;
 import com.tk.gun.api.FortressDestroyerGun;
 import com.tk.gun.client.TkGunClient;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.render.OverlayTexture;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
@@ -82,6 +83,8 @@ public class BowgunGunLayer extends GeoRenderLayer<BowgunRig> {
 		// 气流平面（`airflow1/2/3`，用第 2 张贴图）交给 BowgunAirflowLayer 单独画 ——
 		// 拿枪贴图硬画它的话 UV 越界，会糊出一块乱七八糟的东西。
 		if (BowgunRigRenderer.BODY_BONES.contains(bone.getName()) || bone.getCubes().isEmpty()
+				|| BowgunRigRenderer.isRemovedDashBone(bone.getName())
+				|| hasCollapsedScale(bone)
 				|| BowgunAirflowLayer.isAirflowBone(bone.getName())
 				|| BowgunEffectSkillLayer.isSkillEffectBone(bone.getName())
 				|| KineticSwordEnergyEffect.isEnergyBone(bone.getName())
@@ -121,9 +124,20 @@ public class BowgunGunLayer extends GeoRenderLayer<BowgunRig> {
 			poseStack.push();
 			this.renderer.renderCube(poseStack,
 					shellCasing ? remapFortressShellUvs(cube) : cube,
-					gunBuffer, light, packedOverlay, 0xFFFFFFFF);
+					gunBuffer, light, OverlayTexture.DEFAULT_UV, 0xFFFFFFFF);
 			poseStack.pop();
 		}
+	}
+
+	private static boolean hasCollapsedScale(GeoBone bone) {
+		for (GeoBone cur = bone; cur != null; cur = cur.getParent()) {
+			if (Math.abs(cur.getScaleX()) < 0.02F
+					|| Math.abs(cur.getScaleY()) < 0.02F
+					|| Math.abs(cur.getScaleZ()) < 0.02F) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

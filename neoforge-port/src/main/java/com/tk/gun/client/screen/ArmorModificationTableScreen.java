@@ -109,8 +109,8 @@ public final class ArmorModificationTableScreen
 		if (client != null && client.player != null
 				&& com.tk.gun.client.ArmorDressingClientState
 						.mounted(client.player.getId())) {
-			if (client.options.inventoryKey.matchesKey(
-					keyCode, scanCode)) {
+			if (com.tk.gun.client.TkGunClient.matchesInventoryKey(
+					client, keyCode, scanCode)) {
 				com.tk.gun.client.TkGunClient
 						.suppressMountedStationUiKey(0);
 				close();

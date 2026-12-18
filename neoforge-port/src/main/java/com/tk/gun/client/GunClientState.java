@@ -110,6 +110,9 @@ public final class GunClientState {
 		public int dashUntil;
 		/** Full-suit armor acceleration remains active until explicitly interrupted. */
 		public boolean armorDodgeActive;
+		/** Local grace window suppressing stale in-flight packets right after cancel. */
+		public int localArmorDodgeCancelUntil;
+		public int localMeleeDodgeCancelUntil;
 		/** Server-authoritative native roll cooldown, mirrored onto the client tick clock. */
 		public int nativeRollReadyAt;
 		/** 滑铲结束后客户端本地屏蔽 Alt 的截止 tick（与服务器 1 秒锁对齐）。 */
@@ -130,6 +133,8 @@ public final class GunClientState {
 			focus = false;
 			dashing = false;
 			armorDodgeActive = false;
+			localArmorDodgeCancelUntil = 0;
+			localMeleeDodgeCancelUntil = 0;
 			kineticSwordBoost = false;
 			kineticSwordDraft = false;
 			kineticSwordAccelerationAttack = false;
@@ -212,6 +217,10 @@ public final class GunClientState {
 			// state & shotSeq; renew the local window without replaying clips.
 			e.total = Math.max(e.total, payload.ticks());
 			e.elapsed = 0;
+		} else if (newState == TkGun.State.SKILL_JUMP && payload.ticks() > 0) {
+			// Server extends SKILL_JUMP duration when melee thruster ignites/stops
+			// without changing shotSeq; renew local window to prevent 30-tick expiry.
+			e.total = Math.max(e.total, e.elapsed + payload.ticks());
 		}
 		e.heat = payload.heat();
 		e.hipMagazineCapacity = Math.max(1, payload.hipMagazineCapacity());
@@ -239,8 +248,17 @@ public final class GunClientState {
 			e.nextDodgeSlide = false;
 		}
 		boolean enteredRoll = newState == TkGun.State.ROLL && previousState != TkGun.State.ROLL;
-		e.dashing = payload.dashing();
-		e.kineticSwordBoost = payload.kineticSwordBoost();
+		if (!payload.armorDodgeActive()) {
+			e.localArmorDodgeCancelUntil = 0;
+		}
+		if (!payload.kineticSwordBoost()) {
+			e.localMeleeDodgeCancelUntil = 0;
+		}
+		boolean cancelGrace = ticks < e.localArmorDodgeCancelUntil
+				|| ticks < e.localMeleeDodgeCancelUntil;
+		e.dashing = !cancelGrace && payload.dashing();
+		e.kineticSwordBoost = payload.kineticSwordBoost()
+				&& ticks >= e.localMeleeDodgeCancelUntil;
 		e.kineticSwordDraft = payload.kineticSwordDraft();
 		e.kineticSwordAccelerationAttack =
 				payload.kineticSwordAccelerationAttack();
@@ -254,7 +272,8 @@ public final class GunClientState {
 		e.thunderHammerExAttack = payload.thunderHammerExAttack();
 		e.thunderHammerExReturning = payload.thunderHammerExReturning();
 		e.thunderHammerExStage = Math.max(0,
-				Math.min(4, payload.thunderHammerExStage()));
+				Math.min(TkGun.THUNDER_HAMMER_EX_STAGE_FALL_SLAM,
+						payload.thunderHammerExStage()));
 		e.heavyGunActive = payload.heavyGunActive();
 		if (newShotFrame && newState == TkGun.State.MELEE
 				&& !payload.meleeReturning()
@@ -263,8 +282,9 @@ public final class GunClientState {
 			spawnKineticSwordSpecialSpark(payload.playerId(),
 					e.kineticSwordSpecial);
 		}
-		if (newState == TkGun.State.MORTAR_READY
-				&& previousState != TkGun.State.MORTAR_READY) {
+		if ((newState == TkGun.State.MORTAR_READY
+				|| newState == TkGun.State.FOCUS_TO_MORTAR)
+				&& previousState != newState) {
 			spawnMortarReadySpark(payload.playerId());
 		}
 		if ((previousState == TkGun.State.SKILL_JUMP
@@ -282,8 +302,10 @@ public final class GunClientState {
 			e.kineticSwordLandingIdleUntil = 0;
 			e.kineticSwordLandingFromRunJump = false;
 		}
-		e.dashUntil = payload.dashTicks() > 0 ? ticks + payload.dashTicks() : 0;
-		e.armorDodgeActive = payload.armorDodgeActive();
+		e.dashUntil = !cancelGrace && payload.dashTicks() > 0
+				? ticks + payload.dashTicks() : 0;
+		e.armorDodgeActive = payload.armorDodgeActive()
+				&& ticks >= e.localArmorDodgeCancelUntil;
 		e.magAmmo = payload.magAmmo();
 		// 服务端每包都带权威剩余时间；允许快速蹲射结束时用 0 立即解锁。
 		e.aimLockUntil = ticks + payload.aimLockTicks();
@@ -550,7 +572,8 @@ public final class GunClientState {
 						e.elapsed = 0;
 					}
 				}
-				if (e.state == TkGun.State.MORTAR_READY && !e.active()) {
+				if ((e.state == TkGun.State.MORTAR_READY
+						|| e.state == TkGun.State.FOCUS_TO_MORTAR) && !e.active()) {
 					e.state = TkGun.State.MORTAR_HOLD;
 					e.total = TkGun.MORTAR_HOLD_TICKS;
 					e.elapsed = 0;
@@ -636,6 +659,10 @@ public final class GunClientState {
 		switch (e.state) {
 			case MORTAR_READY:
 				return "Mortar_ready";
+			case FOCUS_TO_MORTAR:
+				return "Focus_to_Mortar";
+			case MORTAR_TO_FOCUS:
+				return "Mortar_to_Focus";
 			case MORTAR_HOLD:
 				return "Mortar_hold";
 			case MORTAR_FIRE:
@@ -646,7 +673,7 @@ public final class GunClientState {
 				return skillJumpAnimation(entityId);
 			case FALL_ATTACK:
 				return e.fallAttackTailPose
-						? "fall_attack_2" : "fall_attack";
+						? "fall_attack" : "fall";
 			case FALL_ATTACK_RECOVERY:
 				return "fall_attack_over_to_idle";
 			case IDLE:
@@ -721,8 +748,8 @@ public final class GunClientState {
 	public static String skillJumpAnimation(int entityId) {
 		Entry entry = ENTRIES.get(entityId);
 		if (isMeleeJumpThrusterActive(entityId)) {
-			// Boosted jump thruster switches immediately into falling glide pose;
-			// normal jump thruster stays in ascending jump pose while climbing.
+			// Original Space-only jump thruster mode: boosted glide shows fall pose,
+			// vertical ascent stays in jump pose.
 			return entry.kineticSwordRunJump ? "fall" : "jump";
 		}
 		// During the first 2 ticks after SKILL_JUMP starts, the upward velocity
@@ -737,6 +764,13 @@ public final class GunClientState {
 			return "jump";
 		}
 		net.minecraft.entity.Entity entity = client.world.getEntityById(entityId);
+		if (entity instanceof net.minecraft.entity.player.PlayerEntity player
+				&& TkGun.holdingGun(player)
+				&& TkGun.definition(player).id().equals(TkGun.id("abyssal_ancient_cannon"))) {
+			// Silent Storm auto-chains into FALL_ATTACK at apex; avoid flashing a
+			// 1-2 tick "fall" frame around vy==0 before the server packet arrives.
+			return entity.getVelocity().y > -0.18D ? "jump" : "fall";
+		}
 		return entity != null && entity.getVelocity().y > 0.01D ? "jump" : "fall";
 	}
 
@@ -789,6 +823,8 @@ public final class GunClientState {
 			case AIM_ROLL -> 1.0D;
 			case SLIDE -> TkGun.SLIDE_TICKS / (double) Math.max(
 					TkGun.SLIDE_TICKS, e.total);
+			case FALL_ATTACK -> e.fallAttackTailPose
+					? TkGun.SKILL_FALL_LANDING_ANIM_SPEED : 1.0D;
 			default -> 1.0D;
 		};
 	}
@@ -820,6 +856,30 @@ public final class GunClientState {
 	public static boolean armorDodgeBoostActive(int entityId) {
 		Entry e = ENTRIES.get(entityId);
 		return e != null && e.armorDodgeActive;
+	}
+
+	/** Immediately ends local armor-dodge boost on toggle-off before server RTT. */
+	public static void clearLocalArmorDodge(int entityId) {
+		Entry e = ENTRIES.get(entityId);
+		if (e == null) {
+			return;
+		}
+		e.armorDodgeActive = false;
+		e.dashing = false;
+		e.dashUntil = 0;
+		e.localArmorDodgeCancelUntil = ticks + 4;
+	}
+
+	/** Immediately ends local melee-dodge boost on toggle-off before server RTT. */
+	public static void clearLocalMeleeDodge(int entityId) {
+		Entry e = ENTRIES.get(entityId);
+		if (e == null) {
+			return;
+		}
+		e.kineticSwordBoost = false;
+		e.dashing = false;
+		e.dashUntil = 0;
+		e.localMeleeDodgeCancelUntil = ticks + 4;
 	}
 
 	/** True while the same dodge key should toggle off a melee dodge reward. */

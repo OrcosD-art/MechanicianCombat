@@ -2,6 +2,7 @@ package com.tk.gun.client.rig;
 
 import com.tk.gun.TkGun;
 import net.minecraft.client.render.LightmapTextureManager;
+import net.minecraft.client.render.OverlayTexture;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
@@ -49,7 +50,7 @@ public final class KineticSwordRotateEffectLayer
 		for (GeoCube cube : bone.getCubes()) {
 			poseStack.push();
 			BowgunCloseCombatEffectLayer.renderUnshadedCube(
-					poseStack, rescaleUv(cube, texture), effect, packedOverlay);
+					poseStack, rescaleUv(cube, texture), effect, OverlayTexture.DEFAULT_UV);
 			poseStack.pop();
 		}
 	}

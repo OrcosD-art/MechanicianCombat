@@ -63,10 +63,12 @@ public final class CombatBackpackAccessoryRenderer implements AccessoryRenderer 
 			playerModel.body.rotate(matrices);
 			matrices.translate(0.0F, 12.0F / 16.0F, 0.0F);
 			matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(180.0F));
-			CombatBackpackGeoRenderer.get(
-					CombatBackpackGeoRenderer.usesBannerBackpack(renderStack))
-					.renderAttached(renderStack, reference.entity(), matrices,
-							consumers, light, tickDelta);
+			CombatBackpackGeoRenderer renderer =
+					CombatBackpackGeoRenderer.getForStack(renderStack);
+			if (renderer != null) {
+				renderer.renderAttached(renderStack, reference.entity(), matrices,
+						consumers, light, tickDelta);
+			}
 		} finally {
 			matrices.pop();
 		}

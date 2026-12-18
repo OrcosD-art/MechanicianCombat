@@ -1,6 +1,7 @@
 package com.tk.gun.client.rig;
 
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.render.OverlayTexture;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.TexturedRenderLayers;
 import net.minecraft.client.render.VertexConsumer;
@@ -161,7 +162,7 @@ public final class BowgunArmorLayer extends GeoRenderLayer<BowgunRig> {
 		for (GeoCube cube : sourceBone.getCubes()) {
 			GeoCube shaped = mirrorSource != null ? mirrorX(cube) : cube;
 			this.renderer.renderCube(poseStack, dilate(shaped, inflate), buffer,
-					packedLight, packedOverlay, color);
+					packedLight, OverlayTexture.DEFAULT_UV, color);
 		}
 	}
 

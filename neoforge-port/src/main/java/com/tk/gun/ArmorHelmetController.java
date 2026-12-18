@@ -301,6 +301,12 @@ public final class ArmorHelmetController {
 		LAST_SENT_STATES.remove(playerUuid);
 	}
 
+	public static void clearServerState() {
+		DIRTY_HELMETS.clear();
+		LAST_SENT_STATES.clear();
+		HELMET_SOUNDS.clear();
+	}
+
 	private static void broadcastTarget(ServerPlayerEntity target) {
 		broadcastTarget(target, state(target));
 	}

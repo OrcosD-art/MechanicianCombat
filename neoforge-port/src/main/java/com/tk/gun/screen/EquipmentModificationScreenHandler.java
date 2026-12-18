@@ -1,7 +1,9 @@
 package com.tk.gun.screen;
 
 import com.tk.gun.ArmorAbilities;
+import com.tk.gun.ArmorEquipmentTransaction;
 import com.tk.gun.TkGun;
+import com.tk.gun.TkGunServer;
 import com.tk.gun.block.ArmorDressingStationBlock;
 import com.tk.gun.block.ArmorDressingStationService;
 import com.tk.gun.item.ArmorPartItem;
@@ -10,6 +12,8 @@ import com.tk.gun.item.BackpackUpgradeData;
 import com.tk.gun.item.BackpackPlatform;
 import com.tk.gun.item.FortressCapsuleBindingData;
 import com.tk.gun.item.MechanicianUndersuitItem;
+import com.tk.gun.item.SuitProfession;
+import com.tk.gun.item.SuitProfessionRegistry;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.player.PlayerInventory;
@@ -19,6 +23,7 @@ import net.minecraft.resource.featuretoggle.FeatureSet;
 import net.minecraft.screen.ScreenHandler;
 import net.minecraft.screen.ScreenHandlerType;
 import net.minecraft.screen.slot.Slot;
+import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
@@ -32,15 +37,22 @@ import java.util.Arrays;
 public final class EquipmentModificationScreenHandler extends ScreenHandler {
 	public static final int ARMOR_SLOT_START = 0;
 	public static final int ARMOR_SLOT_COUNT = 3;
-	private static final int UNDERSUIT_DISPLAY_INDEX = ARMOR_SLOT_COUNT;
+	public static final int UNDERSUIT_SLOT_INDEX = ARMOR_SLOT_COUNT;
 	private static final int BACKPACK_DISPLAY_INDEX = ARMOR_SLOT_COUNT + 1;
 	public static final int PLAYER_SLOT_START =
 			ARMOR_SLOT_START + ARMOR_SLOT_COUNT + 2;
 	public static final int HOTBAR_SLOT_START = PLAYER_SLOT_START + 27;
-	private static final int INVENTORY_Y = 120;
+	private static final int PLAYER_INVENTORY_X = 8;
+	/** First 16x16 item cell inside the frame's y=115 border. */
+	private static final int INVENTORY_Y = 116;
 	private static final int HOTBAR_Y = 174;
-	private static final int[] ARMOR_SLOT_X = {98, 116, 134};
-	private static final int ARMOR_SLOT_Y = 80;
+	/**
+	 * Visible profession protocol slot showing and swapping the equipped
+	 * undersuit. The authored frame has an 18x18 gear socket at (151,79),
+	 * placing the 16x16 inner item cell at (152,80).
+	 */
+	public static final int UNDERSUIT_SLOT_X = 152;
+	public static final int UNDERSUIT_SLOT_Y = 80;
 
 	public static final ScreenHandlerType<EquipmentModificationScreenHandler> TYPE =
 			createVanillaType();
@@ -62,7 +74,7 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 		};
 		for (int index = 0; index < armorSlots.length; index++) {
 			addSlot(new Slot(armorInventory, index,
-					ARMOR_SLOT_X[index], ARMOR_SLOT_Y) {
+					-1016 - index * 18, -1000) {
 				@Override
 				public boolean canInsert(ItemStack stack) {
 					return false;
@@ -72,10 +84,15 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 				public boolean canTakeItems(PlayerEntity playerEntity) {
 					return false;
 				}
+
+				@Override
+				public boolean isEnabled() {
+					return false;
+				}
 			});
 		}
-		addSlot(new Slot(armorInventory, UNDERSUIT_DISPLAY_INDEX,
-				-1000, -1000) {
+		addSlot(new Slot(armorInventory, UNDERSUIT_SLOT_INDEX,
+				UNDERSUIT_SLOT_X, UNDERSUIT_SLOT_Y) {
 			@Override
 			public boolean canInsert(ItemStack stack) {
 				return false;
@@ -84,10 +101,15 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 			@Override
 			public boolean canTakeItems(PlayerEntity playerEntity) {
 				return false;
+			}
+
+			@Override
+			public int getMaxItemCount() {
+				return 1;
 			}
 		});
 		addSlot(new Slot(armorInventory, BACKPACK_DISPLAY_INDEX,
-				-1016, -1000) {
+				-1070, -1000) {
 			@Override
 			public boolean canInsert(ItemStack stack) {
 				return false;
@@ -95,6 +117,11 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 
 			@Override
 			public boolean canTakeItems(PlayerEntity playerEntity) {
+				return false;
+			}
+
+			@Override
+			public boolean isEnabled() {
 				return false;
 			}
 		});
@@ -102,13 +129,13 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 			for (int column = 0; column < 9; column++) {
 				addSlot(new Slot(playerInventory,
 						column + row * 9 + 9,
-						8 + column * 18,
+						PLAYER_INVENTORY_X + column * 18,
 						INVENTORY_Y + row * 18));
 			}
 		}
 		for (int column = 0; column < 9; column++) {
 			addSlot(new Slot(playerInventory, column,
-					8 + column * 18, HOTBAR_Y));
+					PLAYER_INVENTORY_X + column * 18, HOTBAR_Y));
 		}
 		if (owner instanceof ServerPlayerEntity player) {
 			TkGun.ensureWardenEnergyCore(player);
@@ -148,6 +175,142 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 						pos.getZ() + 0.5D) <= 64.0D;
 	}
 
+	public SuitProfession activeProfession() {
+		return SuitProfessionRegistry.resolve(
+				armorDisplayStack(UNDERSUIT_SLOT_INDEX));
+	}
+
+	@Override
+	public void onSlotClick(int slotIndex, int button,
+			SlotActionType actionType, PlayerEntity player) {
+		if (slotIndex >= 0 && slotIndex < PLAYER_SLOT_START) {
+			if (slotIndex == UNDERSUIT_SLOT_INDEX) {
+				handleUndersuitSlotClick(button, actionType, player);
+			} else if (player instanceof ServerPlayerEntity) {
+				syncState();
+			}
+			return;
+		}
+		super.onSlotClick(slotIndex, button, actionType, player);
+	}
+
+	private void handleUndersuitSlotClick(int button,
+			SlotActionType actionType, PlayerEntity player) {
+		if (!(player instanceof ServerPlayerEntity serverPlayer)) {
+			return;
+		}
+		if (!canUse(serverPlayer)) {
+			syncState();
+			return;
+		}
+		if (actionType == SlotActionType.PICKUP
+				&& (button == 0 || button == 1)) {
+			ItemStack cursor = getCursorStack();
+			if (cursor.isEmpty()) {
+				message(serverPlayer,
+						"message.mechaniciancombat.equipment_tree.undersuit_replace_only");
+				syncState();
+				return;
+			}
+			if (!(cursor.getItem() instanceof MechanicianUndersuitItem)) {
+				message(serverPlayer,
+						"message.mechaniciancombat.equipment_tree.undersuit_only");
+				syncState();
+				return;
+			}
+			ItemStack replaced = replaceEquippedUndersuit(
+					serverPlayer, cursor.copyWithCount(1));
+			if (!replaced.isEmpty()) {
+				cursor.decrement(1);
+				if (cursor.isEmpty()) {
+					setCursorStack(ItemStack.EMPTY);
+				}
+				returnStack(serverPlayer, replaced);
+			}
+			syncEquipmentToClient(serverPlayer);
+			sendContentUpdates();
+			syncState();
+			return;
+		}
+		if (actionType == SlotActionType.SWAP
+				&& ((button >= 0 && button < 9) || button == 40)) {
+			PlayerInventory inventory = serverPlayer.getInventory();
+			ItemStack source = inventory.getStack(button);
+			if (source.isEmpty()) {
+				message(serverPlayer,
+						"message.mechaniciancombat.equipment_tree.undersuit_replace_only");
+				syncState();
+				return;
+			}
+			if (!(source.getItem() instanceof MechanicianUndersuitItem)) {
+				message(serverPlayer,
+						"message.mechaniciancombat.equipment_tree.undersuit_only");
+				syncState();
+				return;
+			}
+			ItemStack replaced = replaceEquippedUndersuit(
+					serverPlayer, source.copyWithCount(1));
+			if (!replaced.isEmpty()) {
+				source.decrement(1);
+				if (source.isEmpty()) {
+					inventory.setStack(button, replaced);
+				} else {
+					returnStack(serverPlayer, replaced);
+				}
+				inventory.markDirty();
+			}
+			syncEquipmentToClient(serverPlayer);
+			sendContentUpdates();
+			syncState();
+			return;
+		}
+		if (actionType == SlotActionType.QUICK_MOVE) {
+			message(serverPlayer,
+					"message.mechaniciancombat.equipment_tree.undersuit_replace_only");
+		}
+		syncState();
+	}
+
+	private ItemStack replaceEquippedUndersuit(ServerPlayerEntity player,
+			ItemStack incoming) {
+		if (incoming == null || incoming.isEmpty()
+				|| !(incoming.getItem() instanceof MechanicianUndersuitItem)) {
+			return ItemStack.EMPTY;
+		}
+		ItemStack current = player.getEquippedStack(EquipmentSlot.HEAD);
+		if (!(current.getItem() instanceof MechanicianUndersuitItem)) {
+			message(player,
+					"message.mechaniciancombat.equipment_tree.armor_missing");
+			return ItemStack.EMPTY;
+		}
+		SuitProfession oldProfession = SuitProfessionRegistry.resolve(current);
+		SuitProfession newProfession = SuitProfessionRegistry.resolve(incoming);
+		ItemStack returnedOld = current.copyWithCount(1);
+		ArmorUpgradeData.setStationLocked(returnedOld, false);
+		ItemStack toEquip = incoming.copyWithCount(1);
+		MechanicianUndersuitItem.stripEnchantments(toEquip);
+		ArmorUpgradeData.setStationLocked(toEquip, false);
+		ArmorEquipmentTransaction.begin(player);
+		try {
+			player.equipStack(EquipmentSlot.HEAD, toEquip);
+		} finally {
+			ArmorEquipmentTransaction.end(player);
+		}
+		BackpackPlatform.ensureDataCurrent(player);
+		BackpackPlatform.markSuitChanged(player);
+		TkGunServer.onUndersuitReplaced(player, oldProfession, newProfession);
+		if (!oldProfession.id().equals(newProfession.id())) {
+			message(player,
+					"message.mechaniciancombat.equipment_tree.profession_switched",
+					newProfession.displayName());
+		} else {
+			message(player,
+					"message.mechaniciancombat.equipment_tree.undersuit_swapped",
+					newProfession.displayName());
+		}
+		return returnedOld;
+	}
+
 	@Override
 	public ItemStack quickMove(PlayerEntity player, int slotIndex) {
 		if (slotIndex < 0 || slotIndex >= slots.size()) {
@@ -161,6 +324,26 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 			return ItemStack.EMPTY;
 		}
 		ItemStack original = slot.getStack();
+		if (original.getItem() instanceof MechanicianUndersuitItem) {
+			if (player instanceof ServerPlayerEntity serverPlayer
+					&& canUse(serverPlayer)) {
+				ItemStack replaced = replaceEquippedUndersuit(
+						serverPlayer, original.copyWithCount(1));
+				if (!replaced.isEmpty()) {
+					original.decrement(1);
+					if (original.isEmpty()) {
+						slot.setStack(replaced);
+					} else {
+						slot.markDirty();
+						returnStack(serverPlayer, replaced);
+					}
+					syncEquipmentToClient(serverPlayer);
+					sendContentUpdates();
+					syncState();
+				}
+			}
+			return ItemStack.EMPTY;
+		}
 		ItemStack copy = original.copy();
 		boolean moved = slotIndex < HOTBAR_SLOT_START
 				? insertItem(original, HOTBAR_SLOT_START, slots.size(), true)
@@ -197,7 +380,7 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 					equipped.isEmpty() ? ItemStack.EMPTY : equipped.copy());
 		}
 		ItemStack undersuit = player.getEquippedStack(EquipmentSlot.HEAD);
-		armorInventory.setStack(UNDERSUIT_DISPLAY_INDEX,
+		armorInventory.setStack(UNDERSUIT_SLOT_INDEX,
 				undersuit.getItem() instanceof
 						com.tk.gun.item.MechanicianUndersuitItem
 						? undersuit.copy() : ItemStack.EMPTY);
@@ -207,63 +390,548 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 	}
 
 	public void handleNode(ServerPlayerEntity player, String nodeId) {
+		SuitProfession activeProfession = SuitProfessionRegistry.resolve(player);
 		EquipmentTreeNode node = EquipmentTreeNode.fromId(nodeId);
-		if (node == null || !canUse(player)) {
+		if (node == null || !node.isDisplayedInProfession(activeProfession)
+				|| !canUse(player)) {
 			return;
 		}
 		boolean active = node.isActive(player);
 		if (!active && !node.parentActive(player)) {
 			message(player, "message.mechaniciancombat.equipment_tree.prerequisite",
 					node.parent() == null ? Text.empty()
-							: node.parent().iconStack().getName());
+							: node.parent().displayName());
 			return;
 		}
 		switch (node) {
-			case WARDEN_CORE -> TkGun.ensureWardenEnergyCore(player);
-			case WARDEN_TOTEM ->
-					toggleArmor(player, node, ArmorPartItem.Kind.C1);
-			case WARDEN_SHOULDER ->
-					toggleArmor(player, node, ArmorPartItem.Kind.C2);
-			case WARDEN_BANNER -> toggleLauncher(player, node,
-					BackpackUpgradeData.LauncherType.BATTLE_BANNER,
-					active);
-			case WARDEN_RESERVED -> message(player,
-					"message.mechaniciancombat.equipment_tree.reserved");
-			case ARMOR_ROOT -> {
-				if (!MechanicianUndersuitItem.isWearingFullSet(player)) {
-					message(player,
-							"message.mechaniciancombat.equipment_tree.armor_missing");
+			case WARDEN_CORE, BINDER_CORE, STRIDER_CORE, GUNNER_CORE,
+					HERALD_CORE -> {
+				TkGun.ensureWardenEnergyCore(player);
+				if (!node.isActive(player)) {
+					message(player, node.receiverRequirementKey());
 				}
 			}
-			case ARMOR_TOTEM ->
-					toggleArmor(player, node, ArmorPartItem.Kind.C1);
-			case ARMOR_SHOULDER ->
-					toggleArmor(player, node, ArmorPartItem.Kind.C2);
-			case ARMOR_SOUL_CHAIN ->
-					toggleArmor(player, node, ArmorPartItem.Kind.C3);
-			case ARMOR_SOUL_ANCHOR ->
-					toggleArmor(player, node, ArmorPartItem.Kind.T1);
-			case BACKPACK_ROOT -> toggleBackpackRoot(player, node, active);
-			case BACKPACK_BANNER -> toggleLauncher(player, node,
-					BackpackUpgradeData.LauncherType.BATTLE_BANNER, active);
-			case BACKPACK_PORTABLE -> toggleLauncher(player, node,
-					BackpackUpgradeData.LauncherType.PORTABLE, active);
-			case BACKPACK_AUTO -> toggleLauncher(player, node,
-					BackpackUpgradeData.LauncherType.AUTO, active);
-			case BACKPACK_ANTENNA -> toggleLauncher(player, node,
-					BackpackUpgradeData.LauncherType.SUMMON_ANTENNA, active);
-			case BACKPACK_JUMP -> toggleLauncher(player, node,
-					BackpackUpgradeData.LauncherType.JUMP_THRUSTER, active);
-			case BACKPACK_GOLEM -> toggleCapsule(player, node, active);
-			case BACKPACK_FORTRESS -> toggleFortressCapsule(player, node, active);
-			case BACKPACK_BOOT ->
-					toggleArmor(player, node, ArmorPartItem.Kind.F1);
-			case BACKPACK_MISSILE -> toggleMissileBox(player, node, active);
+			case WARDEN_TOTEM, WARDEN_SHOULDER, WARDEN_CHARGED_SHIELD,
+					WARDEN_BANNER, WARDEN_IMMORTAL_LEGION,
+					WARDEN_CHARGED_BANNER -> handleWardenSkill(player, node);
+			case BINDER_CHAIN, BINDER_PAIN_LINK, BINDER_SOUL_BIND,
+					BINDER_ANCHOR, BINDER_SOUL_HOOK, BINDER_SOUL_VORTEX ->
+					handleBinderSkill(player, node);
+			case STRIDER_LEG_BUFFER, STRIDER_JUMP_THRUST,
+					STRIDER_HIGH_ENERGY_ENGINE, STRIDER_LOCK_STRIKE,
+					STRIDER_BARRAGE_COVERAGE,
+					STRIDER_FIRE_CONTROL_BARRAGE ->
+					handleStriderSkill(player, node);
+			case GUNNER_RADAR_PROBE, GUNNER_SIGNAL_BOOST,
+					GUNNER_COMPUTE_OPT, GUNNER_LAUNCHER,
+					GUNNER_ROTARY_MAG, GUNNER_EFFICIENT_RELOAD ->
+					handleGunnerSkill(player, node);
+			case HERALD_ANTENNA, HERALD_ENTITY_LOCK,
+					HERALD_GOLEM, HERALD_FORTRESS ->
+					handleHeraldSkill(player, node);
+			case WARDEN_RESERVED, WARDEN_PASSIVE_RESERVED_2,
+					WARDEN_PASSIVE_RESERVED_3, WARDEN_PASSIVE_RESERVED_4,
+					WARDEN_ACTIVE_RESERVED_1, WARDEN_ACTIVE_RESERVED_2,
+					WARDEN_ACTIVE_RESERVED_3, WARDEN_ACTIVE_RESERVED_4,
+					STRIDER_RESERVED, STRIDER_PASSIVE_RESERVED_2,
+					STRIDER_PASSIVE_RESERVED_3, STRIDER_PASSIVE_RESERVED_4,
+					STRIDER_ACTIVE_RESERVED_1, STRIDER_ACTIVE_RESERVED_2,
+					STRIDER_ACTIVE_RESERVED_3, STRIDER_ACTIVE_RESERVED_4,
+					BINDER_RESERVED, BINDER_PASSIVE_RESERVED_2,
+					BINDER_PASSIVE_RESERVED_3, BINDER_PASSIVE_RESERVED_4,
+					BINDER_ACTIVE_RESERVED_1, BINDER_ACTIVE_RESERVED_2,
+					BINDER_ACTIVE_RESERVED_3, BINDER_ACTIVE_RESERVED_4,
+					GUNNER_RESERVED, GUNNER_PASSIVE_RESERVED_2,
+					GUNNER_PASSIVE_RESERVED_3, GUNNER_PASSIVE_RESERVED_4,
+					GUNNER_ACTIVE_RESERVED_1, GUNNER_ACTIVE_RESERVED_2,
+					GUNNER_ACTIVE_RESERVED_3, GUNNER_ACTIVE_RESERVED_4,
+					HERALD_RESERVED, HERALD_PASSIVE_RESERVED_2,
+					HERALD_PASSIVE_RESERVED_3, HERALD_PASSIVE_RESERVED_4,
+					HERALD_PASSIVE_RESERVED_5,
+					HERALD_ACTIVE_RESERVED_1, HERALD_ACTIVE_RESERVED_2,
+					HERALD_ACTIVE_RESERVED_3, HERALD_ACTIVE_RESERVED_4,
+					HERALD_ACTIVE_RESERVED_5,
+					RESERVED_PROTOCOL ->
+					message(player,
+							"message.mechaniciancombat.equipment_tree.reserved");
+			default -> {
+				return;
+			}
 		}
 		ArmorAbilities.sendSnapshot(player);
 		BackpackPlatform.markSuitChanged(player);
+		syncEquipmentToClient(player);
 		sendContentUpdates();
 		syncState();
+	}
+
+	/**
+	 * Pushes the server player's live armor slots (HEAD/CHEST/LEGS/FEET) to
+	 * the owning client immediately while this non-player ScreenHandler is
+	 * open, so the GUI player preview and client backpack state stay in sync.
+	 */
+	private static void syncEquipmentToClient(ServerPlayerEntity player) {
+		if (player == null) {
+			return;
+		}
+		player.getInventory().markDirty();
+		player.playerScreenHandler.sendContentUpdates();
+		player.playerScreenHandler.syncState();
+	}
+
+	private void handleWardenSkill(ServerPlayerEntity player,
+			EquipmentTreeNode node) {
+		ArmorUpgradeData.WardenSkill skill = node.wardenSkill();
+		if (skill == null) {
+			return;
+		}
+		EquipmentTreeNode.ArmorDisplay display =
+				EquipmentTreeNode.ArmorDisplay.from(player);
+		SkillUnlockRequirement requirement = node.unlockRequirement();
+		boolean active = node.isActive(player, display);
+		if (active) {
+			SkillUnlockRequirement.CheckResult check =
+					requirement.canClear(player, node, display);
+			if (!check.allowed()) {
+				if (!check.reason().getString().isEmpty()) {
+					player.sendMessage(check.reason(), true);
+				}
+				return;
+			}
+			clearWardenNodeRecursive(player, node);
+			requirement.refundCost(player, node);
+			ArmorAbilities.syncShieldCap(player, false);
+			return;
+		}
+		if (!display.isFullSet()) {
+			message(player, node.receiverRequirementKey());
+			return;
+		}
+		SkillUnlockRequirement.CheckResult check =
+				requirement.canUnlock(player, node, display);
+		if (!check.allowed()) {
+			if (!check.reason().getString().isEmpty()) {
+				player.sendMessage(check.reason(), true);
+			}
+			return;
+		}
+		if (!requirement.consumeCost(player, node)) {
+			return;
+		}
+		ArmorUpgradeData.setWardenSkill(player, skill, true);
+		if (skill == ArmorUpgradeData.WardenSkill.BANNER) {
+			TkGun.ensureWardenEnergyCore(player);
+			ItemStack backpack = BackpackPlatform.stack(player);
+			if (!backpack.isEmpty()) {
+				BackpackUpgradeData.setLauncherType(
+						backpack, BackpackUpgradeData.LauncherType.BATTLE_BANNER);
+				BackpackUpgradeData.setLauncherSlot(backpack, 1);
+			}
+		} else if (skill == ArmorUpgradeData.WardenSkill.SHOULDER
+				|| skill == ArmorUpgradeData.WardenSkill.CHARGED_SHIELD) {
+			ArmorAbilities.syncShieldCap(player, true);
+		}
+	}
+
+	private void clearWardenNodeRecursive(ServerPlayerEntity player,
+			EquipmentTreeNode node) {
+		for (EquipmentTreeNode child : EquipmentTreeNode.values()) {
+			if (child.category() == EquipmentTreeNode.Category.WARDEN
+					&& child.parent() == node
+					&& child.usesWardenSkillTree()) {
+				clearWardenNodeRecursive(player, child);
+			}
+		}
+		ArmorUpgradeData.WardenSkill skill = node.wardenSkill();
+		if (skill == null) {
+			return;
+		}
+		ArmorUpgradeData.setWardenSkill(player, skill, false);
+		if (skill == ArmorUpgradeData.WardenSkill.BANNER) {
+			ItemStack backpack = BackpackPlatform.stack(player);
+			if (!backpack.isEmpty()
+					&& BackpackUpgradeData.launcherType(backpack)
+							== BackpackUpgradeData.LauncherType.BATTLE_BANNER) {
+				BackpackUpgradeData.setLauncherType(
+						backpack, BackpackUpgradeData.LauncherType.NONE);
+				BackpackUpgradeData.setLauncherSlot(backpack, -1);
+			}
+			TkGunServer.clearWarBannerForPlayer(player);
+		}
+	}
+
+	private void handleStriderSkill(ServerPlayerEntity player,
+			EquipmentTreeNode node) {
+		ArmorUpgradeData.StriderSkill skill = node.striderSkill();
+		if (skill == null) {
+			return;
+		}
+		EquipmentTreeNode.ArmorDisplay display =
+				EquipmentTreeNode.ArmorDisplay.from(player);
+		SkillUnlockRequirement requirement = node.unlockRequirement();
+		boolean active = node.isActive(player, display);
+		if (active) {
+			SkillUnlockRequirement.CheckResult check =
+					requirement.canClear(player, node, display);
+			if (!check.allowed()) {
+				if (!check.reason().getString().isEmpty()) {
+					player.sendMessage(check.reason(), true);
+				}
+				return;
+			}
+			clearStriderNodeRecursive(player, node);
+			requirement.refundCost(player, node);
+			TkGunServer.syncMissileBoxCap(player, false);
+			return;
+		}
+		if (!display.isFullSet()) {
+			message(player, node.receiverRequirementKey());
+			return;
+		}
+		SkillUnlockRequirement.CheckResult check =
+				requirement.canUnlock(player, node, display);
+		if (!check.allowed()) {
+			if (!check.reason().getString().isEmpty()) {
+				player.sendMessage(check.reason(), true);
+			}
+			return;
+		}
+		if (!requirement.consumeCost(player, node)) {
+			return;
+		}
+		ArmorUpgradeData.setStriderSkill(player, skill, true);
+		if (skill == ArmorUpgradeData.StriderSkill.LEG_BUFFER) {
+			TkGun.ensureWardenEnergyCore(player);
+			ItemStack backpack = BackpackPlatform.stack(player);
+			if (!backpack.isEmpty()) {
+				BackpackUpgradeData.setLauncherType(
+						backpack, BackpackUpgradeData.LauncherType.JUMP_THRUSTER);
+				BackpackUpgradeData.setLauncherSlot(backpack, 1);
+			}
+		} else if (skill == ArmorUpgradeData.StriderSkill.LOCK_STRIKE) {
+			TkGun.ensureWardenEnergyCore(player);
+			ItemStack backpack = BackpackPlatform.stack(player);
+			if (!backpack.isEmpty()) {
+				BackpackUpgradeData.setLauncherType(
+						backpack, BackpackUpgradeData.LauncherType.JUMP_THRUSTER);
+				BackpackUpgradeData.setLauncherSlot(backpack, 1);
+				BackpackUpgradeData.setMissileBox(backpack, true);
+				BackpackUpgradeData.setMissileBoxSlot(backpack, 3);
+			}
+			TkGunServer.syncMissileBoxCap(player, true);
+		} else if (skill == ArmorUpgradeData.StriderSkill.BARRAGE_COVERAGE
+				|| skill == ArmorUpgradeData.StriderSkill.FIRE_CONTROL_BARRAGE) {
+			TkGunServer.syncMissileBoxCap(player, true);
+		}
+	}
+
+	private void clearStriderNodeRecursive(ServerPlayerEntity player,
+			EquipmentTreeNode node) {
+		for (EquipmentTreeNode child : EquipmentTreeNode.values()) {
+			if (child.category() == EquipmentTreeNode.Category.STRIDER
+					&& child.parent() == node
+					&& child.usesStriderSkillTree()) {
+				clearStriderNodeRecursive(player, child);
+			}
+		}
+		ArmorUpgradeData.StriderSkill skill = node.striderSkill();
+		if (skill == null) {
+			return;
+		}
+		ArmorUpgradeData.setStriderSkill(player, skill, false);
+		ItemStack backpack = BackpackPlatform.stack(player);
+		if (skill == ArmorUpgradeData.StriderSkill.LOCK_STRIKE) {
+			if (!backpack.isEmpty()) {
+				BackpackUpgradeData.setMissileBox(backpack, false);
+				BackpackUpgradeData.setMissileBoxSlot(backpack, -1);
+			}
+		} else if (skill == ArmorUpgradeData.StriderSkill.JUMP_THRUST) {
+			TkGunServer.clearJumpFlightForPlayer(player);
+		} else if (skill == ArmorUpgradeData.StriderSkill.LEG_BUFFER) {
+			if (!backpack.isEmpty()) {
+				BackpackUpgradeData.setMissileBox(backpack, false);
+				BackpackUpgradeData.setMissileBoxSlot(backpack, -1);
+				if (BackpackUpgradeData.launcherType(backpack)
+						== BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
+					BackpackUpgradeData.setLauncherType(
+							backpack, BackpackUpgradeData.LauncherType.NONE);
+					BackpackUpgradeData.setLauncherSlot(backpack, -1);
+				}
+			}
+			ArmorAbilities.clearBootState(player);
+			TkGunServer.clearJumpFlightForPlayer(player);
+		}
+	}
+
+	private void handleBinderSkill(ServerPlayerEntity player,
+			EquipmentTreeNode node) {
+		ArmorUpgradeData.BinderSkill skill = node.binderSkill();
+		if (skill == null) {
+			return;
+		}
+		EquipmentTreeNode.ArmorDisplay display =
+				EquipmentTreeNode.ArmorDisplay.from(player);
+		SkillUnlockRequirement requirement = node.unlockRequirement();
+		boolean active = node.isActive(player, display);
+		if (active) {
+			SkillUnlockRequirement.CheckResult check =
+					requirement.canClear(player, node, display);
+			if (!check.allowed()) {
+				if (!check.reason().getString().isEmpty()) {
+					player.sendMessage(check.reason(), true);
+				}
+				return;
+			}
+			clearBinderNodeRecursive(player, node);
+			requirement.refundCost(player, node);
+			return;
+		}
+		if (!display.isFullSet()) {
+			message(player, node.receiverRequirementKey());
+			return;
+		}
+		SkillUnlockRequirement.CheckResult check =
+				requirement.canUnlock(player, node, display);
+		if (!check.allowed()) {
+			if (!check.reason().getString().isEmpty()) {
+				player.sendMessage(check.reason(), true);
+			}
+			return;
+		}
+		if (!requirement.consumeCost(player, node)) {
+			return;
+		}
+		ArmorUpgradeData.setBinderSkill(player, skill, true);
+	}
+
+	private void clearBinderNodeRecursive(ServerPlayerEntity player,
+			EquipmentTreeNode node) {
+		for (EquipmentTreeNode child : EquipmentTreeNode.values()) {
+			if (child.category() == EquipmentTreeNode.Category.BINDER
+					&& child.parent() == node
+					&& child.usesBinderSkillTree()) {
+				clearBinderNodeRecursive(player, child);
+			}
+		}
+		ArmorUpgradeData.BinderSkill skill = node.binderSkill();
+		if (skill == null) {
+			return;
+		}
+		ArmorUpgradeData.setBinderSkill(player, skill, false);
+		if (skill == ArmorUpgradeData.BinderSkill.SOUL_ANCHOR
+				|| skill == ArmorUpgradeData.BinderSkill.SOUL_CHAIN) {
+			com.tk.gun.SoulAnchorSkillService.finishForPlayer(player);
+		}
+	}
+
+	private void handleGunnerSkill(ServerPlayerEntity player,
+			EquipmentTreeNode node) {
+		ArmorUpgradeData.GunnerSkill skill = node.gunnerSkill();
+		if (skill == null) {
+			return;
+		}
+		EquipmentTreeNode.ArmorDisplay display =
+				EquipmentTreeNode.ArmorDisplay.from(player);
+		SkillUnlockRequirement requirement = node.unlockRequirement();
+		boolean active = node.isActive(player, display);
+		if (active) {
+			SkillUnlockRequirement.CheckResult check =
+					requirement.canClear(player, node, display);
+			if (!check.allowed()) {
+				if (!check.reason().getString().isEmpty()) {
+					player.sendMessage(check.reason(), true);
+				}
+				return;
+			}
+			clearGunnerNodeRecursive(player, node);
+			requirement.refundCost(player, node);
+			TkGunServer.syncGunnerCap(player, false);
+			return;
+		}
+		if (!display.isFullSet()) {
+			message(player, node.receiverRequirementKey());
+			return;
+		}
+		SkillUnlockRequirement.CheckResult check =
+				requirement.canUnlock(player, node, display);
+		if (!check.allowed()) {
+			if (!check.reason().getString().isEmpty()) {
+				player.sendMessage(check.reason(), true);
+			}
+			return;
+		}
+		if (!requirement.consumeCost(player, node)) {
+			return;
+		}
+		ArmorUpgradeData.setGunnerSkill(player, skill, true);
+		if (skill == ArmorUpgradeData.GunnerSkill.RADAR_PROBE
+				|| skill == ArmorUpgradeData.GunnerSkill.LAUNCHER) {
+			TkGun.ensureWardenEnergyCore(player);
+			ItemStack backpack = BackpackPlatform.stack(player);
+			if (!backpack.isEmpty()) {
+				BackpackUpgradeData.setLauncherType(
+						backpack, BackpackUpgradeData.LauncherType.AUTO);
+				BackpackUpgradeData.setLauncherSlot(backpack, 1);
+			}
+		}
+		boolean refill = skill == ArmorUpgradeData.GunnerSkill.LAUNCHER
+				|| skill == ArmorUpgradeData.GunnerSkill.ROTARY_MAGAZINE
+				|| skill == ArmorUpgradeData.GunnerSkill.EFFICIENT_RELOAD;
+		TkGunServer.syncGunnerCap(player, refill);
+	}
+
+	private void clearGunnerNodeRecursive(ServerPlayerEntity player,
+			EquipmentTreeNode node) {
+		for (EquipmentTreeNode child : EquipmentTreeNode.values()) {
+			if (child.category() == EquipmentTreeNode.Category.GUNNER
+					&& child.parent() == node
+					&& child.usesGunnerSkillTree()) {
+				clearGunnerNodeRecursive(player, child);
+			}
+		}
+		ArmorUpgradeData.GunnerSkill skill = node.gunnerSkill();
+		if (skill == null) {
+			return;
+		}
+		ArmorUpgradeData.setGunnerSkill(player, skill, false);
+		if (skill == ArmorUpgradeData.GunnerSkill.RADAR_PROBE) {
+			ItemStack backpack = BackpackPlatform.stack(player);
+			if (!backpack.isEmpty()
+					&& BackpackUpgradeData.launcherType(backpack)
+							== BackpackUpgradeData.LauncherType.AUTO) {
+				BackpackUpgradeData.setLauncherType(
+						backpack, BackpackUpgradeData.LauncherType.NONE);
+				BackpackUpgradeData.setLauncherSlot(backpack, -1);
+			}
+		}
+	}
+
+	private void handleHeraldSkill(ServerPlayerEntity player,
+			EquipmentTreeNode node) {
+		ArmorUpgradeData.HeraldSkill skill = node.heraldSkill();
+		if (skill == null) {
+			return;
+		}
+		EquipmentTreeNode.ArmorDisplay display =
+				EquipmentTreeNode.ArmorDisplay.from(player);
+		boolean active = node.isActive(player, display);
+		// Clicking Dispatch Fortress while holding a heavy cannon on the cursor
+		// binds that cannon directly to the Herald undersuit (works in Survival too).
+		if (skill == ArmorUpgradeData.HeraldSkill.DISPATCH_FORTRESS
+				&& FortressCapsuleBindingData.isFortressGun(getCursorStack())) {
+			if (!active) {
+				message(player,
+						"message.mechaniciancombat.equipment_tree.herald_fortress_unlock_first");
+				return;
+			}
+			ItemStack carrier = BackpackPlatform.stack(player);
+			if (!carrier.isEmpty() && FortressCapsuleBindingData
+					.bindGunToCarrier(player, carrier, getCursorStack())) {
+				ArmorEquipmentTransaction.begin(player);
+				try {
+					player.equipStack(EquipmentSlot.HEAD, carrier.copy());
+				} finally {
+					ArmorEquipmentTransaction.end(player);
+				}
+			}
+			return;
+		}
+		SkillUnlockRequirement requirement = node.unlockRequirement();
+		if (active) {
+			SkillUnlockRequirement.CheckResult check =
+					requirement.canClear(player, node, display);
+			if (!check.allowed()) {
+				if (!check.reason().getString().isEmpty()) {
+					player.sendMessage(check.reason(), true);
+				}
+				return;
+			}
+			clearHeraldNodeRecursive(player, node);
+			requirement.refundCost(player, node);
+			TkGunServer.syncHeraldState(player);
+			return;
+		}
+		if (!display.isFullSet()) {
+			message(player, node.receiverRequirementKey());
+			return;
+		}
+		SkillUnlockRequirement.CheckResult check =
+				requirement.canUnlock(player, node, display);
+		if (!check.allowed()) {
+			if (!check.reason().getString().isEmpty()) {
+				player.sendMessage(check.reason(), true);
+			}
+			return;
+		}
+		if (!requirement.consumeCost(player, node)) {
+			return;
+		}
+		ArmorUpgradeData.setHeraldSkill(player, skill, true);
+		if (skill == ArmorUpgradeData.HeraldSkill.SUMMON_ANTENNA
+				|| skill == ArmorUpgradeData.HeraldSkill.DISPATCH_GOLEM
+				|| skill == ArmorUpgradeData.HeraldSkill.DISPATCH_FORTRESS) {
+			TkGun.ensureWardenEnergyCore(player);
+			ItemStack backpack = BackpackPlatform.stack(player);
+			if (!backpack.isEmpty()) {
+				BackpackUpgradeData.setLauncherType(
+						backpack, BackpackUpgradeData.LauncherType.SUMMON_ANTENNA);
+				BackpackUpgradeData.setLauncherSlot(backpack, 1);
+				if (skill == ArmorUpgradeData.HeraldSkill.DISPATCH_GOLEM) {
+					BackpackUpgradeData.setGolemCapsule(backpack, true);
+					BackpackUpgradeData.setGolemCapsuleSlot(backpack, 3);
+					if (ArmorUpgradeData.heraldSelectedSummon(backpack).isEmpty()) {
+						ArmorUpgradeData.setHeraldSelectedSummon(
+								player, ArmorUpgradeData.HERALD_SUMMON_GOLEM);
+					}
+				} else if (skill == ArmorUpgradeData.HeraldSkill.DISPATCH_FORTRESS) {
+					BackpackUpgradeData.setFortressCapsule(backpack, true);
+					BackpackUpgradeData.setFortressCapsuleSlot(backpack, 3);
+					if (ArmorUpgradeData.heraldSelectedSummon(backpack).isEmpty()) {
+						ArmorUpgradeData.setHeraldSelectedSummon(
+								player, ArmorUpgradeData.HERALD_SUMMON_FORTRESS);
+					}
+				}
+			}
+		}
+		TkGunServer.syncHeraldState(player);
+	}
+
+	private void clearHeraldNodeRecursive(ServerPlayerEntity player,
+			EquipmentTreeNode node) {
+		for (EquipmentTreeNode child : EquipmentTreeNode.values()) {
+			if (child.category() == EquipmentTreeNode.Category.HERALD
+					&& child.parent() == node
+					&& child.usesHeraldSkillTree()) {
+				clearHeraldNodeRecursive(player, child);
+			}
+		}
+		ArmorUpgradeData.HeraldSkill skill = node.heraldSkill();
+		if (skill == null) {
+			return;
+		}
+		ArmorUpgradeData.setHeraldSkill(player, skill, false);
+		ItemStack backpack = BackpackPlatform.stack(player);
+		if (backpack.isEmpty()) {
+			return;
+		}
+		if (skill == ArmorUpgradeData.HeraldSkill.DISPATCH_GOLEM) {
+			BackpackUpgradeData.setGolemCapsule(backpack, false);
+			BackpackUpgradeData.setGolemCapsuleSlot(backpack, -1);
+		} else if (skill == ArmorUpgradeData.HeraldSkill.DISPATCH_FORTRESS) {
+			BackpackUpgradeData.setFortressCapsule(backpack, false);
+			BackpackUpgradeData.setFortressCapsuleSlot(backpack, -1);
+		} else if (skill == ArmorUpgradeData.HeraldSkill.SUMMON_ANTENNA) {
+			BackpackUpgradeData.setGolemCapsule(backpack, false);
+			BackpackUpgradeData.setGolemCapsuleSlot(backpack, -1);
+			BackpackUpgradeData.setFortressCapsule(backpack, false);
+			BackpackUpgradeData.setFortressCapsuleSlot(backpack, -1);
+			if (BackpackUpgradeData.launcherType(backpack)
+					== BackpackUpgradeData.LauncherType.SUMMON_ANTENNA) {
+				BackpackUpgradeData.setLauncherType(
+						backpack, BackpackUpgradeData.LauncherType.NONE);
+				BackpackUpgradeData.setLauncherSlot(backpack, -1);
+			}
+		}
 	}
 
 	private void toggleArmor(ServerPlayerEntity player,
@@ -273,9 +941,17 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 					"message.mechaniciancombat.equipment_tree.armor_missing");
 			return;
 		}
+		if (!SuitProfessionRegistry.resolve(player).supportsArmorPart(kind)) {
+			return;
+		}
 		if (ArmorUpgradeData.hasSuitPart(player, kind)) {
 			if (kind == ArmorPartItem.Kind.C1) {
 				removeArmorPart(player, ArmorPartItem.Kind.C2);
+				ItemStack backpack = BackpackPlatform.stack(player);
+				if (BackpackUpgradeData.launcherType(backpack)
+						== BackpackUpgradeData.LauncherType.BATTLE_BANNER) {
+					returnLauncherTree(player, backpack);
+				}
 			}
 			if (kind == ArmorPartItem.Kind.C3) {
 				removeArmorPart(player, ArmorPartItem.Kind.T1);
@@ -289,7 +965,9 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 						!= BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
 			message(player,
 					"message.mechaniciancombat.equipment_tree.prerequisite",
-					EquipmentTreeNode.BACKPACK_JUMP.iconStack().getName());
+					node.parent() != null
+							? node.parent().displayName()
+							: EquipmentTreeNode.STRIDER_LEG_BUFFER.displayName());
 			return;
 		}
 		if (kind == ArmorPartItem.Kind.C2
@@ -297,7 +975,9 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 						player, ArmorPartItem.Kind.C1)) {
 			message(player,
 					"message.mechaniciancombat.equipment_tree.prerequisite",
-					EquipmentTreeNode.ARMOR_TOTEM.iconStack().getName());
+					node.parent() != null
+							? node.parent().displayName()
+							: EquipmentTreeNode.WARDEN_TOTEM.displayName());
 			return;
 		}
 		if (kind == ArmorPartItem.Kind.T1
@@ -305,7 +985,9 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 						player, ArmorPartItem.Kind.C3)) {
 			message(player,
 					"message.mechaniciancombat.equipment_tree.prerequisite",
-					EquipmentTreeNode.ARMOR_SOUL_CHAIN.iconStack().getName());
+					node.parent() != null
+							? node.parent().displayName()
+							: EquipmentTreeNode.BINDER_CHAIN.displayName());
 			return;
 		}
 		ItemStack consumed = consumeOne(player, node.iconStack());
@@ -371,22 +1053,39 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 	private void toggleLauncher(ServerPlayerEntity player,
 			EquipmentTreeNode node,
 			BackpackUpgradeData.LauncherType type, boolean active) {
+		if (!MechanicianUndersuitItem.isWearingFullSet(player)) {
+			message(player, node.receiverRequirementKey());
+			return;
+		}
 		ItemStack backpack = BackpackPlatform.stack(player);
+		if (!SuitProfessionRegistry.supportsLauncher(backpack, type)) {
+			return;
+		}
 		if (!BackpackUpgradeData.hasCore(backpack)) {
 			message(player,
 					"message.mechaniciancombat.equipment_tree.prerequisite",
-					EquipmentTreeNode.BACKPACK_ROOT.iconStack().getName());
+					node.parent() != null
+							? node.parent().displayName()
+							: EquipmentTreeNode.WARDEN_CORE.displayName());
 			return;
 		}
 		if (active) {
 			returnLauncherTree(player, backpack);
 			return;
 		}
+		if (node == EquipmentTreeNode.WARDEN_BANNER
+				&& !ArmorUpgradeData.hasSuitPart(
+						player, ArmorPartItem.Kind.C1)) {
+			message(player,
+					"message.mechaniciancombat.equipment_tree.prerequisite",
+					EquipmentTreeNode.WARDEN_TOTEM.displayName());
+			return;
+		}
 		ItemStack consumed = consumeOne(player, node.iconStack());
 		if (consumed.isEmpty()) {
 			message(player,
 					"message.mechaniciancombat.equipment_tree.missing_item",
-					node.iconStack().getName());
+					node.displayName());
 			return;
 		}
 		returnLauncherTree(player, backpack);
@@ -396,7 +1095,14 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 
 	private void toggleCapsule(ServerPlayerEntity player,
 			EquipmentTreeNode node, boolean active) {
+		if (!MechanicianUndersuitItem.isWearingFullSet(player)) {
+			message(player, node.receiverRequirementKey());
+			return;
+		}
 		ItemStack backpack = BackpackPlatform.stack(player);
+		if (!SuitProfessionRegistry.supportsGolemCapsule(backpack)) {
+			return;
+		}
 		if (active) {
 			BackpackUpgradeData.setGolemCapsule(backpack, false);
 			BackpackUpgradeData.setGolemCapsuleSlot(backpack, -1);
@@ -407,7 +1113,9 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 				!= BackpackUpgradeData.LauncherType.SUMMON_ANTENNA) {
 			message(player,
 					"message.mechaniciancombat.equipment_tree.prerequisite",
-					EquipmentTreeNode.BACKPACK_ANTENNA.iconStack().getName());
+					node.parent() != null
+							? node.parent().displayName()
+							: EquipmentTreeNode.HERALD_ANTENNA.displayName());
 			return;
 		}
 		if (BackpackUpgradeData.hasFortressCapsule(backpack)) {
@@ -417,7 +1125,7 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 		if (consumed.isEmpty()) {
 			message(player,
 					"message.mechaniciancombat.equipment_tree.missing_item",
-					node.iconStack().getName());
+					node.displayName());
 			return;
 		}
 		BackpackUpgradeData.setGolemCapsule(backpack, true);
@@ -426,7 +1134,14 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 
 	private void toggleFortressCapsule(ServerPlayerEntity player,
 			EquipmentTreeNode node, boolean active) {
+		if (!MechanicianUndersuitItem.isWearingFullSet(player)) {
+			message(player, node.receiverRequirementKey());
+			return;
+		}
 		ItemStack backpack = BackpackPlatform.stack(player);
+		if (!SuitProfessionRegistry.supportsFortressCapsule(backpack)) {
+			return;
+		}
 		if (active) {
 			returnFortressCapsule(player, backpack);
 			return;
@@ -435,19 +1150,21 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 				!= BackpackUpgradeData.LauncherType.SUMMON_ANTENNA) {
 			message(player,
 					"message.mechaniciancombat.equipment_tree.prerequisite",
-					EquipmentTreeNode.BACKPACK_ANTENNA.iconStack().getName());
+					node.parent() != null
+							? node.parent().displayName()
+							: EquipmentTreeNode.HERALD_ANTENNA.displayName());
 			return;
 		}
 		if (BackpackUpgradeData.hasGolemCapsule(backpack)) {
 			BackpackUpgradeData.setGolemCapsule(backpack, false);
 			BackpackUpgradeData.setGolemCapsuleSlot(backpack, -1);
-			returnStack(player, EquipmentTreeNode.BACKPACK_GOLEM.iconStack());
+			returnStack(player, EquipmentTreeNode.HERALD_GOLEM.iconStack());
 		}
 		ItemStack consumed = consumeOne(player, node.iconStack());
 		if (consumed.isEmpty()) {
 			message(player,
 					"message.mechaniciancombat.equipment_tree.missing_item",
-					node.iconStack().getName());
+					node.displayName());
 			return;
 		}
 		BackpackUpgradeData.setFortressCapsule(backpack, true);
@@ -460,7 +1177,14 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 
 	private void toggleMissileBox(ServerPlayerEntity player,
 			EquipmentTreeNode node, boolean active) {
+		if (!MechanicianUndersuitItem.isWearingFullSet(player)) {
+			message(player, node.receiverRequirementKey());
+			return;
+		}
 		ItemStack backpack = BackpackPlatform.stack(player);
+		if (!SuitProfessionRegistry.supportsMissileBox(backpack)) {
+			return;
+		}
 		if (active) {
 			BackpackUpgradeData.setMissileBox(backpack, false);
 			BackpackUpgradeData.setMissileBoxSlot(backpack, -1);
@@ -471,14 +1195,16 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 				!= BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
 			message(player,
 					"message.mechaniciancombat.equipment_tree.prerequisite",
-					EquipmentTreeNode.BACKPACK_JUMP.iconStack().getName());
+					node.parent() != null
+							? node.parent().displayName()
+							: EquipmentTreeNode.STRIDER_LEG_BUFFER.displayName());
 			return;
 		}
 		ItemStack consumed = consumeOne(player, node.iconStack());
 		if (consumed.isEmpty()) {
 			message(player,
 					"message.mechaniciancombat.equipment_tree.missing_item",
-					node.iconStack().getName());
+					node.displayName());
 			return;
 		}
 		BackpackUpgradeData.setMissileBox(backpack, true);
@@ -490,33 +1216,17 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 		if (BackpackUpgradeData.hasMissileBox(backpack)) {
 			BackpackUpgradeData.setMissileBox(backpack, false);
 			BackpackUpgradeData.setMissileBoxSlot(backpack, -1);
-			returnStack(player, EquipmentTreeNode.BACKPACK_MISSILE.iconStack());
+			if (!SuitProfessionRegistry.isStrider(backpack)) {
+				returnStack(player, new ItemStack(TkGunServer.MISSILE_BOX));
+			}
 		}
 		if (BackpackUpgradeData.hasGolemCapsule(backpack)) {
 			BackpackUpgradeData.setGolemCapsule(backpack, false);
 			BackpackUpgradeData.setGolemCapsuleSlot(backpack, -1);
-			returnStack(player, EquipmentTreeNode.BACKPACK_GOLEM.iconStack());
 		}
 		if (BackpackUpgradeData.hasFortressCapsule(backpack)) {
-			returnFortressCapsule(player, backpack);
-		}
-		BackpackUpgradeData.LauncherType type =
-				BackpackUpgradeData.launcherType(backpack);
-		if (type != BackpackUpgradeData.LauncherType.NONE) {
-			if (type == BackpackUpgradeData.LauncherType.JUMP_THRUSTER) {
-				removeArmorPart(player, ArmorPartItem.Kind.F1);
-			}
-			EquipmentTreeNode node = switch (type) {
-				case PORTABLE -> EquipmentTreeNode.BACKPACK_PORTABLE;
-				case AUTO -> EquipmentTreeNode.BACKPACK_AUTO;
-				case SUMMON_ANTENNA -> EquipmentTreeNode.BACKPACK_ANTENNA;
-				case JUMP_THRUSTER -> EquipmentTreeNode.BACKPACK_JUMP;
-				case BATTLE_BANNER -> EquipmentTreeNode.BACKPACK_BANNER;
-				case NONE -> null;
-			};
-			if (node != null) {
-				returnStack(player, node.iconStack());
-			}
+			BackpackUpgradeData.setFortressCapsule(backpack, false);
+			BackpackUpgradeData.setFortressCapsuleSlot(backpack, -1);
 		}
 		BackpackUpgradeData.setLauncherType(
 				backpack, BackpackUpgradeData.LauncherType.NONE);

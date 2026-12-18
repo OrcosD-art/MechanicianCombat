@@ -36,6 +36,8 @@ public final class JumpEnergyHud {
 	private static final int BAR_Y = 24;
 	private static final int BAR_WIDTH = 68;
 	private static final int BAR_HEIGHT = 10;
+	private static final int BAR_CELL_WIDTH = 2;
+	private static final int BAR_CELL_COUNT = BAR_WIDTH / BAR_CELL_WIDTH;
 	private static final int MISSILE_SLOTS = 9;
 	private static final int MISSILE_START_X = 3;
 	private static final int MISSILE_Y = 14;
@@ -62,9 +64,12 @@ public final class JumpEnergyHud {
 
 		int playerId = client.player.getId();
 
-		// 2. Upper missile indicator row (9 pixel clusters, shown when Missile Box is installed)
+		// 2. Upper missile indicator row (4 / 6 / 9 pixel clusters by unlocked Strider tier)
 		if (BackpackUpgradeData.canUseMissileBox(backpack)) {
-			int ready = Math.max(0, Math.min(MISSILE_SLOTS,
+			int maxSlots = Math.max(0, Math.min(MISSILE_SLOTS,
+					com.tk.gun.item.ArmorUpgradeData
+							.striderMissileCapacity(backpack)));
+			int ready = Math.max(0, Math.min(maxSlots,
 					CombatBackpackClientState.charges(playerId)));
 			boolean hasRockets = BackpackAmmoData.stored(client.player)
 					.isOf(Items.FIREWORK_ROCKET);
@@ -75,7 +80,7 @@ public final class JumpEnergyHud {
 			RenderSystem.enableBlend();
 			RenderSystem.defaultBlendFunc();
 			try {
-				for (int i = 0; i < MISSILE_SLOTS; i++) {
+				for (int i = 0; i < maxSlots; i++) {
 					int mx = MISSILE_START_X + i * MISSILE_STRIDE;
 					if (i < ready) {
 						if (!hasRockets) {
@@ -115,12 +120,16 @@ public final class JumpEnergyHud {
 			}
 		}
 
-		// 4. Horizontal striped energy fill (left-to-right, 0..68 px, slimmer 10 px height)
+		// 4. Horizontal striped energy fill (left-to-right, 34 cells × 2 px = 68 px, slimmer 10 px height)
 		int energyPixels = Math.max(0, Math.min(
 				TkGun.JUMP_BACKPACK_ENERGY_MAX_PIXELS,
 				CombatBackpackClientState.jumpEnergyPixels(playerId)));
-		int fillWidth = Math.round(BAR_WIDTH
+		int filledCells = Math.round(BAR_CELL_COUNT
 				* (energyPixels / (float) TkGun.JUMP_BACKPACK_ENERGY_MAX_PIXELS));
+		if (energyPixels > 0 && filledCells == 0) {
+			filledCells = 1;
+		}
+		int fillWidth = Math.min(BAR_WIDTH, filledCells * BAR_CELL_WIDTH);
 		if (fillWidth <= 0) {
 			return;
 		}

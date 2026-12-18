@@ -189,6 +189,9 @@ public final class PlayerStateLifecycle {
 		st.thunderHammerExAimValid = false;
 		st.thunderHammerExAimYaw = 0.0F;
 		st.thunderHammerExStage = 0;
+		st.thunderHammerFallAttackNoStrongKnockback = false;
+		st.thunderHammerFallAttackDamage = 0.0F;
+		st.thunderHammerFallAttackSlamScale = 1.15F;
 		st.thunderHammerHitIndex = 0;
 		st.thunderHammerMoveDistance = 0.0D;
 		st.thunderHammerMoveTraveled = 0.0D;
@@ -200,6 +203,7 @@ public final class PlayerStateLifecycle {
 	public static void resetSkillJumpAndFall(TkGunServer.PState st) {
 		st.skillJumpHovering = false;
 		st.skillJumpHoverConsumed = false;
+		st.skillJumpHoverQueued = false;
 		st.skillJumpThrusterFlight = false;
 		st.skillJumpThrusterStartedAt = 0L;
 		st.skillJumpHoverUntil = 0L;
@@ -207,6 +211,21 @@ public final class PlayerStateLifecycle {
 		st.skillJumpFalling = false;
 		st.skillJumpResumeSprint = false;
 		st.basicCombatJumpHeld = false;
+		st.basicCombatFallAttackQueued = false;
+		st.basicCombatFallAttackActive = false;
+		st.basicCombatFallAttackRunJump = false;
+		st.basicCombatFallAttackHeld = false;
+		st.basicCombatFallAttackThrusting = false;
+		st.basicCombatFallAttackThrustLocked = false;
+		st.basicCombatFallAttackPlungeKicked = false;
+		st.skillJumpOriginX = 0.0D;
+		st.skillJumpOriginZ = 0.0D;
+		st.skillJumpPeakY = 0.0D;
+		st.basicCombatFallAttackOriginX = 0.0D;
+		st.basicCombatFallAttackOriginZ = 0.0D;
+		st.basicCombatFallAttackPeakY = 0.0D;
+		st.silentStormLastGroundedAt = 0L;
+		st.silentStormJumpBufferUntil = 0L;
 		st.skillFallAttackQueued = false;
 		st.skillFallDiveStarted = false;
 		st.skillFallImpactDone = false;
@@ -214,7 +233,21 @@ public final class PlayerStateLifecycle {
 		st.skillFallExtendedDetection = false;
 		st.skillFallTailPose = false;
 		st.skillFallSlowUntil = 0L;
-		st.skillFallTargetUuid = null;
+		st.skillFallStartY = 0.0D;
+		st.skillFallDiveTicks = 0;
+		st.skillFallAimGround = null;
+		st.skillFallSliding = false;
+		st.skillFallSlideStartedAt = 0L;
+		st.skillFallSlideDirX = 0.0D;
+		st.skillFallSlideDirZ = 0.0D;
+		st.skillFallSlideInitialSpeed = 0.0D;
+		st.skillFallSlidePushed.clear();
+		st.fallAttackDodgeQueued = false;
+		st.fallAttackDodgeDirX = 0.0D;
+		st.fallAttackDodgeDirZ = 0.0D;
+		st.fallAttackDodgeBackward = false;
+		st.fallAttackQuickFocusQueued = false;
+		st.fallAttackQuickFocusUntil = 0L;
 		st.airborneIdle = false;
 		st.landingRollArmed = false;
 	}

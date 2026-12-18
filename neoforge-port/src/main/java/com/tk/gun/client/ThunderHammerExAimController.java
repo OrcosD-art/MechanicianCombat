@@ -30,7 +30,7 @@ public final class ThunderHammerExAimController {
 		}
 		GunClientState.Entry entry =
 				GunClientState.get(client.player.getId());
-		Phase phase = phase(entry);
+		Phase phase = phase(client.player, entry);
 		if (phase == Phase.NONE) {
 			reset();
 			return;
@@ -65,7 +65,7 @@ public final class ThunderHammerExAimController {
 	 */
 	public static void clampAfterLookChange(ClientPlayerEntity player) {
 		GunClientState.Entry entry = GunClientState.get(player.getId());
-		Phase phase = phase(entry);
+		Phase phase = phase(player, entry);
 		if (phase == Phase.NONE) {
 			return;
 		}
@@ -108,7 +108,7 @@ public final class ThunderHammerExAimController {
 		inputAnchorYaw = 0.0F;
 	}
 
-	private static Phase phase(GunClientState.Entry entry) {
+	private static Phase phase(PlayerEntity player, GunClientState.Entry entry) {
 		if (entry == null) {
 			return Phase.NONE;
 		}
@@ -129,12 +129,20 @@ public final class ThunderHammerExAimController {
 				&& !entry.thunderHammerExReturning) {
 			return Phase.TURNING;
 		}
+		if (entry.state == TkGun.State.FALL_ATTACK
+				&& player != null
+				&& TkGun.isBasicCombatWeapon(player)) {
+			return Phase.TURNING;
+		}
 		return Phase.NONE;
 	}
 
 	private static float turnSpeed(GunClientState.Entry entry) {
 		if (entry != null && entry.state.isMortar()) {
 			return TkGun.MORTAR_TURN_DEG_PER_TICK;
+		}
+		if (entry != null && entry.state == TkGun.State.FALL_ATTACK) {
+			return TkGun.FALL_ATTACK_UNBOOSTED_TURN_DEG_PER_TICK;
 		}
 		return TkGun.MELEE_ATTACK_TURN_DEG_PER_TICK;
 	}

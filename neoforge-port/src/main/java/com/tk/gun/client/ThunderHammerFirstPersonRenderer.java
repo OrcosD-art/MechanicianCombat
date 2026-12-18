@@ -56,10 +56,13 @@ public final class ThunderHammerFirstPersonRenderer
 		instance.currentItemStack = stack;
 		boolean animationChanged = !snapshot.animation().equals(lastAnimation);
 		boolean actionClip = snapshot.animation().startsWith("GH_ATK_")
-				|| snapshot.animation().startsWith("GH-EX_")
+				|| (snapshot.animation().startsWith("GH-EX_")
+						&& !"GH-EX_ATK_fall_slam".equals(snapshot.animation()))
 				|| snapshot.animation().startsWith("GS_ATK_")
 				|| "jump".equals(snapshot.animation())
-				|| "GS_run_jump".equals(snapshot.animation());
+				|| "GS_run_jump".equals(snapshot.animation())
+				|| "fall-attack".equals(snapshot.animation())
+				|| "GS_run_fall-attack".equals(snapshot.animation());
 		if (animationChanged
 				|| (actionClip && snapshot.revision() != lastRevision)) {
 			String prevAnimation = lastAnimation;
@@ -147,6 +150,13 @@ public final class ThunderHammerFirstPersonRenderer
 			RenderLayer renderType, VertexConsumerProvider consumers,
 			VertexConsumer buffer, boolean isReRender, float tickDelta,
 			int packedLight, int packedOverlay, int colour) {
+		ThunderHammerEffect.apply(bone,
+				net.minecraft.client.MinecraftClient.getInstance().player,
+				ThunderHammerFirstPersonState.animationName(), tickDelta);
+		super.renderRecursively(matrices, animatable, bone, renderType,
+				consumers, buffer, isReRender, tickDelta,
+				LightmapTextureManager.MAX_LIGHT_COORDINATE,
+				packedOverlay, colour);
 		if (!isReRender && net.minecraft.client.MinecraftClient
 				.getInstance().player != null
 				&& ("effects".equals(bone.getName())
@@ -161,12 +171,5 @@ public final class ThunderHammerFirstPersonRenderer
 							new net.minecraft.util.math.Vec3d(
 									world.x, world.y, world.z));
 		}
-		ThunderHammerEffect.apply(bone,
-				net.minecraft.client.MinecraftClient.getInstance().player,
-				ThunderHammerFirstPersonState.animationName(), tickDelta);
-		super.renderRecursively(matrices, animatable, bone, renderType,
-				consumers, buffer, isReRender, tickDelta,
-				LightmapTextureManager.MAX_LIGHT_COORDINATE,
-				packedOverlay, colour);
 	}
 }

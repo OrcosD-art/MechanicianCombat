@@ -115,12 +115,16 @@ public final class NeoForgeClientBootstrap {
 						}
 						return null;
 					});
-			for (net.minecraft.screen.ScreenHandlerType<?> type : new
-					net.minecraft.screen.ScreenHandlerType<?>[] {
-						com.tk.gun.screen.AmmoStorageScreenHandler.TYPE,
-						com.tk.gun.screen.EquipmentModificationScreenHandler.TYPE,
-						com.tk.gun.screen.RecipeEditorScreenHandler.TYPE
-					}) {
+			java.util.List<net.minecraft.screen.ScreenHandlerType<?>>
+					screenTypes = new java.util.ArrayList<>();
+			screenTypes.add(
+					com.tk.gun.screen.AmmoStorageScreenHandler.TYPE);
+			screenTypes.add(com.tk.gun.screen
+					.EquipmentModificationScreenHandler.TYPE);
+			screenTypes.add(com.tk.gun.screen
+					.RecipeEditorScreenHandler.TYPE);
+			for (net.minecraft.screen.ScreenHandlerType<?> type :
+					screenTypes) {
 				register.invoke(event, type, screenConstructor);
 			}
 			com.tk.gun.client.screen.AmmoStorageScreen.markLoaderRegistered();
@@ -176,6 +180,9 @@ public final class NeoForgeClientBootstrap {
 		NeoParticleRegistration.spriteSet(event,
 				com.tk.gun.TkGunParticles.MUZZLE_GLOW,
 				com.tk.gun.client.MuzzleGlowParticle.Factory::new);
+		NeoParticleRegistration.spriteSet(event,
+				com.tk.gun.TkGunParticles.THRUSTER_GLOW,
+				com.tk.gun.client.ThrusterGlowParticle.Factory::new);
 		NeoParticleRegistration.spriteSet(event,
 				com.tk.gun.TkGunParticles.CUTTING_EXPLO,
 				com.tk.gun.client.EnergyParticle.CuttingFactory::new);

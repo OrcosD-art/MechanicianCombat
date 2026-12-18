@@ -12,7 +12,7 @@
 必须遵守以下规则：
 
 1. **不要执行 `git reset --hard`、`git checkout --`、全仓清理或覆盖式合并。**
-2. Fabric 端已按要求暂停更新并停留在 `r1506`；NeoForge 端当前重构版本为 `r1532`。Git `main` 在本次推送前最近提交仍为 `88c064d`。
+2. Fabric 端已按要求暂停更新并停留在 `r1506`；NeoForge 端当前重构版本为 `r1533`。Git `main` 最近已推送提交为 `5412f54`。
 3. Fabric 与 NeoForge 是两套源码（`D:\codex\mod\rebuild\mod` 与 `D:\codex\mod\rebuild\neoforge-port`）；当前处于临时单端维护状态，后续只修改 NeoForge，直到用户恢复 Fabric。
 4. 修改源码使用补丁工具，避免格式化整个仓库。
 5. 非启动崩溃、视觉、手感和游戏内功能验证由用户手动测试。Agent 只可对构建、日志、Mixin 崩溃、资源引用等可机器验证事项下结论。
@@ -27,6 +27,14 @@ D:\codex\mod\rebuild\OPENCHAMBER_PROJECT1_HANDOFF.md
 ```
 
 该文档覆盖 `r1388-r1505` 的功能演进、Fabric 暂停/恢复边界、空降仓、迫击、重炮背负、F1 推进、战斗背包重构、电浆弹和蹲射真对齐。
+
+2026-12-14 守望体系技能树（仅 NeoForge 端）的修复、点击热修与待校准 GUI 偏移交接记录已写入：
+
+```text
+D:\codex\mod\rebuild\handoff\2026-12-14-warden-skill-tree-fixes.md
+```
+
+该记录包含防刷旧节点拦截、图腾卸载联动战旗、非 `(0,0,0)` 着装台点击热修、技能树交互细化，以及待 Codex 现场执行的底图槽框像素探测脚本与 `build-neoforge.ps1` 构建验收清单。
 
 当前发布验收门槛见 `ACCEPTANCE_MATRIX.md`；未通过该矩阵时不得继续扩张新玩法。
 
@@ -50,14 +58,14 @@ Fabric:
 D:\Game\mc\测试端\.minecraft\versions\1.21.1-Fabric 0.18.2\mods\MechanicianCombat-r1506.jar
 
 NeoForge:
-D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods\MechanicianCombat-1.21.1-neoforge-r1532.jar
+D:\Game\mc\测试端\.minecraft\versions\1.21.1-neoforge\mods\MechanicianCombat-1.21.1-neoforge-r1533.jar
 ```
 
 旧版 `r1387` 备份位于 `D:\codex\mod\rebuild\backups\r1387-before-state-machine-refactor-20261205`（含双端源码与 jar）。各受管备份目录现已按默认策略裁剪为最近 10 个版本，不再无限累积。
 
 注意：
 
-- `r1506/r1507/r1508/r1509/r1510/r1511/r1512/r1513/r1514/r1515/r1516/r1517/r1518/r1519/r1520/r1521/r1522/r1523/r1524/r1525/r1526/r1527/r1528/r1529/r1530/r1531/r1532` 是本地构建/迭代标识，不等于 Git 提交或正式 release。
+- `r1506/r1507/r1508/r1509/r1510/r1511/r1512/r1513/r1514/r1515/r1516/r1517/r1518/r1519/r1520/r1521/r1522/r1523/r1524/r1525/r1526/r1527/r1528/r1529/r1530/r1531/r1532/r1533` 是本地构建/迭代标识，不等于 Git 提交或正式 release。
 - Fabric 构建脚本仍把 `fabric.mod.json` 内的 `${version}` 写成 `1.0.0`。
 - NeoForge 的 `neoforge.mods.toml` 版本为 `1.0.0-neoforge`。
 - “测试端已安装”只表示文件已部署，不表示最新视觉、手感和多人表现已经由用户验收。
@@ -665,6 +673,19 @@ NeoForge `r1532` 工程健康与交付链补强：
 - 新增 `tools\check-runtime-health.ps1`，区分模组自身类加载失败与可选前置 Mixin 噪音，并输出机器可读健康结果。
 - 新增 `TRIAGE_CARD.md`，固定 CNFE、Mixin、依赖超时、启动崩溃和弹药守恒的首个排查动作。
 - `r1532` 已进入测试世界：source/deployed 哈希一致，模组类加载失败 0，server tick 异常 0，schema 未重复迁移。
+
+NeoForge `r1533` 下轮技术修复与测试工具隔离：
+
+- 待归还背包弹药事务增加指数退避：首次失败 20 秒后重试，逐次翻倍，最高 6 小时一次；缺失背包不再每 tick 扫描背包和附近掉落物。
+- 背包模型渲染栈增加按游戏 tick 缓存，同一 tick 内不再重复创建 `ItemStack` 和复制完整组件数据；每 200 tick 清理陈旧缓存。
+- `MeleeImpactPayload`、`CombatBackpackStatusPayload`、`SoulChainPayload` 对网络数组数量增加硬上限。
+- 服务器停止时清理头盔同步、着装台会话、声音掩码及背包 dirty 状态。
+- 头盔客户端状态在同步包缺失时回退读取已同步胸甲组件，修复重启后“逻辑闭合但视觉开启、必须按 G 刷新”的初始化竞态。
+- 新增 `LocalTestTools`：冷却重置物品、实体删除物品、Recipe Editor 协议/菜单/命令仅在本机测试端标记存在时注册。
+- 测试端标记路径：
+  `config\mechaniciancombat-local-test-tools.enabled`。
+- 普通工作目录验证 `LocalTestTools.enabled()=false`，NeoForge/Fabric 测试目录验证为 `true`；同一发布 jar 在无标记环境中不会暴露这些工具。
+- `r1533` 已启动进入测试世界，artifact 哈希一致，mod class failure=0，server tick failure=0。
 
 重要：`armor_integrated_hud_missing.txt` 是资源时代留下的“缺失清单”，其中部分文字已经落后于当前实现。例如它仍描述黑色空槽显示。**实现行为以 Java 绘制逻辑和最新用户要求为准，不以该 TXT 为最终事实源。**
 

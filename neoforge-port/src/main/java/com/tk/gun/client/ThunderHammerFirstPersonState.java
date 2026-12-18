@@ -78,6 +78,14 @@ public final class ThunderHammerFirstPersonState {
 						? "GH_ATK_" + step + "_back-idle"
 						: "GH_ATK_" + step;
 			}
+		} else if (gun != null && gun.state == TkGun.State.FALL_ATTACK) {
+			resetRunBridges(gun.kineticSwordRunJump);
+			if (player.isOnGround()
+					&& !GunClientState.isMeleeJumpThrusterActive(id)) {
+				name = "GH-EX_ATK_fall_slam";
+			} else {
+				name = gun.kineticSwordRunJump ? "GS_run_fall-attack" : "fall-attack";
+			}
 		} else if (gun != null && gun.state == TkGun.State.SKILL_JUMP) {
 			resetRunBridges(gun.kineticSwordRunJump);
 			name = GunClientState.thunderHammerJumpAnimation(
@@ -103,12 +111,10 @@ public final class ThunderHammerFirstPersonState {
 			boolean sprintInput = player.isSprinting();
 			MinecraftClient client = MinecraftClient.getInstance();
 			boolean localPlayer = player == client.player;
-			if (localPlayer) {
-				sprintInput = sprintInput
-						|| client.options.sprintKey.isPressed();
-			}
+			boolean dashActive = GunClientState.dashing(id);
 			double runThreshold = wasRunning ? 0.18D : 0.25D;
 			boolean running = (!localPlayer || hasInput) && moving
+					&& dashActive
 					&& (sprintInput
 							|| "run".equals(walk)
 							|| player.getVelocity().horizontalLength() >= runThreshold);
@@ -174,7 +180,11 @@ public final class ThunderHammerFirstPersonState {
 		}
 		double speed = name.startsWith("GS_walk_")
 				|| "GS_run".equals(name)
-				? TkGunClient.walkAnimationSpeed(id) : 1.0D;
+				? TkGunClient.walkAnimationSpeed(id)
+				: (TkGun.isThunderHammerSlamAnimation(name)
+						&& MeleeImpactClientState.thunderHammerHitstopActive()
+						&& ThunderHammerParticleEvents.isStage34ImpactReached(player)
+						? 0.08D : 1.0D);
 		return new Snapshot(name, revision, speed);
 	}
 

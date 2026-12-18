@@ -23,7 +23,9 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.RotationAxis;
+import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
+import org.joml.Vector4f;
 import software.bernie.geckolib.cache.texture.AnimatableTexture;
 
 import java.io.InputStream;
@@ -244,7 +246,7 @@ public final class MechanicianArmorGeometry {
 				}
 				renderCube(matrices, consumers, geometry, cube, light,
 						player, 0.0F, 0.0F, 0.0F,
-						0.0F, 0.0F, 0.0F, null);
+						0.0F, 0.0F, 0.0F, null, null);
 			}
 		} finally {
 			matrices.pop();
@@ -361,7 +363,7 @@ public final class MechanicianArmorGeometry {
 				renderCube(matrices, consumers, geometry, cube, light,
 						entity, limbAngle, limbDistance, headYaw,
 						origin.pivotX, origin.pivotY, origin.pivotZ,
-						animation);
+						animation, part);
 			}
 		} finally {
 			matrices.pop();
@@ -377,7 +379,8 @@ public final class MechanicianArmorGeometry {
 		JumpBackpackClientState.Phase jumpPhase =
 				JumpBackpackClientState.phase(entityId);
 		if (jumpPhase == JumpBackpackClientState.Phase.READY_TO_FLY
-				|| jumpPhase == JumpBackpackClientState.Phase.FLYING) {
+				|| jumpPhase == JumpBackpackClientState.Phase.FLYING
+				|| jumpPhase == JumpBackpackClientState.Phase.HOVERING) {
 			return true;
 		}
 		com.tk.gun.item.CombatBackpackAnimation.Phase backpackPhase =
@@ -419,7 +422,8 @@ public final class MechanicianArmorGeometry {
 								   float limbDistance, float headYaw,
 								   float bonePivotX, float bonePivotY,
 								   float bonePivotZ,
-								   AnimationPose animation) {
+								   AnimationPose animation,
+								   Part bootNozzlePart) {
 		matrices.push();
 		try {
 			applyBoneTransforms(matrices, geometry, cube, animation,
@@ -450,7 +454,7 @@ public final class MechanicianArmorGeometry {
 						-(cube.pivotZ - bonePivotZ) * PIXEL);
 			}
 			drawCube(matrices, consumers, geometry, cube, light,
-					bonePivotX, bonePivotY, bonePivotZ);
+					bonePivotX, bonePivotY, bonePivotZ, entity, bootNozzlePart);
 		} finally {
 			matrices.pop();
 		}
@@ -589,7 +593,9 @@ public final class MechanicianArmorGeometry {
 								 VertexConsumerProvider consumers,
 								 Geometry geometry, Cube cube, int light,
 								 float bonePivotX,
-								 float bonePivotY, float bonePivotZ) {
+								 float bonePivotY, float bonePivotZ,
+								 LivingEntity entity,
+								 Part bootNozzlePart) {
 		float[] p = {
 				(cube.x0 - bonePivotX) * PIXEL,
 				(cube.y0 - bonePivotY) * PIXEL,
@@ -598,6 +604,8 @@ public final class MechanicianArmorGeometry {
 				(cube.y1 - bonePivotY) * PIXEL,
 				(cube.z1 - bonePivotZ) * PIXEL
 		};
+		MatrixStack.Entry entry = matrices.peek();
+		Matrix4f matrix = entry.getPositionMatrix();
 		Map<String, float[]> vertices = new HashMap<>();
 		// Minecraft model coordinates grow downward, so min-Y is the top face.
 		vertices.put("topLeftBack", new float[]{p[0], p[1], p[2]});
@@ -608,9 +616,6 @@ public final class MechanicianArmorGeometry {
 		vertices.put("topRightFront", new float[]{p[3], p[1], p[5]});
 		vertices.put("bottomLeftFront", new float[]{p[3], p[4], p[2]});
 		vertices.put("bottomRightFront", new float[]{p[3], p[4], p[5]});
-
-		MatrixStack.Entry entry = matrices.peek();
-		Matrix4f matrix = entry.getPositionMatrix();
 		for (Map.Entry<String, Face> entryFace : cube.faces.entrySet()) {
 			String direction = entryFace.getKey().toUpperCase(Locale.ROOT);
 			Face face = entryFace.getValue();
@@ -654,6 +659,45 @@ public final class MechanicianArmorGeometry {
 						.normal(entry, normal[0], normal[1], normal[2]);
 			}
 		}
+	}
+
+	private static void recordBootThrusterNozzle(Matrix4f matrix,
+												 float[] p,
+												 LivingEntity entity,
+												 Part bootNozzlePart) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.gameRenderer == null || client.world == null) {
+			return;
+		}
+		float tickDelta = client.getRenderTickCounter().getTickDelta(false);
+		float cx = (p[0] + p[3]) * 0.5F;
+		float cy = (p[1] + p[4]) * 0.5F;
+		float cz = (p[2] + p[5]) * 0.5F;
+		Vector4f transformed = matrix.transform(new Vector4f(cx, cy, cz, 1.0F));
+		if (!Float.isFinite(transformed.x) || !Float.isFinite(transformed.y)
+				|| !Float.isFinite(transformed.z)) {
+			return;
+		}
+		Vec3d renderSpace = new Vec3d(transformed.x, transformed.y, transformed.z);
+		Vec3d camera = client.gameRenderer.getCamera().getPos();
+		Vec3d entityAnchor = entity.getLerpedPos(tickDelta).add(0.0D, 0.45D, 0.0D);
+		Vec3d cameraRelative = renderSpace.add(camera);
+		Vec3d best = null;
+		double bestDistance = Double.MAX_VALUE;
+		for (Vec3d candidate : List.of(cameraRelative, renderSpace)) {
+			double distance = candidate.squaredDistanceTo(entityAnchor);
+			if (distance <= 6.25D && distance < bestDistance) {
+				best = candidate;
+				bestDistance = distance;
+			}
+		}
+		if (best == null) {
+			return;
+		}
+		ThrusterGlowParticle.NozzleSlot slot = bootNozzlePart == Part.LEFT_LEG
+				? ThrusterGlowParticle.NozzleSlot.BOOT_LEFT
+				: ThrusterGlowParticle.NozzleSlot.BOOT_RIGHT;
+		ThrusterGlowParticle.recordNozzlePosition(entity, slot, best, tickDelta);
 	}
 
 	private static float[][] faceUvsFlipbook(Face face, int width, int totalHeight,

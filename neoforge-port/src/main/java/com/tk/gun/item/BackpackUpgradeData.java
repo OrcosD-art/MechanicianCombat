@@ -61,7 +61,9 @@ public final class BackpackUpgradeData {
 	}
 
 	public static boolean canUseLauncher(ItemStack backpack) {
-		return hasCore(backpack) && hasLauncher(backpack);
+		return hasCore(backpack) && hasLauncher(backpack)
+				&& SuitProfessionRegistry.supportsLauncher(
+						backpack, launcherType(backpack));
 	}
 
 	public static boolean canUseJumpThruster(ItemStack backpack) {
@@ -79,7 +81,15 @@ public final class BackpackUpgradeData {
 	}
 
 	public static boolean canUseMissileBox(ItemStack backpack) {
-		return canUseJumpThruster(backpack) && hasMissileBox(backpack);
+		if (!canUseJumpThruster(backpack)
+				|| !SuitProfessionRegistry.supportsMissileBox(backpack)) {
+			return false;
+		}
+		if (SuitProfessionRegistry.isStrider(backpack)) {
+			return ArmorUpgradeData.hasStriderSkill(
+					backpack, ArmorUpgradeData.StriderSkill.LOCK_STRIKE);
+		}
+		return hasMissileBox(backpack);
 	}
 
 	public static boolean hasGolemCapsule(ItemStack backpack) {
@@ -150,15 +160,27 @@ public final class BackpackUpgradeData {
 	}
 
 	public static boolean canSummonGolems(ItemStack backpack) {
-		return canUseLauncher(backpack)
-				&& launcherType(backpack) == LauncherType.SUMMON_ANTENNA
-				&& hasGolemCapsule(backpack);
+		if (!canUseLauncher(backpack)
+				|| launcherType(backpack) != LauncherType.SUMMON_ANTENNA
+				|| !SuitProfessionRegistry.supportsGolemCapsule(backpack)) {
+			return false;
+		}
+		if (SuitProfessionRegistry.isHerald(backpack)) {
+			return ArmorUpgradeData.hasHeraldGolem(backpack);
+		}
+		return hasGolemCapsule(backpack);
 	}
 
 	public static boolean canSummonFortressDropPod(ItemStack backpack) {
-		return canUseLauncher(backpack)
-				&& launcherType(backpack) == LauncherType.SUMMON_ANTENNA
-				&& hasFortressCapsule(backpack);
+		if (!canUseLauncher(backpack)
+				|| launcherType(backpack) != LauncherType.SUMMON_ANTENNA
+				|| !SuitProfessionRegistry.supportsFortressCapsule(backpack)) {
+			return false;
+		}
+		if (SuitProfessionRegistry.isHerald(backpack)) {
+			return ArmorUpgradeData.hasHeraldFortress(backpack);
+		}
+		return hasFortressCapsule(backpack);
 	}
 
 	public static boolean canUseSummonPayload(ItemStack backpack) {
@@ -175,7 +197,8 @@ public final class BackpackUpgradeData {
 			case 3 -> LauncherType.SUMMON_ANTENNA;
 			case 4 -> LauncherType.JUMP_THRUSTER;
 			case 5 -> LauncherType.BATTLE_BANNER;
-			default -> LauncherType.PORTABLE;
+			default -> SuitProfessionRegistry.isGunner(backpack)
+					? LauncherType.AUTO : LauncherType.PORTABLE;
 		};
 	}
 

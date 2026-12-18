@@ -3,6 +3,7 @@ package com.tk.gun.client.rig;
 import com.tk.gun.TkGun;
 import com.tk.gun.client.GunClientState;
 import net.minecraft.client.render.LightmapTextureManager;
+import net.minecraft.client.render.OverlayTexture;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
@@ -223,7 +224,7 @@ public final class BowgunCloseCombatEffectLayer
 		VertexConsumer effectBuffer = bufferSource.getBuffer(effectLayer);
 		for (GeoCube cube : bone.getCubes()) {
 			poseStack.push();
-			renderUnshadedCube(poseStack, cube, effectBuffer, packedOverlay);
+			renderUnshadedCube(poseStack, cube, effectBuffer, OverlayTexture.DEFAULT_UV);
 			poseStack.pop();
 		}
 	}

@@ -1,6 +1,7 @@
 package com.tk.gun.client.rig;
 
 import com.tk.gun.TkGun;
+import net.minecraft.client.render.OverlayTexture;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
@@ -64,7 +65,7 @@ public class BowgunAirflowLayer extends GeoRenderLayer<BowgunRig> {
 			// 位置/朝向交给 GeckoLib 自个儿的 renderCube，和枪件走同一条路，不会跑偏。
 			GeoCube swapped = new GeoCube(requantify(cube.quads()), cube.pivot(), cube.rotation(),
 					cube.size(), cube.inflate(), cube.mirror());
-			this.renderer.renderCube(poseStack, swapped, buffer2, packedLight, packedOverlay, 0xFFFFFFFF);
+			this.renderer.renderCube(poseStack, swapped, buffer2, packedLight, OverlayTexture.DEFAULT_UV, 0xFFFFFFFF);
 		}
 		if (!logged) {
 			logged = true;

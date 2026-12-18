@@ -65,14 +65,13 @@ public final class TkGunTexts {
 		player.sendMessage(Text.literal(text), actionBar);
 	}
 
-	/** 专注提示：起身键和翻滚键使用玩家当前的自定义绑定。 */
+	/** 专注提示：起身键与下蹲共用潜行键，着甲翻滚键与疾跑键合并。 */
 	public static Text focusEnterText() {
 		return Text.literal(FOCUS_ENTER)
 				.append(Text.keybind("key.sneak"))
-				.append(Text.literal("/技能键起身    "))
-				.append(Text.keybind(CombatRollHook.isInstalled()
-						? "keybinds.combat_roll.roll" : "key.mechaniciancombat.roll"))
-				.append(Text.literal("/闪避键翻滚"));
+				.append(Text.literal("起身    "))
+				.append(Text.keybind("key.sprint"))
+				.append(Text.literal("闪避翻滚"));
 	}
 
 	/** 瞄准提示：右键使用原版 use 键的当前绑定。 */

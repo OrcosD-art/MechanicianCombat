@@ -63,8 +63,8 @@ public final class BackpackModificationTableScreen
 		if (client != null && client.player != null
 				&& com.tk.gun.client.ArmorDressingClientState
 						.mounted(client.player.getId())) {
-			if (client.options.inventoryKey.matchesKey(
-					keyCode, scanCode)) {
+			if (com.tk.gun.client.TkGunClient.matchesInventoryKey(
+					client, keyCode, scanCode)) {
 				com.tk.gun.client.TkGunClient
 						.suppressMountedStationUiKey(0);
 				ClientPlayNetworking.send(
@@ -117,14 +117,16 @@ public final class BackpackModificationTableScreen
 					(float) Math.toRadians(FIXED_PITCH),
 					(float) Math.toRadians(FIXED_YAW),
 					0.0F));
-			CombatBackpackGeoRenderer.get(
-					CombatBackpackGeoRenderer.usesBannerBackpack(stack))
-					.renderMaintenancePreview(
-					stack,
-					matrices,
-					context.getVertexConsumers(),
-					0x00F000F0,
-					OverlayTexture.DEFAULT_UV);
+			CombatBackpackGeoRenderer renderer =
+					CombatBackpackGeoRenderer.getForStack(stack);
+			if (renderer != null) {
+				renderer.renderMaintenancePreview(
+						stack,
+						matrices,
+						context.getVertexConsumers(),
+						0x00F000F0,
+						OverlayTexture.DEFAULT_UV);
+			}
 		} finally {
 			matrices.pop();
 		}

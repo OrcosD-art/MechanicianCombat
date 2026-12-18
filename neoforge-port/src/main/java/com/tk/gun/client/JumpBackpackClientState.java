@@ -9,6 +9,10 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.sound.MovingSoundInstance;
+import net.minecraft.client.sound.SoundInstance;
+import net.minecraft.sound.SoundCategory;
+import net.minecraft.sound.SoundEvent;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 
@@ -24,6 +28,7 @@ public final class JumpBackpackClientState {
 		IDLE,
 		READY_TO_FLY,
 		FLYING,
+		HOVERING,
 		FALLING,
 		CLOSE,
 		COOLDOWN
@@ -35,6 +40,8 @@ public final class JumpBackpackClientState {
 	private static final float MAX_ROLL_TILT_RAD = (float) Math.toRadians(12.0D);
 
 	private static final Map<Integer, Entry> ENTRIES = new HashMap<>();
+	private static final Map<Integer, ThrusterLoopSound> LOOP_SOUNDS =
+			new HashMap<>();
 	private static int ticks;
 	private static boolean sentJumpPressed;
 	private static boolean previousRollKey;
@@ -47,6 +54,7 @@ public final class JumpBackpackClientState {
 	private static boolean localFlightActive;
 	private static float smoothedFovScale = 1.0F;
 	private static long lastFovNanos;
+	private static ClientPlayerEntity lastLocalPlayer;
 
 	private static final class Entry {
 		Phase phase = Phase.IDLE;
@@ -68,13 +76,27 @@ public final class JumpBackpackClientState {
 						new JumpBackpackPayload(false, 0.0F, 0.0F, false));
 				sentJumpPressed = false;
 			}
-			previousRollKey = false;
-			airborneTicks = 0;
-			cancelledByRoll = false;
-			lastDirectionX = 0.0F;
-			lastDirectionZ = 0.0F;
-			localFlightActive = false;
-			predictedThrustTicks = 0;
+			clearLocalFlightControls();
+			lastLocalPlayer = null;
+			return;
+		}
+		if (player != lastLocalPlayer) {
+			if (lastLocalPlayer != null) {
+				ENTRIES.remove(lastLocalPlayer.getId());
+				JumpBackpackPlayerAnimation.clear(lastLocalPlayer);
+			}
+			clearLocalFlightControls();
+			lastLocalPlayer = player;
+		}
+		if (!player.isAlive()) {
+			if (sentJumpPressed) {
+				ClientPlayNetworking.send(
+						new JumpBackpackPayload(false, 0.0F, 0.0F, false));
+				sentJumpPressed = false;
+			}
+			clearLocalFlightControls();
+			ENTRIES.remove(player.getId());
+			JumpBackpackPlayerAnimation.clear(player);
 			return;
 		}
 
@@ -83,13 +105,24 @@ public final class JumpBackpackClientState {
 		handleJumpKey(client, jumpPressed);
 		predictLocalFlightVelocity(client, player, jumpPressed);
 		updateBodyTiltForPlayers(client);
+		updateThrusterLoopSounds(client);
 		if (TkGun.holdingGun(player)) {
 			// Gun rigs own every player body channel. Keep only the backpack item
 			// animation active while the gun animation is rendering the player.
-			JumpBackpackPlayerAnimation.clear(player.getUuid());
+			JumpBackpackPlayerAnimation.clear(player);
 		} else {
 			JumpBackpackPlayerAnimation.apply(player, phase(player.getId()));
 		}
+	}
+
+	private static void clearLocalFlightControls() {
+		previousRollKey = false;
+		airborneTicks = 0;
+		cancelledByRoll = false;
+		lastDirectionX = 0.0F;
+		lastDirectionZ = 0.0F;
+		localFlightActive = false;
+		predictedThrustTicks = 0;
 	}
 
 	/**
@@ -123,8 +156,7 @@ public final class JumpBackpackClientState {
 			return false;
 		}
 		ClientPlayerEntity player = client.player;
-		if (!BackpackUpgradeData.canUseJumpThruster(
-				BackpackPlatform.stack(player))) {
+		if (!com.tk.gun.item.ArmorUpgradeData.canUseStriderFreeFlight(player)) {
 			return false;
 		}
 		int playerId = player.getId();
@@ -182,8 +214,8 @@ public final class JumpBackpackClientState {
 		} else {
 			airborneTicks++;
 		}
-		boolean equipped = BackpackUpgradeData.canUseJumpThruster(
-				BackpackPlatform.stack(player));
+		boolean equipped = com.tk.gun.item.ArmorUpgradeData
+				.canUseStriderFreeFlight(player);
 		boolean rawJumpPressed = client.currentScreen == null && jumpPressed;
 		boolean rollPressed = client.currentScreen == null
 				&& TkGunClient.readRollKeyDown(client);
@@ -287,11 +319,11 @@ public final class JumpBackpackClientState {
 		int playerId = player.getId();
 		Phase current = phase(playerId);
 		boolean inFlight = (current == Phase.FLYING || current == Phase.READY_TO_FLY
+				|| current == Phase.HOVERING
 				|| (localFlightActive && current != Phase.FALLING && current != Phase.CLOSE))
 				&& !cancelledByRoll
 				&& canContinueFlight(player)
-				&& BackpackUpgradeData.canUseJumpThruster(
-						BackpackPlatform.stack(player))
+				&& com.tk.gun.item.ArmorUpgradeData.canUseStriderFreeFlight(player)
 				&& !CombatBackpackClientState.jumpEnergyLocked(playerId)
 				&& CombatBackpackClientState.jumpEnergyPixels(playerId) > 0;
 		if (!inFlight || player.isOnGround() && !sentJumpPressed) {
@@ -307,7 +339,8 @@ public final class JumpBackpackClientState {
 		boolean hovering = !keyHeld && !directional;
 		double speedMult = predictedThrustTicks < TkGun.JUMP_BACKPACK_START_BOOST_TICKS
 				? TkGun.JUMP_BACKPACK_START_SPEED_MULTIPLIER : 1.0D;
-		boolean unlimitedHeight = com.tk.gun.ArmorAbilities.hasBootThruster(player);
+		boolean unlimitedHeight = com.tk.gun.item.ArmorUpgradeData
+				.hasStriderHighEnergyEngine(player);
 		double remainingLift = predictedOriginY + TkGun.JUMP_BACKPACK_MAX_HEIGHT
 				- player.getY();
 		double targetVy;
@@ -477,6 +510,7 @@ public final class JumpBackpackClientState {
 		Phase next = switch (statusPhase) {
 			case CombatBackpackStatusPayload.PHASE_READY_TO_FLY -> Phase.READY_TO_FLY;
 			case CombatBackpackStatusPayload.PHASE_FLYING -> Phase.FLYING;
+			case CombatBackpackStatusPayload.PHASE_HOVERING -> Phase.HOVERING;
 			case CombatBackpackStatusPayload.PHASE_FALLING -> Phase.FALLING;
 			case CombatBackpackStatusPayload.PHASE_CLOSE -> Phase.CLOSE;
 			case CombatBackpackStatusPayload.PHASE_COOLDOWN -> Phase.COOLDOWN;
@@ -498,8 +532,8 @@ public final class JumpBackpackClientState {
 		}
 		if (client.world.getEntityById(playerId)
 				instanceof AbstractClientPlayerEntity player) {
-			if (TkGun.holdingGun(player)) {
-				JumpBackpackPlayerAnimation.clear(player.getUuid());
+			if (TkGun.holdingGun(player) || !player.isAlive()) {
+				JumpBackpackPlayerAnimation.clear(player);
 			} else {
 				JumpBackpackPlayerAnimation.apply(player, next);
 			}
@@ -512,7 +546,97 @@ public final class JumpBackpackClientState {
 	public static boolean isActive(int playerId) {
 		Phase phase = phase(playerId);
 		return phase == Phase.READY_TO_FLY || phase == Phase.FLYING
-				|| phase == Phase.FALLING;
+				|| phase == Phase.HOVERING || phase == Phase.FALLING;
+	}
+
+	/**
+	 * True while the jump thruster nozzles are actively burning fuel
+	 * (ignition, powered flight, special weapon thrust, or sustained hover).
+	 */
+	public static boolean isThrusterFiring(int playerId) {
+		Phase phase = phase(playerId);
+		return phase == Phase.READY_TO_FLY || phase == Phase.FLYING
+				|| phase == Phase.HOVERING;
+	}
+
+	private static void updateThrusterLoopSounds(MinecraftClient client) {
+		if (client == null || client.world == null || client.getSoundManager() == null) {
+			return;
+		}
+		LOOP_SOUNDS.values().removeIf(ThrusterLoopSound::isDone);
+		for (Map.Entry<Integer, Entry> pair : ENTRIES.entrySet()) {
+			int entityId = pair.getKey();
+			if (!isThrusterFiring(entityId)) {
+				continue;
+			}
+			if (!(client.world.getEntityById(entityId)
+					instanceof AbstractClientPlayerEntity entity)
+					|| !entity.isAlive()) {
+				continue;
+			}
+			ThrusterLoopSound existing = LOOP_SOUNDS.get(entityId);
+			if (existing == null || existing.isDone()
+					|| !client.getSoundManager().isPlaying(existing)) {
+				ThrusterLoopSound sound = new ThrusterLoopSound(entity);
+				LOOP_SOUNDS.put(entityId, sound);
+				client.getSoundManager().play(sound);
+			}
+		}
+	}
+
+	private static final class ThrusterLoopSound extends MovingSoundInstance {
+		private final AbstractClientPlayerEntity player;
+		private final int playerId;
+
+		private ThrusterLoopSound(AbstractClientPlayerEntity player) {
+			super(SoundEvent.of(TkGun.SND_THRUSTER_LOOP), SoundCategory.PLAYERS,
+					SoundInstance.createRandom());
+			this.player = player;
+			this.playerId = player.getId();
+			this.repeat = true;
+			this.repeatDelay = 0;
+			this.volume = 0.08F;
+			this.pitch = 1.0F;
+			this.x = player.getX();
+			this.y = player.getY() + 0.8D;
+			this.z = player.getZ();
+		}
+
+		@Override
+		public boolean shouldAlwaysPlay() {
+			return true;
+		}
+
+		@Override
+		public void tick() {
+			MinecraftClient client = MinecraftClient.getInstance();
+			if (client == null || client.world == null
+					|| player.isRemoved() || !player.isAlive()
+					|| client.world.getEntityById(playerId) != player) {
+				setDone();
+				return;
+			}
+			this.x = player.getX();
+			this.y = player.getY() + 0.8D;
+			this.z = player.getZ();
+			if (isThrusterFiring(playerId)) {
+				boolean hovering = phase(playerId) == Phase.HOVERING;
+				double horizontalSpeed = player.getVelocity().horizontalLength();
+				float targetVolume = hovering ? 0.28F : 0.44F;
+				float targetPitch = hovering
+						? 0.88F
+						: (float) MathHelper.clamp(
+								0.98D + horizontalSpeed * 0.16D, 0.96D, 1.14D);
+				this.volume = MathHelper.lerp(0.32F, this.volume, targetVolume);
+				this.pitch = MathHelper.lerp(0.25F, this.pitch, targetPitch);
+			} else {
+				this.volume -= 0.15F;
+				if (this.volume <= 0.01F) {
+					this.volume = 0.0F;
+					setDone();
+				}
+			}
+		}
 	}
 
 	/**
@@ -531,25 +655,31 @@ public final class JumpBackpackClientState {
 
 	public static void reset(int playerId) {
 		ENTRIES.remove(playerId);
+		ThrusterLoopSound sound = LOOP_SOUNDS.remove(playerId);
 		MinecraftClient client = MinecraftClient.getInstance();
-		if (client.world != null
+		if (sound != null && client != null && client.getSoundManager() != null) {
+			client.getSoundManager().stop(sound);
+		}
+		if (client != null && client.world != null
 				&& client.world.getEntityById(playerId)
 						instanceof AbstractClientPlayerEntity player) {
-			JumpBackpackPlayerAnimation.clear(player.getUuid());
+			JumpBackpackPlayerAnimation.clear(player);
 		}
 	}
 
 	public static void resetAll() {
 		ENTRIES.clear();
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client != null && client.getSoundManager() != null) {
+			for (ThrusterLoopSound sound : LOOP_SOUNDS.values()) {
+				client.getSoundManager().stop(sound);
+			}
+		}
+		LOOP_SOUNDS.clear();
 		JumpBackpackPlayerAnimation.clearAll();
 		sentJumpPressed = false;
-		previousRollKey = false;
-		airborneTicks = 0;
-		cancelledByRoll = false;
-		lastDirectionX = 0.0F;
-		lastDirectionZ = 0.0F;
-		localFlightActive = false;
-		predictedThrustTicks = 0;
+		clearLocalFlightControls();
+		lastLocalPlayer = null;
 		smoothedFovScale = 1.0F;
 		lastFovNanos = 0L;
 	}

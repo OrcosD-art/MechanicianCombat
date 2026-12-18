@@ -159,6 +159,19 @@ public final class MeleeHitboxDebugRenderer {
 										? " EX3 9-block radius centered"
 										: " EX6 9-block radius centered"));
 			}
+			if (entry.kineticSwordAccelerationAttack) {
+				double radius = TkGun.KINETIC_SWORD_RUN_ATTACK_RADIUS;
+				return new HitVolume(Shape.SPHERE,
+						player.getBoundingBox().getCenter(),
+						new Vec3d(1.0D, 0.0D, 0.0D),
+						new Vec3d(0.0D, 1.0D, 0.0D),
+						new Vec3d(0.0D, 0.0D, 1.0D),
+						radius, radius, radius,
+						net.minecraft.text.Text.translatable(
+								"item.mechaniciancombat.kinetic_sword")
+								.getString()
+								+ " GS_run_ATK center D=6");
+			}
 			int step = kineticSwordStep(entry);
 			boolean finisher = entry.kineticSwordSpecial <= 0
 					&& step == 6 && entry.elapsed >=
@@ -294,9 +307,6 @@ public final class MeleeHitboxDebugRenderer {
 
 	private static int kineticSwordStep(GunClientState.Entry entry) {
 		int step = Math.max(1, Math.min(6, entry.shotIndex));
-		if (entry.kineticSwordAccelerationAttack) {
-			return 5;
-		}
 		if (entry.kineticSwordSpecial <= 0) {
 			return step;
 		}

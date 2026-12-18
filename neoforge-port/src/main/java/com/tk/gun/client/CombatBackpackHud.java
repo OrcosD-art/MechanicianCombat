@@ -7,6 +7,7 @@ import com.tk.gun.net.CombatBackpackStatusPayload;
 import com.tk.gun.TkGunServer;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.Identifier;
 
@@ -21,7 +22,7 @@ public final class CombatBackpackHud {
 	private static final int SLOT_WIDTH = 105;
 	private static final int SLOT_HEIGHT = 41;
 	private static final int BATTLE_BANNER_TEXTURE_SIZE = 112;
-	/** The authored text strip starts 71 px below the top of the 112 px panel. */
+	/** The authored panel starts 71 px below the top of the 112 px texture. */
 	private static final int BATTLE_BANNER_TEXTURE_Y = -71;
 	private static final int BATTLE_BANNER_ICON_X = 72;
 	private static final int BATTLE_BANNER_ICON_Y = 88;
@@ -60,6 +61,25 @@ public final class CombatBackpackHud {
 		}
 	}
 
+	/**
+	 * True when this HUD is rendering the battle-banner panel and therefore owns
+	 * the shoulder-shield and guardian-totem indicators.
+	 */
+	public static boolean isBattleBannerPanelVisible(ClientPlayerEntity player) {
+		if (player == null) {
+			return false;
+		}
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client.world == null || client.options.hudHidden
+				|| !HelmetClientState.isVisorOccluded(player)) {
+			return false;
+		}
+		ItemStack backpack = BackpackPlatform.stack(player);
+		return BackpackUpgradeData.canUseLauncher(backpack)
+				&& BackpackUpgradeData.launcherType(backpack)
+						== BackpackUpgradeData.LauncherType.BATTLE_BANNER;
+	}
+
 	private static void renderBackpack(DrawContext context, MinecraftClient client,
 			int id, BackpackUpgradeData.LauncherType launcherType) {
 		int phase = CombatBackpackClientState.statusPhase(id);
@@ -72,24 +92,37 @@ public final class CombatBackpackHud {
 			return;
 		}
 		if (launcherType == BackpackUpgradeData.LauncherType.SUMMON_ANTENNA) {
-			renderSummonAntenna(context, phase, remaining);
+			renderSummonAntenna(context, client, phase, remaining);
 			return;
 		}
 		if (launcherType == BackpackUpgradeData.LauncherType.BATTLE_BANNER) {
 			renderBattleBanner(context, client);
 			return;
 		}
-		int maxCharges = launcherType == BackpackUpgradeData.LauncherType.AUTO ? 10 : 3;
+		ItemStack backpack = BackpackPlatform.stack(client.player);
+		if (launcherType == BackpackUpgradeData.LauncherType.AUTO
+				&& !com.tk.gun.item.ArmorUpgradeData.hasGunnerLauncher(backpack)) {
+			boolean locked = CombatBackpackClientState.targetEntityId(id) >= 0;
+			String radarState = phase == CombatBackpackStatusPayload.PHASE_AUTO_ACTIVE
+					? (locked ? "雷达：已锁定" : "雷达：扫描中")
+					: (locked ? "雷达：标记中" : "雷达：待命");
+			int range = (int) com.tk.gun.item.ArmorUpgradeData
+					.gunnerRadarRange(client.player);
+			renderSlot(context, new TextLines(radarState, "探测 " + range + "格"));
+			return;
+		}
+		int maxCharges = launcherType == BackpackUpgradeData.LauncherType.AUTO
+				? com.tk.gun.item.ArmorUpgradeData.gunnerMaxCharges(backpack) : 3;
 		String stateText = switch (phase) {
 			case CombatBackpackStatusPayload.PHASE_COOLDOWN ->
-					"背包：装填" + Math.max(1, (remaining + 19) / 20) + "秒";
+					"炮台：冷却" + Math.max(1, (remaining + 19) / 20) + "秒";
 			case CombatBackpackStatusPayload.PHASE_MARKED ->
-					"背包：已标记";
+					"炮台：探针锁定";
 			case CombatBackpackStatusPayload.PHASE_AUTO_ACTIVE ->
-					"背包：自动攻击";
+					"炮台：自动射击";
 			case CombatBackpackStatusPayload.PHASE_AUTO_PAUSED ->
-					"背包：自动待命";
-			default -> "背包：预备";
+					"炮台：待命";
+			default -> "炮台：预备";
 		};
 		renderSlot(context, new TextLines(stateText,
 				"充能 " + charges + "/" + maxCharges));
@@ -97,8 +130,6 @@ public final class CombatBackpackHud {
 
 	private static void renderBattleBanner(DrawContext context,
 			MinecraftClient client) {
-		boolean cooling = client.player.getItemCooldownManager()
-				.isCoolingDown(TkGunServer.WAR_BANNER);
 		int x = panelX(context.getScaledWindowWidth());
 		int y = panelY(context.getScaledWindowHeight());
 		int textureY = y + BATTLE_BANNER_TEXTURE_Y;
@@ -107,8 +138,7 @@ public final class CombatBackpackHud {
 				BATTLE_BANNER_TEXTURE_SIZE,
 				BATTLE_BANNER_TEXTURE_SIZE,
 				BATTLE_BANNER_TEXTURE_SIZE);
-		drawText(context, x, y, new TextLines("战旗背包",
-				cooling ? "状态：冷却" : "状态：就绪"));
+		ArmorAbilityIconHud.renderBattleBannerIcons(context, x, y);
 		ItemStack icon = BackpackLauncherRules.createBattleBannerIcon();
 		int iconX = x + BATTLE_BANNER_ICON_X;
 		int iconY = textureY + BATTLE_BANNER_ICON_Y;
@@ -145,30 +175,37 @@ public final class CombatBackpackHud {
 	}
 
 	private static void renderSummonAntenna(DrawContext context,
-			int phase, int remaining) {
-		String stateText = switch (phase) {
-			case CombatBackpackStatusPayload.PHASE_COOLDOWN ->
-					net.minecraft.text.Text.translatable(
-							"hud.mechaniciancombat.summon_antenna.cooldown",
-							Math.max(1, (remaining + 19) / 20)).getString();
-			case CombatBackpackStatusPayload.PHASE_SUMMON_READY ->
-					net.minecraft.text.Text.translatable(
-							"hud.mechaniciancombat.summon_antenna.ready").getString();
-			case CombatBackpackStatusPayload.PHASE_SUMMON_ARMED ->
-					net.minecraft.text.Text.translatable(
-							"hud.mechaniciancombat.summon_antenna.armed").getString();
-			case CombatBackpackStatusPayload.PHASE_SUMMON_MARKED ->
-					net.minecraft.text.Text.translatable(
-							"hud.mechaniciancombat.summon_antenna.marked").getString();
-			case CombatBackpackStatusPayload.PHASE_SUMMON_CAST ->
-					net.minecraft.text.Text.translatable(
-							"hud.mechaniciancombat.summon_antenna.cast").getString();
-			default -> net.minecraft.text.Text.translatable(
+			MinecraftClient client, int phase, int remaining) {
+		String selected = HeraldWheelClientState.selectedSummonId(client);
+		if (selected == null || selected.isEmpty()) {
+			String primary = net.minecraft.text.Text.translatable(
 					"hud.mechaniciancombat.summon_antenna.dormant").getString();
-		};
-		String chargeText = net.minecraft.text.Text.translatable(
-				"hud.mechaniciancombat.summon_antenna.charge").getString();
-		renderSlot(context, new TextLines(stateText, chargeText));
+			String secondary = net.minecraft.text.Text.translatable(
+					"hud.mechaniciancombat.herald_wheel.no_summon").getString();
+			renderSlot(context, new TextLines(primary, secondary));
+			return;
+		}
+		String name = HeraldWheelHud.summonDisplayName(selected).getString();
+		int summonCd = HeraldWheelClientState.cooldownTicksFor(selected);
+		String stateText;
+		if (phase == CombatBackpackStatusPayload.PHASE_SUMMON_CAST) {
+			stateText = name + "：" + net.minecraft.text.Text.translatable(
+					"hud.mechaniciancombat.summon_antenna.cast").getString();
+		} else if (summonCd > 0) {
+			stateText = name + "：" + Math.max(1, (summonCd + 19) / 20) + "秒";
+		} else if (phase == CombatBackpackStatusPayload.PHASE_COOLDOWN) {
+			stateText = name + "：" + Math.max(1, (remaining + 19) / 20) + "秒";
+		} else if (phase == CombatBackpackStatusPayload.PHASE_SUMMON_MARKED) {
+			stateText = name + "：已锁定";
+		} else if (phase == CombatBackpackStatusPayload.PHASE_SUMMON_READY
+				|| phase == CombatBackpackStatusPayload.PHASE_SUMMON_ARMED) {
+			stateText = name + "：待命";
+		} else {
+			stateText = name + "：就绪";
+		}
+		String hintText = net.minecraft.text.Text.translatable(
+				"hud.mechaniciancombat.herald.controls_hint").getString();
+		renderSlot(context, new TextLines(stateText, hintText));
 	}
 
 	private static void renderSlot(DrawContext context, TextLines lines) {

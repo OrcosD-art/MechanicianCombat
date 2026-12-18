@@ -58,6 +58,7 @@ public final class KineticSwordFirstPersonRenderer
 		instance.currentItemStack = stack;
 		boolean animationChanged = !snapshot.animation().equals(lastAnimation);
 		boolean actionClip = snapshot.animation().startsWith("GS_ATK_")
+				|| "GS_run_ATK".equals(snapshot.animation())
 				|| snapshot.animation().startsWith("chain_")
 				|| "jump".equals(snapshot.animation())
 				|| "GS_run_jump".equals(snapshot.animation());

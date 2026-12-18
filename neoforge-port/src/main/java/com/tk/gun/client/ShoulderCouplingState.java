@@ -63,6 +63,12 @@ public final class ShoulderCouplingState {
 			// free, but must never write that heading while the strike is active.
 			return false;
 		}
+		if (state != null && (state.state == TkGun.State.FALL_ATTACK
+				|| state.state == TkGun.State.FALL_ATTACK_RECOVERY)) {
+			// Keep camera/body decoupled during held-right-click fall attacks so
+			// ShoulderSurfing never fights ThunderHammerExAimController's per-tick turn cap.
+			return false;
+		}
 		if (TkGun.isMeleeWeapon(client.player)
 				&& client.options.useKey.isPressed()) {
 			return true;
@@ -156,6 +162,12 @@ public final class ShoulderCouplingState {
 			return state.kineticSwordAccelerationAttack ? 25
 					: state.dashMeleeActive ? 20
 							: state.meleeHoldOver ? 13 : 27;
+		}
+		if (state != null && state.state == TkGun.State.FALL_ATTACK) {
+			return 18;
+		}
+		if (state != null && state.state == TkGun.State.FALL_ATTACK_RECOVERY) {
+			return 19;
 		}
 		if (TkGun.isMeleeWeapon(client.player)
 				&& client.options.useKey.isPressed()) {
@@ -277,7 +289,10 @@ public final class ShoulderCouplingState {
 				|| client.options.leftKey.isPressed()
 				|| client.options.rightKey.isPressed();
 		boolean vanillaSprintInput = client.options.sprintKey.isPressed()
-				&& movementKey && !TkGun.holdingGun(client.player);
+				&& movementKey
+				&& !TkGun.holdingGun(client.player)
+				&& !com.tk.gun.item.MechanicianUndersuitItem
+						.canUseArmorDodge(client.player);
 		return client.player.isSprinting()
 				|| GunClientState.dashing(client.player.getId())
 				|| GunClientState.rolling(client.player.getId())

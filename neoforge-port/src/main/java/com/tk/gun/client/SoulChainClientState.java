@@ -14,12 +14,14 @@ public final class SoulChainClientState {
 
 	public record Effect(List<Node> nodes, long expiresAt, long startedAt) {
 		public float alphaAt(long now) {
+			long fadeTicks = 20L;
+			long holdTicks = Math.max(0L, (expiresAt - startedAt) - fadeTicks);
 			long elapsed = Math.max(0L, now - startedAt);
-			if (elapsed <= 10L) {
+			if (elapsed <= holdTicks) {
 				return 1.0F;
 			}
 			return Math.max(0.0F,
-					1.0F - (elapsed - 10L) / 20.0F);
+					1.0F - (elapsed - holdTicks) / (float) fadeTicks);
 		}
 	}
 

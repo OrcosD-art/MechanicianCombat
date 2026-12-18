@@ -8,6 +8,12 @@ final class CombatRollBridge {
 		TkGun.LOGGER.info("[mechaniciancombat] Combat Roll 已接入：ROLL 窗口按资源 `roll` 动画长度 = {} tick",
 				CombatRollHook.ROLL_DURATION);
 		ServerSideRollEvents.PLAYER_START_ROLLING.register((player, direction) -> {
+			if (com.tk.gun.item.MechanicianUndersuitItem
+					.isWearingFullSet(player) || TkGun.holdingGun(player)) {
+				// Mod dodge is merged onto the sprint key and driven directly
+				// by GunRollPayload / mod-native roll.
+				return;
+			}
 			boolean holdingGun = TkGun.holdingGun(player);
 			boolean armorDodge = com.tk.gun.item.MechanicianUndersuitItem
 					.canUseArmorDodge(player);

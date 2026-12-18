@@ -46,9 +46,12 @@ public final class CombatBackpackRigLayer extends GeoRenderLayer<BowgunRig> {
 			// GeckoLib translates away from the chest bone's (0,12,0) pivot before
 			// invoking renderForBone; shift back up 12 px to align with waist y=12.
 			matrices.translate(0.0D, 12.0D / 16.0D, 0.0D);
-			CombatBackpackGeoRenderer.get(
-					CombatBackpackGeoRenderer.usesBannerBackpack(stack)).renderAttached(
-					stack, player, matrices, consumers, light, tickDelta);
+			CombatBackpackGeoRenderer renderer =
+					CombatBackpackGeoRenderer.getForStack(stack);
+			if (renderer != null) {
+				renderer.renderAttached(
+						stack, player, matrices, consumers, light, tickDelta);
+			}
 		} finally {
 			matrices.pop();
 		}

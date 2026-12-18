@@ -55,7 +55,33 @@ public final class ThunderHammerFpaItem extends Item implements GeoItem {
 						return PlayState.STOP;
 					}
 					return state.setAndContinue(rawFor(name));
-				})
+				}) {
+			private double lastRawTick = Double.NaN;
+			private double integratedTick = 0.0D;
+
+			@Override
+			protected double adjustTick(double tick) {
+				if (this.shouldResetTick) {
+					if (getAnimationState() != State.STOPPED) {
+						this.tickOffset = tick;
+					}
+					this.shouldResetTick = false;
+					this.lastRawTick = tick;
+					this.integratedTick = 0.0D;
+					return 0.0D;
+				}
+				double speed = Math.max(0.0D, getAnimationSpeed());
+				if (Double.isNaN(this.lastRawTick) || tick < this.lastRawTick) {
+					this.lastRawTick = tick;
+					this.integratedTick = Math.max(0.0D, tick - this.tickOffset) * speed;
+					return this.integratedTick;
+				}
+				double dt = tick - this.lastRawTick;
+				this.lastRawTick = tick;
+				this.integratedTick += dt * speed;
+				return this.integratedTick;
+			}
+		}
 				.setAnimationSpeedHandler(item -> clientSpeedSupplier.getAsDouble())
 				.setSoundKeyframeHandler(event -> { })
 				.setCustomInstructionKeyframeHandler(event -> { })

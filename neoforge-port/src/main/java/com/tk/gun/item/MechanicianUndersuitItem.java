@@ -18,7 +18,9 @@ import net.minecraft.item.ArmorMaterials;
 import net.minecraft.registry.entry.RegistryEntry;
 import net.minecraft.sound.SoundEvent;
 import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.Hand;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.TypedActionResult;
 import net.minecraft.world.World;
 import software.bernie.geckolib.animatable.GeoItem;
@@ -37,9 +39,25 @@ public final class MechanicianUndersuitItem extends Item
 			RawAnimation.begin().thenLoop("idle");
 	private final AnimatableInstanceCache cache =
 			GeckoLibUtil.createInstanceCache(this);
+	private final Identifier defaultProfessionId;
 
 	public MechanicianUndersuitItem(Settings settings) {
+		this(settings, SuitProfessionRegistry.WARDEN_ID);
+	}
+
+	public MechanicianUndersuitItem(Settings settings,
+			Identifier defaultProfessionId) {
 		super(settings);
+		this.defaultProfessionId = defaultProfessionId == null
+				? SuitProfessionRegistry.WARDEN_ID : defaultProfessionId;
+	}
+
+	public Identifier defaultProfessionId() {
+		return defaultProfessionId;
+	}
+
+	public static SuitProfession profession(ItemStack stack) {
+		return SuitProfessionRegistry.resolve(stack);
 	}
 
 	public static Settings createSettings() {
@@ -158,8 +176,16 @@ public final class MechanicianUndersuitItem extends Item
 	public void appendTooltip(ItemStack stack, TooltipContext context,
 							  List<Text> tooltip, TooltipType type) {
 		super.appendTooltip(stack, context, tooltip, type);
+		SuitProfession profession = SuitProfessionRegistry.resolve(stack);
+		tooltip.add(Text.translatable(
+				"tooltip.mechaniciancombat.undersuit_profession",
+				profession.displayName().copy().formatted(Formatting.GOLD))
+				.formatted(Formatting.AQUA));
 		TooltipDetails.addSummary(tooltip,
 				"tooltip.mechaniciancombat.mechanician_undersuit");
+		tooltip.add(Text.translatable(
+				"tooltip.mechaniciancombat.undersuit_u_slot")
+				.formatted(Formatting.DARK_GRAY));
 	}
 
 	@Override

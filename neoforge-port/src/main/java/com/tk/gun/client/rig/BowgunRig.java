@@ -63,7 +63,33 @@ public final class BowgunRig implements GeoReplacedEntity {
 
 	@Override
 	public void registerControllers(AnimatableManager.ControllerRegistrar registrar) {
-		registrar.add(new AnimationController<>(this, "rig", 1, this::pick)
+		registrar.add(new AnimationController<>(this, "rig", 1, this::pick) {
+			private double lastRawTick = Double.NaN;
+			private double integratedTick = 0.0D;
+
+			@Override
+			protected double adjustTick(double tick) {
+				if (this.shouldResetTick) {
+					if (getAnimationState() != State.STOPPED) {
+						this.tickOffset = tick;
+					}
+					this.shouldResetTick = false;
+					this.lastRawTick = tick;
+					this.integratedTick = 0.0D;
+					return 0.0D;
+				}
+				double speed = Math.max(0.0D, getAnimationSpeed());
+				if (Double.isNaN(this.lastRawTick) || tick < this.lastRawTick) {
+					this.lastRawTick = tick;
+					this.integratedTick = Math.max(0.0D, tick - this.tickOffset) * speed;
+					return this.integratedTick;
+				}
+				double dt = tick - this.lastRawTick;
+				this.lastRawTick = tick;
+				this.integratedTick += dt * speed;
+				return this.integratedTick;
+			}
+		}
 				.setAnimationSpeedHandler(rig -> {
 					double speed = animationSpeed();
 					logSwitch(currentAnimationName, speed);
@@ -174,7 +200,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 			return;
 		}
 		boolean stage34Impact = "thunder_big".equals(effect)
-				&& "GH-EX_ATK_stage3/4".equals(currentAnimationName);
+				&& TkGun.isThunderHammerSlamAnimation(currentAnimationName);
 		if (!stage34Impact
 				&& ("thunder".equals(effect) || "thunder_big".equals(effect))
 				&& currentAnimationName != null
@@ -659,6 +685,11 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (!(entity instanceof net.minecraft.entity.player.PlayerEntity player)) {
 			return play(state, "idle");
 		}
+		if (entry != null && entry.state == TkGun.State.FALL_ATTACK) {
+			resetKineticRunAnimationBridges(entry.kineticSwordRunJump);
+			state.getController().transitionLength(0);
+			return play(state, entry.kineticSwordRunJump ? "GS_run_fall" : "GS_ATK_6_EX2");
+		}
 		if (entry != null && entry.state == TkGun.State.SKILL_JUMP) {
 			resetKineticRunAnimationBridges(entry.kineticSwordRunJump);
 			if (entry.shotSeq != lastSkillJumpShotSeq) {
@@ -683,10 +714,12 @@ public final class BowgunRig implements GeoReplacedEntity {
 				String name = entry.meleeReturning
 						? TkGun.kineticSwordBackIdleAnimation(
 								step, entry.kineticSwordSpecial)
-						: entry.kineticSwordSpecial > 0
-								? TkGun.kineticSwordSpecialAnimation(
-										entry.kineticSwordSpecial)
-								: "GS_ATK_" + step;
+						: entry.kineticSwordAccelerationAttack
+								? "GS_run_ATK"
+								: entry.kineticSwordSpecial > 0
+										? TkGun.kineticSwordSpecialAnimation(
+												entry.kineticSwordSpecial)
+										: "GS_ATK_" + step;
 				if (entry.meleeReturning && name.endsWith("_back-idle")) {
 					if (entry.shotSeq == kineticBackIdleShotSeq) {
 						state.getController().transitionLength(0);
@@ -740,18 +773,16 @@ public final class BowgunRig implements GeoReplacedEntity {
 		net.minecraft.client.MinecraftClient client =
 				net.minecraft.client.MinecraftClient.getInstance();
 		boolean localPlayer = entity == client.player;
-		if (localPlayer) {
-			sprintInput = sprintInput || client.options.sprintKey.isPressed();
-		}
+		boolean dashActive = GunClientState.dashing(entity.getId());
 		if (chainReady) {
-			// The chain-ready input shares the sprint key. While ready, the
-			// authored four-way walk set must own the legs instead of GS_run.
+			// While chain-ready, the authored four-way walk set owns the legs
+			// unless boosted dash is active.
 			sprintInput = false;
 		}
 		double speed = player.getVelocity().horizontalLength();
 		double runSpeedThreshold = kineticWasRunning ? 0.18D : 0.25D;
 		boolean dashForwardRun = chainReady
-				&& GunClientState.dashing(entity.getId())
+				&& dashActive
 				&& "run".equals(walk);
 		// For the local player, releasing movement keys immediately stops sprint
 		// and prevents friction coasting from falling into GS_walk_front after
@@ -759,6 +790,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 		boolean canLocomote = !localPlayer || hasInput;
 		boolean running = (!chainReady || dashForwardRun)
 				&& (canLocomote || dashForwardRun) && moving
+				&& dashActive
 				&& (walk != null && "run".equals(walk)
 						|| sprintInput || speed >= runSpeedThreshold);
 		int nowTicks = TkGunClient.ticks();
@@ -833,6 +865,24 @@ public final class BowgunRig implements GeoReplacedEntity {
 				return play(state, name);
 			}
 		}
+		if (entry != null && entry.state == TkGun.State.FALL_ATTACK) {
+			resetKineticRunAnimationBridges(entry.kineticSwordRunJump);
+			if (player.isOnGround()
+					&& !GunClientState.isMeleeJumpThrusterActive(entity.getId())) {
+				// 0-tick client local touchdown pre-switch: start GH-EX_ATK_fall_slam
+				// immediately on ground contact without waiting for server MELEE RTT.
+				state.getController().transitionLength(0);
+				return play(state, "GH-EX_ATK_fall_slam");
+			}
+			if (entry.shotSeq != lastSkillJumpShotSeq) {
+				lastSkillJumpShotSeq = entry.shotSeq;
+				state.getController().forceAnimationReset();
+			}
+			state.getController().transitionLength(0);
+			return play(state,
+					entry.kineticSwordRunJump
+							? "GS_run_fall-attack" : "fall-attack");
+		}
 		if (entry != null && entry.state == TkGun.State.SKILL_JUMP) {
 			resetKineticRunAnimationBridges(entry.kineticSwordRunJump);
 			if (entry.shotSeq != lastSkillJumpShotSeq) {
@@ -882,20 +932,19 @@ public final class BowgunRig implements GeoReplacedEntity {
 		net.minecraft.client.MinecraftClient client =
 				net.minecraft.client.MinecraftClient.getInstance();
 		boolean localPlayer = entity == client.player;
-		if (localPlayer) {
-			sprintInput = sprintInput || client.options.sprintKey.isPressed();
-		}
+		boolean dashActive = GunClientState.dashing(entity.getId());
 		if (chainReady) {
 			sprintInput = false;
 		}
 		double speed = player.getVelocity().horizontalLength();
 		double hammerRunThreshold = kineticWasRunning ? 0.18D : 0.25D;
 		boolean dashForwardRun = chainReady
-				&& GunClientState.dashing(entity.getId())
+				&& dashActive
 				&& "run".equals(walk);
 		boolean canLocomote = !localPlayer || hasInput;
 		boolean running = (!chainReady || dashForwardRun)
 				&& (canLocomote || dashForwardRun) && moving
+				&& dashActive
 				&& (sprintInput || "run".equals(walk)
 						|| speed >= hammerRunThreshold);
 		boolean wasRunningBefore = kineticWasRunning;
@@ -1053,6 +1102,12 @@ public final class BowgunRig implements GeoReplacedEntity {
 				return baseTicks / (double) Math.max(1, sword.total);
 			}
 		}
+		if (TkGun.isThunderHammerSlamAnimation(currentAnimationName)
+				&& com.tk.gun.client.MeleeImpactClientState.thunderHammerHitstopActive()
+				&& ThunderHammerParticleEvents.isStage34ImpactReached(player)
+				&& player == net.minecraft.client.MinecraftClient.getInstance().player) {
+			return 0.08D;
+		}
 		// 架枪三档（慢/快/滑铲抢枪）都写在 GunClientState.speedFor 里，和 TkGun.AIM_TICKS_* 一套数
 		return GunClientState.speedFor(player.getId());
 	}
@@ -1114,6 +1169,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 			if (!player.isOnGround()
 					|| swordState != null
 							&& (swordState.state == TkGun.State.SKILL_JUMP
+									|| swordState.state == TkGun.State.FALL_ATTACK
 									|| swordState.state == TkGun.State.IDLE
 											&& player.isOnGround()
 											&& TkGunClient.ticks()
@@ -1222,9 +1278,11 @@ public final class BowgunRig implements GeoReplacedEntity {
 		}
 		boolean changed = !play.equals(upperName);
 		if (changed) {
+			boolean reloadToIdleUpper = "reload_upper".equals(upperName)
+					&& "idle_upper".equals(play);
 			upperName = play;
 			state.getController().transitionLength(
-					isHipAimTransition(play) ? 0 : 1);
+					(isHipAimTransition(play) || reloadToIdleUpper) ? 0 : 1);
 			return state.setAndContinue(RawAnimation.begin().thenPlayAndHold(play));
 		}
 		if (newShot) {
@@ -1468,6 +1526,13 @@ public final class BowgunRig implements GeoReplacedEntity {
 						|| entry.state == TkGun.State.SLIDE_READY)) {
 			state.getController().transitionLength(2);
 			return state.setAndContinue(rawFor("open"));
+		}
+		// Keep Veritas folded/deployed geometry steady across manual reload so
+		// blades and side plates never pop open on start and snap shut on idle.
+		if (gunId.equals(TkGun.id("veritas_et_justitia"))
+				&& entry.state == TkGun.State.RELOAD) {
+			state.getController().transitionLength(0);
+			return state.setAndContinue(rawFor(entry.focus ? "open" : "close"));
 		}
 		// The accelerated run is a complete authored locomotion clip, including
 		// the gun subtree. gun_pose is registered after the rig controller, so
@@ -2009,7 +2074,12 @@ public final class BowgunRig implements GeoReplacedEntity {
 						? play(state, walkOrIdleLower(entity))
 						: play(state, "reload_lower");
 			}
-			return play(state, walkOrIdleLower(entity));
+			String lowerNext = walkOrIdleLower(entity);
+			if ("reload_lower".equals(currentAnimationName)
+					&& "idle_lower".equals(lowerNext)) {
+				state.getController().transitionLength(0);
+			}
+			return play(state, lowerNext);
 		}
 		if (e != null && e.active()) {
 			switch (e.state) {
@@ -2024,6 +2094,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 					// 每发动画名称不同；重新装填后重复使用同一动画时，需要新的 RawAnimation 实例才能重播。
 					// 给一个新实例。（抬枪角度由动画里的 Molang 自己算，见上面的注释。）
 					String name = TkGun.shotAnimation(e.shotIndex, e.maxShotIndex);
+					state.getController().transitionLength(0);
 					// **靠服务端的射击序号重播**（2026-10-17）：序号一变就给一份新的 RawAnimation 实例，
 					// GeckoLib 才会从头播。原来用"包刚到的那一两 tick（`e.elapsed <= 1`）"当信号，
 					// 点按一快就会漏掉一次重播 —— 用户报的"点按过快射击动画丢失"。
@@ -2063,7 +2134,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 					// 从快速部署（sliding_fast_ready / rolling_fast_ready）切入蹲射保持时启用
 					// 3 tick 短融合，平滑消化俯仰 Molang、rolling 位移差与尾帧衔接；普通射击回保持维持 0。
 					if ("sliding_fast_ready".equals(currentAnimationName)
-							|| "rolling_fast_ready".equals(currentAnimationName)) {
+							|| "rolling_fast_ready".equals(currentAnimationName)
+							|| "Mortar_to_Focus".equals(currentAnimationName)) {
 						fastFocusHoldBlendUntil =
 								TkGunClient.ticks() + FAST_FOCUS_TO_HOLD_BLEND_TICKS;
 					}
@@ -2076,13 +2148,14 @@ public final class BowgunRig implements GeoReplacedEntity {
 							: play(state, TkGun.focusHoldAnimation(e.shotIndex, e.maxShotIndex));
 				}
 				case SKILL_JUMP:
+					state.getController().transitionLength(3);
 					return play(state, GunClientState.skillJumpAnimation(entity.getId()));
 				case FALL_ATTACK:
+					state.getController().transitionLength(2);
 					if (e != null && e.fallAttackTailPose) {
-						state.getController().transitionLength(0);
-						return play(state, "fall_attack_2");
+						return play(state, "fall_attack");
 					}
-					return play(state, "fall_attack");
+					return play(state, "fall");
 				case FALL_ATTACK_RECOVERY: {
 					if (canEarlyExitRecovery(e, entity)) {
 						String move = walkOrIdle(entity);
@@ -2091,11 +2164,18 @@ public final class BowgunRig implements GeoReplacedEntity {
 							return play(state, move);
 						}
 					}
+					state.getController().transitionLength(2);
 					return play(state, "fall_attack_over_to_idle");
 				}
 				case MORTAR_READY:
 					state.getController().transitionLength(0);
 					return play(state, "Mortar_ready");
+				case FOCUS_TO_MORTAR:
+					state.getController().transitionLength(2);
+					return play(state, "Focus_to_Mortar");
+				case MORTAR_TO_FOCUS:
+					state.getController().transitionLength(2);
+					return play(state, "Mortar_to_Focus");
 				case MORTAR_HOLD:
 					state.getController().transitionLength(0);
 					return play(state, "Mortar_hold");

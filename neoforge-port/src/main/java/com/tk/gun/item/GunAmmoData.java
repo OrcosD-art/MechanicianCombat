@@ -150,6 +150,41 @@ public final class GunAmmoData {
 		return selected;
 	}
 
+	/** Selects an explicit ring slot directly (used by the hold-F ammo wheel). */
+	public static int selectSlot(PlayerEntity player, int slot) {
+		ItemStack gun = heldGun(player);
+		if (gun.isEmpty()) {
+			return 0;
+		}
+		RegistryWrapper.WrapperLookup lookup = lookup(player);
+		DefaultedList<ItemStack> items = read(gun, lookup);
+		int selected = Math.floorMod(slot, SIZE);
+		save(gun, items, selected, lookup);
+		player.getInventory().markDirty();
+		if (player.currentScreenHandler instanceof AmmoStorageScreenHandler handler) {
+			handler.setSelectedSlot(selected);
+		}
+		ItemStack ammo = items.get(selected);
+		player.sendMessage(Text.translatable("text.mechaniciancombat.current_ammo",
+				ammo.isEmpty() ? Text.translatable("text.mechaniciancombat.empty") : ammo.getName()), true);
+		return selected;
+	}
+
+	/** Counts total rounds matching {@code ammoId} across all 8 ring slots. */
+	public static int countAmmo(PlayerEntity player, String ammoId) {
+		ItemStack gun = heldGun(player);
+		if (gun.isEmpty() || ammoId == null || ammoId.isEmpty()) {
+			return 0;
+		}
+		int total = 0;
+		for (ItemStack stack : read(gun, lookup(player))) {
+			if (stackMatches(stack, ammoId)) {
+				total += stack.getCount();
+			}
+		}
+		return total;
+	}
+
 	/** Selects the current stack of an ammo type while preserving the ring contents. */
 	public static boolean selectAmmoType(PlayerEntity player, String ammoId) {
 		ItemStack gun = heldGun(player);

@@ -19,8 +19,12 @@ public final class BackpackPlatformClientState {
 	private static final Map<Integer, State> STATES = new HashMap<>();
 
 	public static void apply(BackpackPlatformStatePayload payload) {
-		STATES.put(payload.playerId(),
-				new State(payload.unlocked(), payload.visible()));
+		State next = new State(payload.unlocked(), payload.visible());
+		State previous = STATES.put(payload.playerId(), next);
+		if (!next.equals(previous)) {
+			BackpackPlatform.clearRenderCache();
+			CombatBackpackGeoRenderer.evictPlayer(payload.playerId());
+		}
 	}
 
 	public static void requestVisibility(BlockPos stationPos,
@@ -42,6 +46,18 @@ public final class BackpackPlatformClientState {
 			return state.unlocked() && state.visible();
 		}
 		return false;
+	}
+
+	public static boolean isVisible(LivingEntity entity) {
+		if (entity == null) {
+			return false;
+		}
+		State state = STATES.get(entity.getId());
+		if (state != null) {
+			return state.unlocked() && state.visible();
+		}
+		return BackpackPlatform.isUnlocked(entity)
+				&& BackpackPlatform.isVisible(entity);
 	}
 
 	/**

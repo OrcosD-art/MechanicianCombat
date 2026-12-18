@@ -245,44 +245,10 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 					newPart(BackpackPartItem.Kind.CORE));
 		}
 		if (BackpackUpgradeData.hasLauncher(backpack)) {
-			ItemStack launcher = switch (
-					BackpackUpgradeData.launcherType(backpack)) {
-				case AUTO -> newPart(BackpackPartItem.Kind.AUTO_LAUNCHER);
-				case SUMMON_ANTENNA ->
-						newPart(BackpackPartItem.Kind.SUMMON_ANTENNA);
-				case JUMP_THRUSTER ->
-						newPart(BackpackPartItem.Kind.JUMP_THRUSTER);
-				case BATTLE_BANNER ->
-						newPart(BackpackPartItem.Kind.BATTLE_BANNER);
-				case PORTABLE -> newPart(BackpackPartItem.Kind.LAUNCHER);
-				case NONE -> ItemStack.EMPTY;
-			};
 			tableInventory.setStack(
 					BackpackWorkstationStorage.PART_SLOT_START
 							+ LAUNCHER_PART_SLOT,
-					launcher);
-		}
-		if (BackpackUpgradeData.hasMissileBox(backpack)) {
-			tableInventory.setStack(
-					BackpackWorkstationStorage.PART_SLOT_START
-							+ MISSILE_BOX_PART_SLOT,
-					newPart(BackpackPartItem.Kind.MISSILE_BOX));
-		} else if (BackpackUpgradeData.hasGolemCapsule(backpack)) {
-			tableInventory.setStack(
-					BackpackWorkstationStorage.PART_SLOT_START
-							+ GOLEM_CAPSULE_PART_SLOT,
-					newPart(BackpackPartItem.Kind.GOLEM_CAPSULE));
-		} else if (BackpackUpgradeData.hasFortressCapsule(backpack)) {
-			ItemStack capsule = newPart(BackpackPartItem.Kind.FORTRESS_CAPSULE);
-			com.tk.gun.item.FortressCapsuleBindingData.setCapsuleBinding(
-					capsule,
-					BackpackUpgradeData.fortressCapsuleGunUuid(backpack),
-					BackpackUpgradeData.fortressCapsuleCode(backpack),
-					BackpackUpgradeData.fortressCapsuleVariant(backpack));
-			tableInventory.setStack(
-					BackpackWorkstationStorage.PART_SLOT_START
-							+ GOLEM_CAPSULE_PART_SLOT,
-					capsule);
+					ItemStack.EMPTY);
 		}
 	}
 
@@ -331,20 +297,19 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 				}
 				if (BackpackUpgradeData.hasLauncher(backpack)
 						&& !hasLauncherPart()) {
-					if (insertLauncherPart(
-							BackpackUpgradeData.launcherType(backpack))) {
+					BackpackUpgradeData.LauncherType existingLauncher =
+							BackpackUpgradeData.launcherType(backpack);
+					if (isSkillTreeRetiredLauncher(existingLauncher)) {
+						preserveLauncher = false;
+					} else if (insertLauncherPart(existingLauncher)) {
 						preserveLauncher = false;
 					} else {
 						preserveLauncher = true;
 					}
 				}
-					if (BackpackUpgradeData.hasMissileBox(backpack)
-							&& !hasMissileBoxPart()) {
-						if (insertPart(BackpackPartItem.Kind.MISSILE_BOX)) {
-							preserveMissileBox = false;
-						} else {
-							preserveMissileBox = true;
-						}
+					if (BackpackUpgradeData.hasMissileBox(backpack)) {
+						// Retired module: clear legacy flag without minting items.
+						preserveMissileBox = false;
 					}
 					if (BackpackUpgradeData.hasGolemCapsule(backpack)
 							&& !hasGolemCapsulePart()) {
@@ -816,21 +781,32 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 		};
 	}
 
+	private static boolean isSkillTreeRetiredLauncher(
+			BackpackUpgradeData.LauncherType type) {
+		return type == BackpackUpgradeData.LauncherType.JUMP_THRUSTER
+				|| type == BackpackUpgradeData.LauncherType.BATTLE_BANNER
+				|| type == BackpackUpgradeData.LauncherType.PORTABLE
+				|| type == BackpackUpgradeData.LauncherType.AUTO
+				|| type == BackpackUpgradeData.LauncherType.SUMMON_ANTENNA;
+	}
+
+	private static boolean isSkillTreeRetiredKind(
+			BackpackPartItem.Kind kind) {
+		return kind == BackpackPartItem.Kind.JUMP_THRUSTER
+				|| kind == BackpackPartItem.Kind.BATTLE_BANNER
+				|| kind == BackpackPartItem.Kind.MISSILE_BOX
+				|| kind == BackpackPartItem.Kind.LAUNCHER
+				|| kind == BackpackPartItem.Kind.AUTO_LAUNCHER
+				|| kind == BackpackPartItem.Kind.SUMMON_ANTENNA
+				|| kind == BackpackPartItem.Kind.GOLEM_CAPSULE
+				|| kind == BackpackPartItem.Kind.FORTRESS_CAPSULE;
+	}
+
 	private static boolean acceptsPart(int slot, BackpackPartItem.Kind kind) {
-		return switch (slot) {
-			case CORE_PART_SLOT -> kind == BackpackPartItem.Kind.CORE;
-			case LAUNCHER_PART_SLOT ->
-					kind == BackpackPartItem.Kind.LAUNCHER
-							|| kind == BackpackPartItem.Kind.AUTO_LAUNCHER
-							|| kind == BackpackPartItem.Kind.SUMMON_ANTENNA
-							|| kind == BackpackPartItem.Kind.JUMP_THRUSTER
-							|| kind == BackpackPartItem.Kind.BATTLE_BANNER;
-			case MISSILE_BOX_PART_SLOT ->
-					kind == BackpackPartItem.Kind.MISSILE_BOX
-							|| kind == BackpackPartItem.Kind.GOLEM_CAPSULE
-							|| kind == BackpackPartItem.Kind.FORTRESS_CAPSULE;
-			default -> false;
-		};
+		if (isSkillTreeRetiredKind(kind)) {
+			return false;
+		}
+		return slot == CORE_PART_SLOT && kind == BackpackPartItem.Kind.CORE;
 	}
 
 	private static BackpackUpgradeData.LauncherType launcherType(ItemStack stack) {

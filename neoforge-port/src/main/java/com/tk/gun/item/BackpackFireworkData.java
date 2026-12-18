@@ -8,6 +8,7 @@ import net.minecraft.item.ItemStack;
 public final class BackpackFireworkData {
 	private static final String NO_SELF_DAMAGE = "mechaniciancombat_backpack_no_self_damage";
 	private static final String MISSILE_VISUAL = "mechaniciancombat_missile_box_visual";
+	private static final String TNT_PAYLOAD = "mechaniciancombat_tnt_missile_payload";
 
 	public static void markNoSelfDamage(ItemStack rocket) {
 		NbtComponent.set(DataComponentTypes.CUSTOM_DATA, rocket,
@@ -27,6 +28,16 @@ public final class BackpackFireworkData {
 	public static boolean usesMissileVisual(ItemStack rocket) {
 		return rocket.getOrDefault(DataComponentTypes.CUSTOM_DATA, NbtComponent.DEFAULT)
 				.copyNbt().getBoolean(MISSILE_VISUAL);
+	}
+
+	public static void markTntPayload(ItemStack rocket) {
+		NbtComponent.set(DataComponentTypes.CUSTOM_DATA, rocket,
+				nbt -> nbt.putBoolean(TNT_PAYLOAD, true));
+	}
+
+	public static boolean isTntPayload(ItemStack rocket) {
+		return rocket.getOrDefault(DataComponentTypes.CUSTOM_DATA, NbtComponent.DEFAULT)
+				.copyNbt().getBoolean(TNT_PAYLOAD);
 	}
 
 	private BackpackFireworkData() {

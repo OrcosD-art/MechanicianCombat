@@ -3,22 +3,33 @@ package com.tk.gun;
 import com.tk.gun.item.ArmorPartItem;
 import com.tk.gun.item.ArmorUpgradeData;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.attribute.EntityAttributeInstance;
+import net.minecraft.entity.attribute.EntityAttributeModifier;
+import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.damage.DamageSource;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.ItemStack;
+import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.entity.effect.StatusEffects;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
 import java.util.Comparator;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
-/** C3 soul-chain damage propagation and visual event dispatch. */
+/** C3 soul-chain damage propagation, movement bind, and visual event dispatch. */
 public final class SoulChainAbility {
 	private static final double LINK_DIAMETER = 10.0D;
 	private static final double LINK_RADIUS = LINK_DIAMETER * 0.5D;
@@ -26,10 +37,24 @@ public final class SoulChainAbility {
 	private static final float SECONDARY_DAMAGE = 0.70F;
 	private static final float TERTIARY_DAMAGE = 0.50F;
 	private static final float MINIMUM_DAMAGE_FACTOR = 0.50F;
+	private static final float PAIN_LINK_MINIMUM_FACTOR = 0.30F;
 	private static final int NORMAL_MAX_TARGETS = 3;
+	private static final int PAIN_LINK_MAX_TARGETS = 5;
 	private static final int MARKED_MAX_TARGETS = 6;
-	private static final int EFFECT_TICKS = 30;
+	private static final int BASE_EFFECT_TICKS = 30;
+	private static final int SOUL_BIND_HOLD_TICKS = 60;
+	private static final int SOUL_BIND_FADE_TICKS = 20;
+	private static final int SOUL_BIND_EFFECT_TICKS =
+			SOUL_BIND_HOLD_TICKS + SOUL_BIND_FADE_TICKS;
+	private static final int SOUL_BIND_DURATION_TICKS = 60;
+	private static final double SOUL_BIND_SPEED_PENALTY = -0.80D;
+	private static final Identifier SOUL_BIND_MODIFIER_ID =
+			TkGun.id("soul_bind_slow");
+	private static final Map<UUID, BoundTarget> BOUND_TARGETS = new HashMap<>();
 	private static boolean resolving;
+
+	private record BoundTarget(ServerWorld world, UUID entityId, long expiresAt) {
+	}
 
 	private SoulChainAbility() {
 	}
@@ -37,6 +62,12 @@ public final class SoulChainAbility {
 	public static void register() {
 		ServerLivingEntityEvents.AFTER_DAMAGE.register(
 				SoulChainAbility::afterDamage);
+		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) ->
+				BOUND_TARGETS.remove(entity.getUuid()));
+		ServerTickEvents.END_SERVER_TICK.register(
+				SoulChainAbility::tickBoundTargets);
+		ServerLifecycleEvents.SERVER_STOPPED.register(
+				server -> BOUND_TARGETS.clear());
 	}
 
 	private static void afterDamage(LivingEntity target, DamageSource source,
@@ -52,11 +83,44 @@ public final class SoulChainAbility {
 						&& player.getRandom().nextDouble() >= LINK_CHANCE) {
 			return;
 		}
+		executeChain(player, target, damageTaken, marked, false);
+	}
 
-		ServerWorld world = (ServerWorld) target.getWorld();
-		double radius = marked ? LINK_RADIUS * 2.0D : LINK_RADIUS;
-		int maxTargets = marked
-				? MARKED_MAX_TARGETS : NORMAL_MAX_TARGETS;
+	/**
+	 * Triggered by Soul Vortex when re-hooking an already-marked entity:
+	 * forces maximum chain links regardless of RNG and returns all linked targets
+	 * (including {@code primaryTarget}) for simultaneous pull.
+	 */
+	public static List<LivingEntity> triggerVortexMaxChain(
+			ServerPlayerEntity player, LivingEntity primaryTarget) {
+		if (player == null || primaryTarget == null
+				|| !primaryTarget.isAlive()
+				|| !ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C3)) {
+			return primaryTarget == null ? List.of() : List.of(primaryTarget);
+		}
+		float baseDamage = Math.max(2.0F, (float) player.getAttributeValue(
+				EntityAttributes.GENERIC_ATTACK_DAMAGE));
+		List<LivingEntity> linked = executeChain(
+				player, primaryTarget, baseDamage, true, true);
+		return linked.isEmpty() ? List.of(primaryTarget) : linked;
+	}
+
+	private static List<LivingEntity> executeChain(ServerPlayerEntity player,
+												   LivingEntity target,
+												   float baseDamage,
+												   boolean marked,
+												   boolean forceMax) {
+		if (!(target.getWorld() instanceof ServerWorld world)) {
+			return List.of();
+		}
+		boolean painLink = ArmorUpgradeData.hasBinderPainLink(player);
+		boolean soulBind = ArmorUpgradeData.hasBinderSoulBind(player);
+		double radius = (marked || forceMax) ? LINK_RADIUS * 2.0D : LINK_RADIUS;
+		int maxTargets = forceMax
+				? Math.max(MARKED_MAX_TARGETS, PAIN_LINK_MAX_TARGETS)
+				: marked
+						? MARKED_MAX_TARGETS
+						: painLink ? PAIN_LINK_MAX_TARGETS : NORMAL_MAX_TARGETS;
 		List<LivingEntity> targets = new ArrayList<>(maxTargets);
 		List<java.util.UUID> excluded = new ArrayList<>(maxTargets + 1);
 		targets.add(target);
@@ -74,24 +138,43 @@ public final class SoulChainAbility {
 			current = next;
 		}
 		if (targets.size() < 2) {
-			return;
+			if (soulBind && forceMax) {
+				applySoulBind(target, world.getTime() + SOUL_BIND_DURATION_TICKS);
+			}
+			return targets;
 		}
 
 		resolving = true;
 		try {
 			for (int index = 1; index < targets.size(); index++) {
-				float factor = marked
-						? Math.max(MINIMUM_DAMAGE_FACTOR,
-								0.70F - 0.10F * (index - 1))
-						: index == 1 ? SECONDARY_DAMAGE : TERTIARY_DAMAGE;
+				float factor;
+				if (painLink) {
+					factor = Math.max(PAIN_LINK_MINIMUM_FACTOR,
+							0.70F - 0.10F * (index - 1));
+				} else if (marked) {
+					factor = Math.max(MINIMUM_DAMAGE_FACTOR,
+							0.70F - 0.10F * (index - 1));
+				} else {
+					factor = index == 1 ? SECONDARY_DAMAGE : TERTIARY_DAMAGE;
+				}
 				targets.get(index).damage(
 						player.getDamageSources().playerAttack(player),
-						damageTaken * factor);
+						baseDamage * factor);
 			}
 		} finally {
 			resolving = false;
 		}
 
+		if (soulBind) {
+			long bindUntil = world.getTime() + SOUL_BIND_DURATION_TICKS;
+			for (LivingEntity linked : targets) {
+				if (linked.isAlive()) {
+					applySoulBind(linked, bindUntil);
+				}
+			}
+		}
+
+		int effectTicks = soulBind ? SOUL_BIND_EFFECT_TICKS : BASE_EFFECT_TICKS;
 		List<com.tk.gun.net.SoulChainPayload.ChainNode> points =
 				new ArrayList<>(targets.size());
 		for (LivingEntity linked : targets) {
@@ -101,12 +184,73 @@ public final class SoulChainAbility {
 		}
 		com.tk.gun.net.SoulChainPayload payload =
 				new com.tk.gun.net.SoulChainPayload(
-						List.copyOf(points), EFFECT_TICKS);
+						List.copyOf(points), effectTicks);
 		for (ServerPlayerEntity viewer : world.getPlayers()) {
 			if (viewer.squaredDistanceTo(target.getPos())
 					<= 64.0D * 64.0D) {
 				ServerPlayNetworking.send(viewer, payload);
 			}
+		}
+		return targets;
+	}
+
+	private static void applySoulBind(LivingEntity target, long expiresAt) {
+		if (target == null || !target.isAlive()
+				|| !(target.getWorld() instanceof ServerWorld world)) {
+			return;
+		}
+		BOUND_TARGETS.put(target.getUuid(),
+				new BoundTarget(world, target.getUuid(), expiresAt));
+		target.addStatusEffect(new StatusEffectInstance(
+				StatusEffects.SLOWNESS, SOUL_BIND_DURATION_TICKS, 3,
+				true, true, true));
+		syncBindSpeedModifier(target, true);
+	}
+
+	private static void tickBoundTargets(MinecraftServer server) {
+		if (BOUND_TARGETS.isEmpty()) {
+			return;
+		}
+		Iterator<Map.Entry<UUID, BoundTarget>> iterator =
+				BOUND_TARGETS.entrySet().iterator();
+		while (iterator.hasNext()) {
+			BoundTarget entry = iterator.next().getValue();
+			Entity entity = entry.world().getEntity(entry.entityId());
+			if (!(entity instanceof LivingEntity living) || !living.isAlive()) {
+				iterator.remove();
+				continue;
+			}
+			long now = entry.world().getTime();
+			if (now >= entry.expiresAt()) {
+				syncBindSpeedModifier(living, false);
+				iterator.remove();
+				continue;
+			}
+			syncBindSpeedModifier(living, true);
+			Vec3d velocity = living.getVelocity();
+			double horizSq = velocity.x * velocity.x + velocity.z * velocity.z;
+			if (horizSq > 0.0025D) {
+				living.setVelocity(velocity.x * 0.35D, velocity.y,
+						velocity.z * 0.35D);
+				living.velocityModified = true;
+			}
+		}
+	}
+
+	private static void syncBindSpeedModifier(LivingEntity entity,
+			boolean bound) {
+		EntityAttributeInstance attr = entity.getAttributeInstance(
+				EntityAttributes.GENERIC_MOVEMENT_SPEED);
+		if (attr == null) {
+			return;
+		}
+		boolean has = attr.getModifier(SOUL_BIND_MODIFIER_ID) != null;
+		if (bound && !has) {
+			attr.addTemporaryModifier(new EntityAttributeModifier(
+					SOUL_BIND_MODIFIER_ID, SOUL_BIND_SPEED_PENALTY,
+					EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+		} else if (!bound && has) {
+			attr.removeModifier(SOUL_BIND_MODIFIER_ID);
 		}
 	}
 

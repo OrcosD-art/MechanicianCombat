@@ -1,6 +1,7 @@
 package com.tk.gun.net;
 
 import com.tk.gun.TkGun;
+import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.packet.CustomPayload;
@@ -10,6 +11,7 @@ public record MeleeImpactPayload(int attackerId, int[] targetIds,
 								 int[] effectIds, int ticks,
 								 boolean critical, boolean cameraShake)
 		implements CustomPayload {
+	private static final int MAX_TARGETS = 128;
 	public static final Id<MeleeImpactPayload> ID =
 			new Id<>(TkGun.id("melee_impact"));
 
@@ -32,6 +34,10 @@ public record MeleeImpactPayload(int attackerId, int[] targetIds,
 	private static MeleeImpactPayload read(RegistryByteBuf buffer) {
 		int attackerId = buffer.readVarInt();
 		int count = buffer.readVarInt();
+		if (count < 0 || count > MAX_TARGETS) {
+			throw new DecoderException(
+					"Invalid melee target count: " + count);
+		}
 		int[] targetIds = new int[count];
 		int[] effectIds = new int[count];
 		for (int index = 0; index < count; index++) {

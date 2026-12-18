@@ -27,8 +27,6 @@ final class WeaponControlTooltips {
 					"tooltip.mechaniciancombat.controls.attack_hammer");
 			add(tooltip, "key.use",
 					"tooltip.mechaniciancombat.controls.hammer_ex");
-			TooltipDetails.addBullet(tooltip,
-					"tooltip.mechaniciancombat.controls.hammer_ex_note");
 		} else {
 			add(tooltip, "key.attack",
 					"tooltip.mechaniciancombat.controls.fire");
@@ -52,14 +50,10 @@ final class WeaponControlTooltips {
 		tooltip.add(Text.translatable(
 				"tooltip.mechaniciancombat.controls.common_header")
 				.formatted(Formatting.DARK_AQUA));
-		add(tooltip, "key.sprint",
-				"tooltip.mechaniciancombat.controls.anchor");
-		add(tooltip, CombatRollHook.isInstalled()
-						? "keybinds.combat_roll.roll"
-						: "key.mechaniciancombat.roll",
-				"tooltip.mechaniciancombat.controls.dodge");
 		add(tooltip, "key.mechaniciancombat.backpack_action",
 				"tooltip.mechaniciancombat.controls.backpack");
+		add(tooltip, "key.sprint",
+				"tooltip.mechaniciancombat.controls.dodge");
 	}
 
 	static void addHunterSpearControls(List<Text> tooltip) {
@@ -75,10 +69,11 @@ final class WeaponControlTooltips {
 	private static void add(List<Text> tooltip, String key, String action) {
 		tooltip.add(Text.literal("• ")
 				.formatted(Formatting.DARK_GRAY)
-				.append(Text.keybind(key).formatted(Formatting.GOLD))
-				.append(Text.literal(" ").formatted(Formatting.GRAY))
-				.append(Text.translatable(action)
-						.formatted(Formatting.GRAY)));
+				.append(Text.translatable(
+						"tooltip.mechaniciancombat.controls.entry",
+						Text.keybind(key).formatted(Formatting.GOLD),
+						Text.translatable(action).formatted(Formatting.GRAY))
+						.formatted(Formatting.DARK_GRAY)));
 	}
 
 	private WeaponControlTooltips() {

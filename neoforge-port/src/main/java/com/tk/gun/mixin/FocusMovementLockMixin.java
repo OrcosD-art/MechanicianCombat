@@ -62,10 +62,12 @@ public abstract class FocusMovementLockMixin {
 				&& entry.state == TkGun.State.SKILL_JUMP
 				&& !TkGun.isBasicCombatWeapon(client.player);
 		boolean basicCombatAirControl = entry != null
-				&& entry.state == TkGun.State.SKILL_JUMP
+				&& (entry.state == TkGun.State.SKILL_JUMP
+						|| entry.state == TkGun.State.FALL_ATTACK)
 				&& TkGun.isBasicCombatWeapon(client.player);
 		boolean fallAttackLock = entry != null
-				&& (entry.state == TkGun.State.FALL_ATTACK
+				&& ((entry.state == TkGun.State.FALL_ATTACK
+						&& !TkGun.isBasicCombatWeapon(client.player))
 						|| entry.state == TkGun.State.FALL_ATTACK_RECOVERY);
 		boolean mortarLock = entry != null && entry.state.isMortar();
 		boolean slideLock = GunClientState.slideMovementLocked(playerId);

@@ -51,7 +51,9 @@ public final class KineticSwordFirstPersonState {
 				&& movingInput
 				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
 				&& gun.kineticSwordLandingIdleUntil - TkGunClient.ticks() <= 2;
-		if (gun != null && gun.state == TkGun.State.SKILL_JUMP) {
+		if (gun != null && gun.state == TkGun.State.FALL_ATTACK) {
+			name = gun.kineticSwordRunJump ? "GS_run_fall" : "GS_ATK_6_EX2";
+		} else if (gun != null && gun.state == TkGun.State.SKILL_JUMP) {
 			name = GunClientState.kineticSwordJumpAnimation(
 					id, gun.kineticSwordRunJump);
 		} else if (gun != null && gun.state == TkGun.State.MELEE && !earlyExitMelee) {
@@ -59,10 +61,12 @@ public final class KineticSwordFirstPersonState {
 			name = gun.meleeReturning
 					? TkGun.kineticSwordBackIdleAnimation(
 							step, gun.kineticSwordSpecial)
-					: gun.kineticSwordSpecial > 0
-							? TkGun.kineticSwordSpecialAnimation(
-									gun.kineticSwordSpecial)
-							: "GS_ATK_" + step;
+					: gun.kineticSwordAccelerationAttack
+							? "GS_run_ATK"
+							: gun.kineticSwordSpecial > 0
+									? TkGun.kineticSwordSpecialAnimation(
+											gun.kineticSwordSpecial)
+									: "GS_ATK_" + step;
 		} else if (gun != null && gun.state == TkGun.State.IDLE
 				&& player.isOnGround()
 				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
@@ -80,12 +84,10 @@ public final class KineticSwordFirstPersonState {
 			boolean sprintInput = player.isSprinting();
 			MinecraftClient client = MinecraftClient.getInstance();
 			boolean localPlayer = player == client.player;
-			if (localPlayer) {
-				sprintInput = sprintInput
-						|| client.options.sprintKey.isPressed();
-			}
+			boolean dashActive = GunClientState.dashing(id);
 			double horizontalSpeed = player.getVelocity().horizontalLength();
 			boolean running = (!localPlayer || hasInput) && moving
+					&& dashActive
 					&& (walk != null && "run".equals(walk)
 							|| sprintInput || horizontalSpeed >= 0.25D);
 			if (running) {
@@ -105,7 +107,8 @@ public final class KineticSwordFirstPersonState {
 		if (name.startsWith("GS_walk_") || "GS_run".equals(name)) {
 			return TkGunClient.walkAnimationSpeed(id);
 		}
-		if (name.startsWith("GS_ATK_") && gun != null) {
+		if ((name.startsWith("GS_ATK_")
+				|| "GS_run_ATK".equals(name)) && gun != null) {
 			if (gun.kineticSwordAccelerationAttack) {
 				return 1.0D;
 			}

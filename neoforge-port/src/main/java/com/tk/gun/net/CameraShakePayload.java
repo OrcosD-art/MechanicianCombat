@@ -5,10 +5,15 @@ import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.packet.CustomPayload;
 
-/** Shooter-only camera feedback that never freezes an entity or animation timeline. */
+/** Shooter-only camera feedback (plus optional heavy-impact animation hitstop). */
 public record CameraShakePayload(int ticks, boolean critical,
-								 float intensityScale)
+								 float intensityScale, boolean verticalSlam,
+								 int hitstopTicks)
 		implements CustomPayload {
+	public CameraShakePayload(int ticks, boolean critical, float intensityScale) {
+		this(ticks, critical, intensityScale, false, 0);
+	}
+
 	public static final Id<CameraShakePayload> ID =
 			new Id<>(TkGun.id("camera_shake"));
 
@@ -19,11 +24,13 @@ public record CameraShakePayload(int ticks, boolean critical,
 		buffer.writeVarInt(payload.ticks());
 		buffer.writeBoolean(payload.critical());
 		buffer.writeFloat(payload.intensityScale());
+		buffer.writeBoolean(payload.verticalSlam());
+		buffer.writeVarInt(payload.hitstopTicks());
 	}
 
 	private static CameraShakePayload read(RegistryByteBuf buffer) {
 		return new CameraShakePayload(buffer.readVarInt(), buffer.readBoolean(),
-				buffer.readFloat());
+				buffer.readFloat(), buffer.readBoolean(), buffer.readVarInt());
 	}
 
 	@Override

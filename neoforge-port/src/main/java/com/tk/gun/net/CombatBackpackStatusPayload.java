@@ -1,6 +1,7 @@
 package com.tk.gun.net;
 
 import com.tk.gun.TkGun;
+import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.packet.CustomPayload;
@@ -14,6 +15,7 @@ public record CombatBackpackStatusPayload(int ownerEntityId, int targetEntityId,
 										  boolean jumpEnergyLocked,
 										  int[] missileTargetIds)
 		implements CustomPayload {
+	private static final int MAX_TARGET_IDS = 64;
 	public static final int PHASE_READY = 0;
 	public static final int PHASE_MARKED = 1;
 	public static final int PHASE_COOLDOWN = 2;
@@ -31,6 +33,7 @@ public record CombatBackpackStatusPayload(int ownerEntityId, int targetEntityId,
 	public static final int PHASE_BANNER_READY = 14;
 	public static final int PHASE_BANNER_ACTIVE = 15;
 	public static final int PHASE_BANNER_CD = 16;
+	public static final int PHASE_HOVERING = 17;
 	public static final int MISSILE_NONE = 0;
 	public static final int MISSILE_AIM = 1;
 	public static final int MISSILE_CD = 2;
@@ -66,6 +69,10 @@ public record CombatBackpackStatusPayload(int ownerEntityId, int targetEntityId,
 						int jumpEnergyPixels = buf.readVarInt();
 						boolean jumpEnergyLocked = buf.readBoolean();
 						int count = buf.readVarInt();
+						if (count < 0 || count > MAX_TARGET_IDS) {
+							throw new DecoderException(
+									"Invalid backpack target count: " + count);
+						}
 						int[] missileTargetIds = new int[count];
 						for (int index = 0; index < count; index++) {
 							missileTargetIds[index] = buf.readVarInt();

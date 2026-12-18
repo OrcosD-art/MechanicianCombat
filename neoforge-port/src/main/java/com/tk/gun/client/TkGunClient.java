@@ -21,6 +21,7 @@ import net.minecraft.client.option.KeyBinding;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.client.util.InputUtil;
+import net.minecraft.item.ItemStack;
 import org.lwjgl.glfw.GLFW;
 import net.minecraft.entity.attribute.EntityAttributeModifier;
 import net.minecraft.entity.attribute.EntityAttributes;
@@ -47,17 +48,11 @@ public class TkGunClient implements ClientModInitializer {
 	public static final KeyBinding AMMO_RING_KEY = KeyBindingHelper.registerKeyBinding(
 			new KeyBinding("key.mechaniciancombat.ammo_ring", InputUtil.Type.MOUSE,
 					GLFW.GLFW_MOUSE_BUTTON_MIDDLE, "category.mechaniciancombat"));
-	private static final KeyBinding fallbackRollKey =
-			CombatRollHook.isInstalled() ? null
-					: KeyBindingHelper.registerKeyBinding(new KeyBinding(
-							"key.mechaniciancombat.roll",
-							InputUtil.Type.KEYSYM,
-							GLFW.GLFW_KEY_LEFT_ALT,
-							"category.mechaniciancombat"));
 	private static boolean attackWasDown = false;
 	private static boolean meleeAttackDown = false;
 	private static boolean backpackActionDown = false;
 	private static boolean missileBoxHeld = false;
+	private static int heraldKeyHoldTicks = 0;
 	private static boolean soulAnchorKeyDown = false;
 	private static boolean soulAnchorSneakDown = false;
 	private static boolean helmetToggleKeyDown = false;
@@ -71,8 +66,11 @@ public class TkGunClient implements ClientModInitializer {
 	private static boolean focusKeyDown = false;
 	private static boolean jumpKeyDown = false;
 	private static int lastBasicCombatGroundedTick = -100;
-	/** RTT grace window after sending Silent Storm GunJumpPayload so immediate Z pre-input is not misrouted as Focus. */
+	private static int lastSilentStormGroundedTick = -100;
+	/** RTT grace window after sending Silent Storm GunJumpPayload so airborne Space triggers fall attack cleanly. */
 	private static int silentStormJumpPendingUntil = -1;
+	/** Tracks whether a held/pressed dodge pre-input was already forwarded during the current Silent Storm FALL_ATTACK. */
+	private static boolean silentStormFallDodgeSent = false;
 	private static boolean kineticSwordMoveInput = false;
 	private static boolean kineticSwordBackwardInput = false;
 	private static int kineticSwordSpecialPacketShotSeq = -1;
@@ -84,64 +82,34 @@ public class TkGunClient implements ClientModInitializer {
 	private static boolean autoFireLogged = false;
 	/** F 键上一 tick 是否按着（自己做边沿检测）。 */
 	private static boolean reloadKeyDown = false;
-	/** combat_roll 的翻滚键（按它的翻译键 `keybinds.combat_roll.roll` 找）+ 上一 tick 是否按着。 */
-	private static KeyBinding rollKey;
+	private static int reloadKeyHoldTicks = 0;
+	/** 合并到疾跑键的闪避输入上一 tick 是否按着。 */
 	private static boolean rollKeyDown = false;
 	private static net.minecraft.resource.ResourceManager lastResourceManager;
 	private static net.minecraft.client.world.ClientWorld lastClientWorld;
 
-	/** 在 `options.allKeys` 里找 combat_roll 的翻滚键；找不到就返回 null（不影响别的功能）。 */
-	private static KeyBinding findCombatRollKey(MinecraftClient client) {
-		if (client.options == null || client.options.allKeys == null) {
-			return null;
-		}
-		for (KeyBinding kb : client.options.allKeys) {
-			String tk = kb.getTranslationKey();
-			if (tk == null) {
-				continue;
-			}
-			String lower = tk.toLowerCase(java.util.Locale.ROOT);
-			if (lower.contains("combat_roll")) {
-				TkGun.LOGGER.info("[mechaniciancombat] 找到 combat_roll 键位：{}（翻译键 {}）",
-						kb.getBoundKeyLocalizedText().getString(), tk);
-				return kb;
-			}
-		}
-		return null;
+	static boolean usesSprintDodge(MinecraftClient client) {
+		return client != null && client.player != null
+				&& (com.tk.gun.item.MechanicianUndersuitItem
+						.isWearingFullSet(client.player)
+						|| TkGun.holdingGun(client.player));
 	}
 
 	static boolean readRollKeyDown(MinecraftClient client) {
-		if (!CombatRollHook.isInstalled()) {
-			return fallbackRollKey != null && client.currentScreen == null
-					&& fallbackRollKey.isPressed();
-		}
-		// 组合输入必须在本 tick 就认出 Alt：不能等“每 100 tick 一次”的懒加载，
-		// 否则刚好在初始化前按下 Alt+Z 会被当成普通 Z。
-		if (rollKey == null) {
-			rollKey = findCombatRollKey(client);
-		}
-		if (rollKey == null) {
-			return false;
-		}
-		try {
-			int code = InputUtil.fromTranslationKey(rollKey.getBoundKeyTranslationKey()).getCode();
-			return code > 0 && client.currentScreen == null
-					&& InputUtil.isKeyPressed(client.getWindow().getHandle(), code);
-		} catch (Throwable ignored) {
-			return false;
-		}
+		return client != null && client.currentScreen == null
+				&& usesSprintDodge(client)
+				&& keyDown(client, client.options.sprintKey);
 	}
 
 	/**
-	 * Key-press frame used to let Combat Roll read the intended direction before
-	 * focus locks input. Gated on an actual available Combat Roll charge so
-	 * pressing Alt while on cooldown cannot leak a sneaky movement step.
+	 * Key-press frame used to let dodge read the intended direction before
+	 * focus locks input. Dodge is merged onto the vanilla sprint key and uses
+	 * the mod-native roll path without any extra dodge keybind.
 	 */
 	public static boolean isRollTriggerTick(MinecraftClient client) {
-		return client.player != null && readRollKeyDown(client) && !rollKeyDown
-				&& GunClientState.canTriggerDodge(client.player.getId())
-				&& com.tk.gun.CombatRollClientCooldown.hasAvailableRollCharge(
-						client.player);
+		return client != null && client.player != null
+				&& readRollKeyDown(client) && !rollKeyDown
+				&& GunClientState.canTriggerDodge(client.player.getId());
 	}
 
 	private static boolean isInputDown(MinecraftClient client, InputUtil.Key key) {
@@ -284,6 +252,11 @@ public class TkGunClient implements ClientModInitializer {
 		 * 为准，速度阈值只当兜底。
 		 */
 		boolean sprinting;
+		/**
+		 * 是否允许用水平速度阈值兜底判定 run。着甲闪避与近战闪避由状态机切换控制，
+		 * 取消加速后禁止被残余惯性或移速阈值重新拉回疾跑动画。
+		 */
+		boolean allowSpeedRunFallback = true;
 		/**
 		 * 采样那一下**是不是正拿着枪瞄着**（右键按住）—— 用户 2026-10-17："将原版疾跑状态下按瞄准按键
 		 * 调整为取消疾跑"。瞄着的时候一律按 `walk_*` 走（就算位移量到了疾跑量级也不给 `run`）。
@@ -517,11 +490,12 @@ public class TkGunClient implements ClientModInitializer {
 		boolean anchorDashSprint = soulAnchorReady
 				&& GunClientState.dashing(entityId);
 		boolean boostedSprint = GunClientState.dashing(entityId);
+		boolean speedRunFallback = m.allowSpeedRunFallback && speed > RUN_SPEED_MIN;
 		// During boosted sprint, diagonal and lateral (A/D) movement also play
 		// the sprint clip while BowgunRigRenderer smoothly turns the rendered
 		// body toward the travel direction and keeps the head locked on crosshair.
 		if ((!soulAnchorReady || anchorDashSprint) && !m.aiming
-				&& ((m.sprinting || speed > RUN_SPEED_MIN)
+				&& ((m.sprinting || speedRunFallback)
 						&& fwd > 0.0D && Math.abs(fwd) >= Math.abs(right)
 						|| (boostedSprint && fwd >= -0.05D * speed))) {
 			return "run";
@@ -603,7 +577,14 @@ public class TkGunClient implements ClientModInitializer {
 					SoulAnchorSkillClientState.ready(player.getId());
 			boolean anchorDashSprint = soulAnchorReady
 					&& GunClientState.dashing(player.getId());
-			if ((aiming || soulAnchorReady && !anchorDashSprint)
+			boolean toggleDodgeActor = TkGun.isBasicCombatWeapon(player)
+					|| (!TkGun.holdingGun(player)
+							&& com.tk.gun.item.MechanicianUndersuitItem
+									.canUseArmorDodge(player));
+			boolean toggleDodgeInactive = toggleDodgeActor
+					&& !GunClientState.dashing(player.getId());
+			if ((aiming || soulAnchorReady && !anchorDashSprint
+					|| (player == client.player && toggleDodgeInactive))
 					&& player.isSprinting()) {
 				player.setSprinting(false);
 			}
@@ -622,7 +603,9 @@ public class TkGunClient implements ClientModInitializer {
 				m.dx = dx;
 				m.dz = dz;
 				m.yaw = player.getYaw();
+				m.allowSpeedRunFallback = !toggleDodgeActor;
 				m.sprinting = player.isSprinting() && !aiming
+						&& !toggleDodgeInactive
 						&& (!soulAnchorReady || anchorDashSprint);
 				m.aiming = aiming;
 				float horizontalSpeed = (float) Math.sqrt(dx * dx + dz * dz);
@@ -1005,7 +988,7 @@ public class TkGunClient implements ClientModInitializer {
 					}
 					String animation = ThunderHammerFirstPersonState.animationName();
 					boolean stage34Impact = "thunder_big".equals(effect)
-							&& "GH-EX_ATK_stage3/4".equals(animation);
+							&& TkGun.isThunderHammerSlamAnimation(animation);
 					if (!stage34Impact
 							&& ("thunder".equals(effect)
 									|| "thunder_big".equals(effect))
@@ -1021,9 +1004,6 @@ public class TkGunClient implements ClientModInitializer {
 		JumpBackpackPlayerAnimation.register();
 		WarBannerPlayerAnimation.register();
 		HunterSpearPlayerAnimation.register();
-		if (fallbackRollKey != null) {
-			TkGun.LOGGER.info("[mechaniciancombat] 未安装 Combat Roll：启用模组内置闪避键（默认左 Alt）");
-		}
 		// 让作者写在动画里的"跟随视角" Molang 真的生效（GeckoLib 对 GeoReplacedEntity 会返回 0，
 		// 这里用 public 的 setActorVariable 把 4 个 query 按"被替换的那个玩家"重新实现，见 TkGunMolang）。
 		TkGunMolang.install();
@@ -1087,6 +1067,8 @@ public class TkGunClient implements ClientModInitializer {
 		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
 				.register(com.tk.gun.TkGunParticles.MUZZLE_GLOW, MuzzleGlowParticle.Factory::new);
 		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.tk.gun.TkGunParticles.THRUSTER_GLOW, ThrusterGlowParticle.Factory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
 				.register(com.tk.gun.TkGunParticles.CUTTING_EXPLO, EnergyParticle.CuttingFactory::new);
 		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
 				.register(com.tk.gun.TkGunParticles.SONIC_BOOM, EnergyParticle.SonicBoomFactory::new);
@@ -1142,10 +1124,15 @@ public class TkGunClient implements ClientModInitializer {
 		net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register(
 				(context, tickCounter) -> GunReticle.render(
 						context, tickCounter.getTickDelta(false)));
+		net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register(
+				(context, tickCounter) -> HeraldWheelHud.render(context));
+		net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register(
+				(context, tickCounter) -> AmmoWheelHud.render(context));
 		SoulChainWorldRenderer.register();
 		AnchorLockParticleRenderer.register();
 		BackpackLockOnParticleRenderer.register();
 		SlashHitForegroundRenderer.register();
+		ProjectileImpactFxRenderer.register();
 		SkillSparkForegroundRenderer.register();
 		MortarTrajectoryRenderer.register();
 		KineticSwordSparkForegroundRenderer.register();
@@ -1160,6 +1147,10 @@ public class TkGunClient implements ClientModInitializer {
 				com.tk.gun.net.MeleeImpactPayload.ID,
 				(payload, context) -> context.client().execute(() ->
 						MeleeImpactClientState.apply(payload)));
+		ClientPlayNetworking.registerGlobalReceiver(
+				com.tk.gun.net.ProjectileImpactFxPayload.ID,
+				(payload, context) -> context.client().execute(() ->
+						ProjectileImpactFxClientState.apply(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(
 				com.tk.gun.net.CameraShakePayload.ID,
 				(payload, context) -> context.client().execute(() ->
@@ -1233,6 +1224,10 @@ public class TkGunClient implements ClientModInitializer {
 					}
 				}));
 		ClientPlayNetworking.registerGlobalReceiver(
+				com.tk.gun.net.HeraldStatusPayload.ID,
+				(payload, context) -> context.client().execute(
+						() -> HeraldWheelClientState.applyStatus(payload)));
+		ClientPlayNetworking.registerGlobalReceiver(
 				com.tk.gun.net.CombatBackpackStatusPayload.ID,
 				(payload, context) -> context.client().execute(() -> {
 					CombatBackpackClientState.applyStatus(
@@ -1291,11 +1286,16 @@ public class TkGunClient implements ClientModInitializer {
 			com.tk.gun.client.screen.ArmorModificationTableScreen.registerClientScreen();
 			com.tk.gun.client.screen.EquipmentModificationScreen
 					.registerClientScreen();
-			com.tk.gun.client.screen.RecipeEditorScreen.registerClientScreen();
+			com.tk.gun.client.screen.RecipeEditorScreen
+					.registerClientScreen();
 		}
 		net.fabricmc.fabric.api.client.rendering.v1.ArmorRenderer.register(
 				new com.tk.gun.client.MechanicianArmorRenderer(),
 				com.tk.gun.TkGunServer.MECHANICIAN_UNDERSUIT,
+				com.tk.gun.TkGunServer.BINDER_UNDERSUIT,
+				com.tk.gun.TkGunServer.STRIDER_UNDERSUIT,
+				com.tk.gun.TkGunServer.GUNNER_UNDERSUIT,
+				com.tk.gun.TkGunServer.HERALD_UNDERSUIT,
 				com.tk.gun.TkGunServer.MECHANICIAN_CHESTPLATE,
 				com.tk.gun.TkGunServer.MECHANICIAN_LEGGINGS,
 				com.tk.gun.TkGunServer.MECHANICIAN_BOOTS);
@@ -1326,6 +1326,8 @@ public class TkGunClient implements ClientModInitializer {
 		MOVES.clear();
 		backpackActionDown = false;
 		missileBoxHeld = false;
+		heraldKeyHoldTicks = 0;
+		HeraldWheelClientState.reset();
 		soulAnchorKeyDown = false;
 		soulAnchorSneakDown = false;
 		helmetToggleKeyDown = false;
@@ -1338,9 +1340,12 @@ public class TkGunClient implements ClientModInitializer {
 		meleeAttackDown = false;
 		focusKeyDown = false;
 		reloadKeyDown = false;
+		reloadKeyHoldTicks = 0;
+		AmmoWheelClientState.reset();
 		rollKeyDown = false;
 		GunClientState.clearAll();
 		CombatBackpackClientState.resetAll();
+		com.tk.gun.item.BackpackPlatform.clearRenderCache();
 		JumpBackpackClientState.resetAll();
 		ArmorAbilityClientState.reset();
 		HelmetClientState.reset();
@@ -1353,11 +1358,13 @@ public class TkGunClient implements ClientModInitializer {
 		SkillSparkClientState.clear();
 		KineticSwordSparkClientState.clear();
 		RoundAttackClientState.clear();
+		ProjectileImpactFxClientState.clear();
 		CycloneClientState.clear();
 		MeleeImpactClientState.clear();
 		LocatorShriekBurst.clearSession();
 		SoulAnchorRopeRenderer.clearSession();
 		CombatBackpackGeoRenderer.clearSessionCaches();
+		ThrusterGlowParticle.clearSession();
 		ArmorDressingClientState.clearAll();
 		PlayerLocomotionAnimation.clearAll();
 		com.tk.gun.client.rig.PlayerLocomotionRigClient.clear();
@@ -1396,6 +1403,7 @@ public class TkGunClient implements ClientModInitializer {
 			com.tk.gun.client.rig.PlayerLocomotionPoseBridge.clear();
 			CombatBackpackGeoRenderer.clearPoseDiagnostics();
 			MechanicianArmorGeometry.clearCache();
+			HeraldWheelHud.clearMetricsCache();
 		}
 		SlashHitStencilBuffer.prewarmMainFramebuffer(client);
 		GunClientState.tickAll();
@@ -1417,7 +1425,10 @@ public class TkGunClient implements ClientModInitializer {
 			SkillSparkClientState.tick(client);
 			KineticSwordSparkClientState.tick(client);
 			RoundAttackClientState.tick(client);
+			ProjectileImpactFxClientState.tick(client);
 			CycloneClientState.tick(client);
+			HeraldWheelClientState.tick(client);
+			AmmoWheelClientState.tick(client);
 		ticks++;
 		// 第一次自检可能正好撞在资源重载中间（会误报 0/8），所以隔几秒再打两次
 		if ((ticks == 100 || ticks == 400 || ticks == 1200) && client.getResourceManager() != null) {
@@ -1442,10 +1453,14 @@ public class TkGunClient implements ClientModInitializer {
 			meleeAttackDown = false;
 			backpackActionDown = false;
 			missileBoxHeld = false;
+			heraldKeyHoldTicks = 0;
+			HeraldWheelClientState.cancelClose(client);
 			soulAnchorKeyDown = false;
 			soulAnchorSneakDown = false;
 			rollKeyDown = false;
 			reloadKeyDown = false;
+			reloadKeyHoldTicks = 0;
+			AmmoWheelClientState.cancelClose(client);
 			jumpKeyDown = false;
 			silentStormJumpPendingUntil = -1;
 			focusKeyDown = false;
@@ -1515,14 +1530,59 @@ public class TkGunClient implements ClientModInitializer {
 						|| jumpCurState.state != TkGun.State.SKILL_JUMP)) {
 			lastBasicCombatGroundedTick = ticks;
 		}
+		if (silentStorm && client.player.isOnGround()
+				&& (jumpCurState == null
+						|| jumpCurState.state != TkGun.State.SKILL_JUMP)) {
+			lastSilentStormGroundedTick = ticks;
+		}
 		if (jumpDown && !jumpKeyDown
 				&& (silentStorm || fortress
 						|| (basicCombatWeapon
 								&& !JumpBackpackClientState.isInControlledFlight(
 										client.player.getId())))) {
-			ClientPlayNetworking.send(new GunJumpPayload(true));
-			if (silentStorm && client.player.isOnGround()) {
-				silentStormJumpPendingUntil = ticks + 4;
+			boolean silentStormInJump = silentStorm
+					&& ((jumpCurState != null
+							&& jumpCurState.state == TkGun.State.SKILL_JUMP)
+						|| ticks <= silentStormJumpPendingUntil);
+			boolean silentStormInFallAttack = silentStorm
+					&& jumpCurState != null
+					&& jumpCurState.state == TkGun.State.FALL_ATTACK;
+			if (silentStormInFallAttack) {
+				// Ignore Space during Silent Storm dive/touchdown slide so it never triggers a vanilla hop.
+			} else if (silentStormInJump) {
+				ClientPlayNetworking.send(new GunFallAttackPayload());
+				silentStormJumpPendingUntil = -1;
+				TkGun.LOGGER.info("[mechaniciancombat] Space -> queue Silent Storm fall_attack");
+			} else {
+				ClientPlayNetworking.send(new GunJumpPayload(true));
+				if (silentStorm) {
+					boolean coyote = ticks - lastSilentStormGroundedTick
+							<= TkGun.SKILL_JUMP_COYOTE_TICKS;
+					boolean slidingNow = jumpCurState != null
+							&& (jumpCurState.state == TkGun.State.SLIDE
+									|| jumpCurState.state == TkGun.State.SLIDE_READY);
+					boolean accelerated = GunClientState.dashing(client.player.getId()) || slidingNow;
+					boolean stateOk = jumpCurState == null
+							|| jumpCurState.state == TkGun.State.IDLE
+							|| jumpCurState.state == TkGun.State.FIRE
+							|| jumpCurState.state == TkGun.State.RUN
+							|| jumpCurState.state == TkGun.State.ROLL_TO_IDLE
+							|| jumpCurState.state == TkGun.State.ROLL_TO_RUN
+							|| slidingNow;
+					if ((client.player.isOnGround() || coyote) && accelerated && stateOk) {
+						silentStormJumpPendingUntil = ticks + 4;
+						boolean thrusterEquipped = com.tk.gun.item.BackpackUpgradeData.canUseJumpThruster(
+								com.tk.gun.item.BackpackPlatform.stack(client.player));
+						double horizSpeed = TkGun.SKILL_JUMP_HORIZONTAL_SPEED
+								* (thrusterEquipped ? TkGun.SKILL_JUMP_THRUSTER_DISTANCE_MULTIPLIER : 1.0D);
+						double yawRad = Math.toRadians(client.player.getYaw());
+						client.player.setVelocity(
+								-Math.sin(yawRad) * horizSpeed,
+								TkGun.SKILL_JUMP_VERTICAL_SPEED,
+								Math.cos(yawRad) * horizSpeed);
+						lastSilentStormGroundedTick = -100;
+					}
+				}
 			}
 			// Instant client-side launch prediction for melee leaps (grounded or
 			// within 2-tick coyote time) removes the 1-2 tick RTT takeoff delay.
@@ -1592,9 +1652,14 @@ public class TkGunClient implements ClientModInitializer {
 		boolean decoupledKineticSprint = basicCombatWeapon
 				&& GunClientState.dashing(client.player.getId())
 				&& ShoulderCouplingState.requiresDecoupledView(client);
-		boolean kineticBackwardInput = basicCombatWeapon
+		boolean silentStormTailSlideBack = silentStorm
+				&& jumpCurState != null
+				&& jumpCurState.state == TkGun.State.FALL_ATTACK
+				&& jumpCurState.fallAttackTailPose
+				&& client.options.backKey.isPressed();
+		boolean kineticBackwardInput = (basicCombatWeapon
 				&& client.options.backKey.isPressed()
-				&& !decoupledKineticSprint;
+				&& !decoupledKineticSprint) || silentStormTailSlideBack;
 		if (kineticMoveInput != kineticSwordMoveInput
 				|| kineticBackwardInput != kineticSwordBackwardInput) {
 			ClientPlayNetworking.send(
@@ -1648,25 +1713,11 @@ public class TkGunClient implements ClientModInitializer {
 				&& !TkGun.isMeleeWeapon(client.player)) {
 			GunClientState.Entry jumpState =
 					GunClientState.get(client.player.getId());
-			boolean silentStormHeld = TkGun.definition(client.player).id()
-					.equals(TkGun.id("abyssal_ancient_cannon"));
-			boolean silentStormJumping = (jumpState != null
-					&& jumpState.state == TkGun.State.SKILL_JUMP)
-					|| (ticks <= silentStormJumpPendingUntil);
-			if (silentStormHeld && silentStormJumping) {
-				ClientPlayNetworking.send(
-						new GunFallAttackPayload());
-				silentStormJumpPendingUntil = -1;
+			if (jumpState != null && jumpState.state == TkGun.State.FALL_ATTACK) {
+				ClientPlayNetworking.send(new GunFocusPayload(false));
 				focusKeyDown = true;
 				fallAttackInputConsumed = true;
-				TkGun.LOGGER.info("[mechaniciancombat] Z pre-input -> queue Silent Storm fall_attack");
-			} else if (jumpState != null
-					&& (jumpState.state == TkGun.State.FALL_ATTACK
-							|| jumpState.state == TkGun.State.FALL_ATTACK_RECOVERY)) {
-				focusKeyDown = true;
-				fallAttackInputConsumed = true;
-				TkGun.LOGGER.info("[mechaniciancombat] Z ignored during fall attack state={}",
-						jumpState.state);
+				TkGun.LOGGER.info("[mechaniciancombat] Z pre-input during fall_attack -> queue fast focus on landing");
 			}
 		}
 		if (!fallAttackInputConsumed && focusDown != focusKeyDown) {
@@ -1675,8 +1726,15 @@ public class TkGunClient implements ClientModInitializer {
 					SoulAnchorSkillClientState.active(client.player.getId());
 			if (focusDown && TkGun.holdingGun(client.player)
 					&& !TkGun.isMeleeWeapon(client.player)
-					&& !soulAnchorLock
-					&& !GunClientState.isMortar(client.player.getId())) {
+					&& !soulAnchorLock) {
+				GunClientState.Entry focusState = GunClientState.get(client.player.getId());
+				if (GunClientState.isMortar(client.player.getId())) {
+					// Z 键统一收炮：迫击持枪中按 Z 通知服务端播放 Mortar_over 收炮站起。
+					if (focusState != null && focusState.state == TkGun.State.MORTAR_HOLD) {
+						ClientPlayNetworking.send(new GunFocusPayload(false));
+						TkGun.LOGGER.info("[mechaniciancombat] 下蹲/专注键 -> 迫击模式收炮（Mortar_over）");
+					}
+				} else {
 				// **翻滚中按 Z = 快速蹲射**（用户 2026-10-17）：不再屏蔽 —— 服务端会打断翻滚动画、
 				// 按快档（`fast_ready`）直接进架枪，见 `TkGunServer#startFocus` 里的 ROLL 分支。
 				// 翻滚中按 Z 一定是"进入快速蹲射"意图：此时客户端镜像可能还残留着翻滚前的
@@ -1687,7 +1745,6 @@ public class TkGunClient implements ClientModInitializer {
 				// 只认正在翻滚或本次 Alt 新按下的组合输入。翻滚结束后普通 Z 不得继续命中旧缓冲，
 				// 否则会被服务端误兑现成滑铲快速蹲射。
 				// 服务端会先把它缓存为“翻滚后再快速蹲射”，避免 Z 包先到而先进入普通 Focus_ready。
-				GunClientState.Entry focusState = GunClientState.get(client.player.getId());
 				boolean sliding = focusState != null && (focusState.state == TkGun.State.SLIDE
 						|| focusState.state == TkGun.State.SLIDE_READY);
 				boolean dodgeCombo = !sliding && (isRolling(client)
@@ -1720,37 +1777,49 @@ public class TkGunClient implements ClientModInitializer {
 				}
 				TkGun.LOGGER.info("[mechaniciancombat] 下蹲/专注键 -> 切换专注（当前{}，闪避组合={}）",
 						entering ? "未专注 → 进" : "已专注 → 出（Focus_over）", dodgeCombo);
+				}
 			} else if (focusDown && !soulAnchorLock) {
 				TkGun.LOGGER.info("[mechaniciancombat] 下蹲/专注键：手上不是破垒重炮，忽略");
 			}
 		}
-		// F 键主动装填。
+		// F 键：短按非蹲射主动装填；长按开启子弹轮盘（蹲射/非蹲射均可用）。
 		InputUtil.Key reloadKey = bindingKey(
 				client.options.swapHandsKey, GLFW.GLFW_KEY_F);
 		int reloadKeyCode = reloadKey.getCode();
 		boolean reloadRaw = isInputDown(client, reloadKey);
 		boolean reloadDown = client.currentScreen == null && reloadRaw;
-		if (reloadDown && !reloadKeyDown && TkGun.holdingGun(client.player)
-				&& !TkGun.isMeleeWeapon(client.player)) {
-			// 专注里 F 也属于"被屏蔽的按键"（用户 2026-10-17："屏蔽除射击和翻滚以外的所有按键输入"）
-			// —— 要装填就松开 Z 退出专注再按。
-			if (GunClientState.focusish(client.player.getId())) {
-				TkGun.LOGGER.info("[mechaniciancombat] F：专注期间屏蔽装填（松开 Z 再按）");
-			} else if (isRolling(client)
-					|| (GunClientState.get(client.player.getId()) != null
-					&& GunClientState.get(client.player.getId()).state == TkGun.State.MELEE)) {
-				// **翻滚期间屏蔽装填**（用户 2026-10-17）：F 会把 ROLL 顶成 RELOAD，翻滚动画只播一半。
-				TkGun.LOGGER.info("[mechaniciancombat] F：翻滚中，等翻滚动画播完再装填");
-			} else {
-				// 过热期间的装填**不在客户端拦**（用户 2026-10-17）：过热里翻滚后的冲刺窗口内允许
-				// 立刻装弹，客户端看不到 `dashUntil`，所以交给服务端权威判定。
-				ClientPlayNetworking.send(new GunReloadPayload());
-				TkGun.LOGGER.info("[mechaniciancombat] 装填键 {}（码 {}）-> 请求装填",
-						reloadKey.getLocalizedText().getString(), reloadKeyCode);
+		boolean holdingFirearm = TkGun.holdingGun(client.player)
+				&& !TkGun.isMeleeWeapon(client.player);
+		boolean reloadBlockedByAction = isRolling(client)
+				|| (GunClientState.get(client.player.getId()) != null
+						&& GunClientState.get(client.player.getId()).state == TkGun.State.MELEE);
+		if (!holdingFirearm || client.currentScreen != null || reloadBlockedByAction) {
+			if (reloadKeyHoldTicks > 0 || AmmoWheelClientState.isOpen()) {
+				reloadKeyHoldTicks = 0;
+				AmmoWheelClientState.cancelClose(client);
 			}
+		} else if (reloadDown) {
+			reloadKeyHoldTicks++;
+			if (reloadKeyHoldTicks >= AmmoWheelClientState.HOLD_OPEN_TICKS
+					&& !AmmoWheelClientState.isOpen()
+					&& !HeraldWheelClientState.isOpen()) {
+				AmmoWheelClientState.open(client);
+			}
+		} else if (reloadKeyHoldTicks > 0 || AmmoWheelClientState.isOpen()) {
+			if (AmmoWheelClientState.isOpen()) {
+				AmmoWheelClientState.confirmAndClose(client);
+			} else {
+				// 短按 F：沿用原有非蹲射主动换弹逻辑。
+				if (GunClientState.focusish(client.player.getId())) {
+					TkGun.LOGGER.info("[mechaniciancombat] F：专注期间屏蔽短按装填（长按 F 可开轮盘切弹）");
+				} else {
+					ClientPlayNetworking.send(new GunReloadPayload());
+					TkGun.LOGGER.info("[mechaniciancombat] 装填键 {}（码 {}）-> 请求装填",
+							reloadKey.getLocalizedText().getString(), reloadKeyCode);
+				}
+			}
+			reloadKeyHoldTicks = 0;
 		}
-		// 记录物理按下状态（而不是“界面关闭时的按下”），
-		// 这样在界面里按住/松开按键后关闭界面，不会又补触发一次。
 		reloadKeyDown = reloadRaw;
 		boolean kineticSpecialRaw = client.currentScreen == null
 				&& client.options.useKey.isPressed();
@@ -1759,7 +1828,12 @@ public class TkGunClient implements ClientModInitializer {
 		if (kineticSpecialRaw && TkGun.isKineticSword(client.player)) {
 			GunClientState.Entry swordState =
 					GunClientState.get(client.player.getId());
-			if (swordState != null && swordState.state == TkGun.State.MELEE
+			if (kineticSpecialPressed && !client.player.isOnGround()
+					&& (swordState == null
+							|| swordState.state != TkGun.State.MELEE)) {
+				ClientPlayNetworking.send(
+						new com.tk.gun.net.GunMeleePayload(true, false, true));
+			} else if (swordState != null && swordState.state == TkGun.State.MELEE
 					&& !swordState.meleeReturning
 					&& (swordState.kineticSwordSpecial <= 0
 							&& swordState.elapsed
@@ -1800,6 +1874,10 @@ public class TkGunClient implements ClientModInitializer {
 			}
 		}
 		if (!kineticSpecialRaw) {
+			if (kineticSwordSpecialKeyDown && TkGun.isKineticSword(client.player)) {
+				ClientPlayNetworking.send(
+						new com.tk.gun.net.GunMeleePayload(false, false, true));
+			}
 			kineticSwordSpecialPacketShotSeq = -1;
 		}
 		kineticSwordSpecialKeyDown = kineticSpecialRaw;
@@ -1857,11 +1935,38 @@ public class TkGunClient implements ClientModInitializer {
 		boolean armorDodgeLocked = armorDodge
 				&& (GunClientState.armorDodgeLocked(client.player.getId())
 						|| JumpBackpackClientState.consumesAirborneRollKey(client));
+		GunClientState.Entry silentStormRollCheck = GunClientState.get(client.player.getId());
+		boolean inSilentStormFall = silentStorm && silentStormRollCheck != null
+				&& silentStormRollCheck.state == TkGun.State.FALL_ATTACK;
+		if (!inSilentStormFall) {
+			silentStormFallDodgeSent = false;
+		} else if (rollDown && !silentStormFallDodgeSent
+				&& !armorDodgeLocked
+				&& !JumpBackpackClientState.consumesAirborneRollKey(client)
+				&& !SoulAnchorSkillClientState.chainSlideLocksDodge(client.player.getId())) {
+			// Detect held or newly pressed dodge key during FALL_ATTACK so it queues
+			// cleanly and cancels the touchdown slide right at 0.25 s (tick 5).
+			GunRollPayload rollPayload = rollDirectionPayload(client);
+			ClientPlayNetworking.send(rollPayload);
+			silentStormFallDodgeSent = true;
+			if (silentStormRollCheck.fallAttackTailPose
+					&& silentStormRollCheck.elapsed >= TkGun.SKILL_FALL_DODGE_CANCEL_TICK) {
+				SprintDirectionCorrection.alignForRoll(
+						client, rollPayload.directionX(), rollPayload.directionZ());
+				GunClientState.beginLocalRoll(client.player.getId());
+				TkGun.LOGGER.info("[mechaniciancombat] 静谧风暴触地0.25s后闪避键 -> 立即闪避打断");
+			} else {
+				TkGun.LOGGER.info("[mechaniciancombat] 静谧风暴下坠/触地前摇检测到闪避键长按预输入 -> 0.25s 处打断");
+			}
+		}
 		if (rollDown && !rollKeyDown && armorDodgeActive) {
 			ClientPlayNetworking.send(new GunRollPayload(
 					0.0F, 0.0F, false, true));
-			TkGun.LOGGER.info("[mechaniciancombat] 闪避键按下 -> 关闭全套盔甲加速");
+			GunClientState.clearLocalArmorDodge(client.player.getId());
+			client.player.setSprinting(false);
+			TkGun.LOGGER.info("[mechaniciancombat] 疾跑/闪避键按下 -> 关闭全套盔甲加速");
 		} else if (rollDown && !rollKeyDown
+				&& !inSilentStormFall
 				&& (holdingGunNow || armorDodge)
 				&& !armorDodgeLocked
 				&& !JumpBackpackClientState.consumesAirborneRollKey(client)
@@ -1873,18 +1978,30 @@ public class TkGunClient implements ClientModInitializer {
 					|| rollState.state == TkGun.State.AIM_FAST
 					|| rollState.state == TkGun.State.AIM_ROLL
 					|| rollState.state == TkGun.State.AIM_SLIDE
+					|| rollState.state == TkGun.State.MORTAR_TO_FOCUS
 					|| rollState.state == TkGun.State.MORTAR_READY
+					|| rollState.state == TkGun.State.FOCUS_TO_MORTAR
 					|| rollState.state == TkGun.State.MORTAR_OVER);
 			if (prep) {
 				// **蹲射准备期间（AIM/AIM_FAST/AIM_SLIDE 过门）屏蔽闪避键**（用户 2026-10-17）。
 				TkGun.LOGGER.info("[mechaniciancombat] 翻滚键：蹲射准备中，忽略");
 			} else {
+				boolean silentStormAirJumpKey = silentStorm
+						&& ((rollState != null
+								&& rollState.state == TkGun.State.SKILL_JUMP)
+							|| ticks <= silentStormJumpPendingUntil);
 				GunRollPayload rollPayload = rollDirectionPayload(client);
-				ClientPlayNetworking.send(rollPayload);
-				if (GunClientState.meleeDodgeBoostActive(
+				if (!silentStormAirJumpKey) {
+					ClientPlayNetworking.send(rollPayload);
+				}
+				if (silentStormAirJumpKey) {
+					TkGun.LOGGER.info("[mechaniciancombat] 静谧风暴跳跃上升中忽略闪避键（悬停已移除）");
+				} else if (GunClientState.meleeDodgeBoostActive(
 						client.player.getId())) {
+					GunClientState.clearLocalMeleeDodge(client.player.getId());
+					client.player.setSprinting(false);
 					TkGun.LOGGER.info(
-							"[mechaniciancombat] 闪避键按下 -> 切换关闭近战加速");
+							"[mechaniciancombat] 疾跑/闪避键按下 -> 切换关闭近战加速");
 				} else {
 					SprintDirectionCorrection.alignForRoll(
 							client, rollPayload.directionX(),
@@ -1911,7 +2028,11 @@ public class TkGunClient implements ClientModInitializer {
 			ClientPlayNetworking.send(new com.tk.gun.net.GunMeleePayload(false, false));
 			meleeAttackDown = false;
 		}
-		if (down && !attackWasDown) {
+		boolean earlyKineticHoldReady = down && attackWasDown && !meleeAttackDown
+				&& client.currentScreen == null
+				&& TkGun.isKineticSword(client.player)
+				&& canUseStandingMelee(client);
+		if ((down && !attackWasDown) || earlyKineticHoldReady) {
 			boolean holding = TkGun.holdingGun(client.player);
 			boolean noScreen = client.currentScreen == null;
 			if (holding && noScreen) {
@@ -1994,11 +2115,41 @@ public class TkGunClient implements ClientModInitializer {
 	public static void handleBackpackActionKey(MinecraftClient client) {
 		InputUtil.Key backpackActionKey = bindingKey(BACKPACK_ACTION_KEY, GLFW.GLFW_KEY_X);
 		boolean backpackActionRaw = isInputDown(client, backpackActionKey);
-		if (client.currentScreen == null && client.player != null
-				&& com.tk.gun.item.BackpackUpgradeData.canUseLauncher(
-						com.tk.gun.item.BackpackPlatform.stack(client.player))) {
-			boolean missileBox = com.tk.gun.item.BackpackUpgradeData.canUseMissileBox(
-					com.tk.gun.item.BackpackPlatform.stack(client.player));
+		ItemStack activeBackpack = client.player == null
+				? ItemStack.EMPTY
+				: com.tk.gun.item.BackpackPlatform.stack(client.player);
+		boolean canUseLauncher = client.player != null
+				&& com.tk.gun.item.BackpackUpgradeData.canUseLauncher(activeBackpack);
+		boolean summonAntenna = canUseLauncher
+				&& com.tk.gun.item.BackpackUpgradeData.launcherType(activeBackpack)
+						== com.tk.gun.item.BackpackUpgradeData.LauncherType.SUMMON_ANTENNA;
+		if (!summonAntenna || client.currentScreen != null) {
+			if (heraldKeyHoldTicks > 0 || HeraldWheelClientState.isOpen()) {
+				heraldKeyHoldTicks = 0;
+				HeraldWheelClientState.cancelClose(client);
+			}
+		}
+		if (client.currentScreen == null && canUseLauncher) {
+			if (summonAntenna) {
+				if (backpackActionRaw) {
+					heraldKeyHoldTicks++;
+					if (heraldKeyHoldTicks >= HeraldWheelClientState.HOLD_OPEN_TICKS
+							&& !HeraldWheelClientState.isOpen()) {
+						HeraldWheelClientState.open(client);
+					}
+				} else {
+					if (HeraldWheelClientState.isOpen()) {
+						HeraldWheelClientState.confirmAndClose(client);
+					} else if (heraldKeyHoldTicks > 0) {
+						CombatBackpackClientState.trigger(client.player);
+					}
+					heraldKeyHoldTicks = 0;
+				}
+				backpackActionDown = backpackActionRaw;
+				return;
+			}
+			boolean missileBox = com.tk.gun.item.BackpackUpgradeData
+					.canUseMissileBox(activeBackpack);
 			boolean soulAnchorLock =
 					SoulAnchorSkillClientState.active(client.player.getId());
 			boolean battleBanner =
@@ -2020,11 +2171,29 @@ public class TkGunClient implements ClientModInitializer {
 		backpackActionDown = backpackActionRaw;
 	}
 
+	private static boolean hasSoulAnchorModules(
+			net.minecraft.entity.player.PlayerEntity player) {
+		return player != null
+				&& com.tk.gun.item.ArmorUpgradeData.hasSuitPart(
+						player, com.tk.gun.item.ArmorPartItem.Kind.C3)
+				&& com.tk.gun.item.ArmorUpgradeData.hasSuitPart(
+						player, com.tk.gun.item.ArmorPartItem.Kind.T1);
+	}
+
 	private static void tickSoulAnchorInput(MinecraftClient client) {
-		// Poll physical key state directly so vanilla Toggle Sprint / Toggle Sneak
-		// latches never trap Soul Anchor in ready/cancel state.
+		// All profession active skills share BACKPACK_ACTION_KEY (default X).
+		// Gate on installed C3+T1 so other professions using X never trigger
+		// anchor camera coupling or network packets.
+		InputUtil.Key activeSkillKey =
+				bindingKey(BACKPACK_ACTION_KEY, GLFW.GLFW_KEY_X);
+		boolean anchorInstalled = hasSoulAnchorModules(client.player);
+		if (!anchorInstalled) {
+			soulAnchorKeyDown = false;
+			soulAnchorSneakDown = false;
+			return;
+		}
 		boolean down = client.currentScreen == null
-				&& keyDown(client, client.options.sprintKey);
+				&& isInputDown(client, activeSkillKey);
 		boolean sneakDown = client.currentScreen == null
 				&& keyDown(client, client.options.sneakKey);
 		boolean sprintingBeforeAnchor =
@@ -2232,6 +2401,23 @@ public class TkGunClient implements ClientModInitializer {
 
 	public static void suppressMountedStationUiKey(int page) {
 		armorStationInventoryUiDown = true;
+	}
+
+	/**
+	 * Checks the raw physical inventory keybinding directly, bypassing NeoForge's
+	 * IN_GAME key-conflict context that causes KeyBinding#matchesKey to return
+	 * false while a handled screen is open.
+	 */
+	public static boolean matchesInventoryKey(MinecraftClient client,
+			int keyCode, int scanCode) {
+		if (client == null || client.options == null) {
+			return keyCode == GLFW.GLFW_KEY_E;
+		}
+		InputUtil.Key bound = bindingKey(
+				client.options.inventoryKey, GLFW.GLFW_KEY_E);
+		return bound.getCategory() == InputUtil.Type.KEYSYM
+				&& bound.getCode() >= 0
+				&& keyCode == bound.getCode();
 	}
 
 	private static void toggleMountedStationPage(MinecraftClient client,

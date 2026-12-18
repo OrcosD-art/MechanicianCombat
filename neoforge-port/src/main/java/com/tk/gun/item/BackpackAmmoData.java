@@ -17,6 +17,8 @@ import java.util.UUID;
 
 /** Persistent ammunition stored by an ammo-using combat backpack. */
 public final class BackpackAmmoData {
+	private static final long RETURN_RETRY_BASE_MS = 20_000L;
+	private static final long RETURN_RETRY_MAX_MS = 6L * 60L * 60L * 1000L;
 	private static final String STORED_AMMO =
 			"mechaniciancombat_backpack_stored_ammo";
 	private static final String BACKPACK_ID =
@@ -88,9 +90,9 @@ public final class BackpackAmmoData {
 			return false;
 		}
 		return switch (type) {
-			case PORTABLE -> BackpackLauncherRules.isLaunchable(stack);
-			case AUTO, JUMP_THRUSTER ->
-					stack.isOf(Items.FIREWORK_ROCKET);
+			case AUTO -> ArmorUpgradeData.hasGunnerLauncher(backpack)
+					&& BackpackLauncherRules.isLaunchable(stack);
+			case JUMP_THRUSTER -> stack.isOf(Items.FIREWORK_ROCKET);
 			case BATTLE_BANNER -> isBannerTotem(stack);
 			default -> false;
 		};
@@ -262,10 +264,18 @@ public final class BackpackAmmoData {
 		if (state == null) {
 			return;
 		}
+		long now = System.currentTimeMillis();
 		for (BackpackAmmoReturnState.Entry pending :
 				state.entriesFor(player.getUuid())) {
+			if (pending.nextRetryAt() > now) {
+				continue;
+			}
 			ItemStack actual = findUnequippedBackpack(player, pending);
 			if (actual.isEmpty()) {
+				int attempts = pending.attempts() + 1;
+				long delay = retryDelayMs(attempts);
+				state.defer(pending.transactionId(), attempts,
+						now + delay);
 				continue;
 			}
 			ItemStack stored = pending.storedAmmo().copy();
@@ -278,6 +288,12 @@ public final class BackpackAmmoData {
 			markChanged(player);
 			state.consume(pending.transactionId());
 		}
+	}
+
+	private static long retryDelayMs(int attempts) {
+		int shift = Math.min(10, Math.max(0, attempts - 1));
+		long delay = RETURN_RETRY_BASE_MS << shift;
+		return Math.min(RETURN_RETRY_MAX_MS, delay);
 	}
 
 	private static ItemStack findUnequippedBackpack(

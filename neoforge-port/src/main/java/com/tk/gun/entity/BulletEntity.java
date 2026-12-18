@@ -62,11 +62,15 @@ public class BulletEntity extends Entity {
 	private GuidedImpactHandler guidedImpactAction;
 	private int ownerId = -1;
 	private double guidanceRadius;
+	private boolean dynamicCollision;
+	private double dynamicHitRadius;
 	private int roseTargetId = -1;
 	private int roseTargetScanAt;
 	private int roseLineOfSightAt;
 	private boolean roseTargetHighlighted;
 	private boolean roseTracking;
+	private int roseLockCandidateId = -1;
+	private int roseLockConfirmAt;
 	private final Set<Integer> grapeshotTouchedEntities = new HashSet<>();
 	private double grapeshotTravelled;
 	private GrapeshotVolley grapeshotVolley;
@@ -133,6 +137,14 @@ public class BulletEntity extends Entity {
 	public void configureGuidance(Entity owner, double radius) {
 		ownerId = owner == null ? -1 : owner.getId();
 		guidanceRadius = Math.max(0.0D, radius);
+	}
+
+	public void configureDynamicCollision(Entity owner, double hitRadius,
+										  GuidedImpactHandler action) {
+		this.ownerId = owner == null ? -1 : owner.getId();
+		this.dynamicCollision = true;
+		this.dynamicHitRadius = Math.max(0.0D, hitRadius);
+		this.guidedImpactAction = action;
 	}
 
 	public void setGuidedImpactAction(GuidedImpactHandler action) {
@@ -326,8 +338,11 @@ public class BulletEntity extends Entity {
 							&& CombatTargeting.isTargetable(e));
 			Vec3d guided = guidedDirection(
 					guidedWorld, from, currentDirection, roseCandidates);
-			if (guided.squaredDistanceTo(currentDirection) > 1.0E-12D) {
-				setVelocity(guided.multiply(v.length()));
+			Vec3d turned = limitedTurnDirection(
+					currentDirection, guided,
+					TkGun.ROSE_QUARTZ_MAX_TURN_DEG_PER_TICK);
+			if (turned.squaredDistanceTo(currentDirection) > 1.0E-12D) {
+				setVelocity(turned.multiply(v.length()));
 				velocityModified = true;
 			}
 			v = getVelocity();
@@ -349,6 +364,11 @@ public class BulletEntity extends Entity {
 		}
 		if (style == STYLE_ROSE_QUARTZ && getWorld() instanceof ServerWorld collisionWorld
 				&& roseQuartzCollides(collisionWorld, from, nextPos, direction, roseCandidates)) {
+			discard();
+			return;
+		}
+		if (dynamicCollision && getWorld() instanceof ServerWorld collisionWorld
+				&& dynamicBulletCollides(collisionWorld, from, nextPos, direction, style)) {
 			discard();
 			return;
 		}
@@ -505,6 +525,24 @@ public class BulletEntity extends Entity {
 		return from.multiply(a).add(to.multiply(b)).normalize();
 	}
 
+	private static Vec3d limitedTurnDirection(Vec3d from, Vec3d to,
+			float maxDegrees) {
+		if (from.lengthSquared() < 1.0E-8D
+				|| to.lengthSquared() < 1.0E-8D) {
+			return to;
+		}
+		Vec3d start = from.normalize();
+		Vec3d target = to.normalize();
+		double dot = Math.max(-1.0D,
+				Math.min(1.0D, start.dotProduct(target)));
+		double angle = Math.acos(dot);
+		double maxAngle = Math.toRadians(maxDegrees);
+		if (angle <= maxAngle) {
+			return target;
+		}
+		return slerpDirection(start, target, maxAngle / angle);
+	}
+
 	private Vec3d guidedDirection(ServerWorld world, Vec3d from, Vec3d direction,
 								  List<LivingEntity> candidates) {
 		roseTracking = false;
@@ -522,13 +560,16 @@ public class BulletEntity extends Entity {
 				roseTargetScanAt = age + ROSE_TARGET_SCAN_INTERVAL;
 				roseLineOfSightAt = age + ROSE_LINE_OF_SIGHT_INTERVAL;
 				roseTracking = true;
-				return directionTo(from, highlighted, direction);
+				return roseLockReady(highlighted)
+						? directionTo(from, highlighted, direction)
+						: direction;
 			}
 		}
 		if (roseTargetHighlighted) {
 			roseTargetHighlighted = false;
 			roseTargetId = -1;
 			roseTargetScanAt = age;
+			clearRoseLockConfirmation();
 		}
 		LivingEntity target = roseTarget(world);
 		boolean rescan = age >= roseTargetScanAt
@@ -544,10 +585,32 @@ public class BulletEntity extends Entity {
 			target = selectRoseTarget(world, from, direction, candidates);
 		}
 		if (target == null) {
+			clearRoseLockConfirmation();
 			return direction;
 		}
 		roseTracking = true;
-		return directionTo(from, target, direction);
+		return roseLockReady(target)
+				? directionTo(from, target, direction)
+				: direction;
+	}
+
+	private boolean roseLockReady(LivingEntity target) {
+		if (target == null) {
+			clearRoseLockConfirmation();
+			return false;
+		}
+		if (target.getId() != roseLockCandidateId) {
+			roseLockCandidateId = target.getId();
+			roseLockConfirmAt = age
+					+ TkGun.ROSE_QUARTZ_LOCK_CONFIRM_TICKS;
+			return false;
+		}
+		return age >= roseLockConfirmAt;
+	}
+
+	private void clearRoseLockConfirmation() {
+		roseLockCandidateId = -1;
+		roseLockConfirmAt = 0;
 	}
 
 	private LivingEntity backpackHighlightedTarget(ServerWorld world) {
@@ -626,8 +689,10 @@ public class BulletEntity extends Entity {
 
 	private boolean roseQuartzCollides(ServerWorld world, Vec3d from, Vec3d to,
 									   Vec3d direction, List<LivingEntity> candidates) {
+		Entity owner = ownerId >= 0 ? world.getEntityById(ownerId) : null;
+		Entity source = owner != null ? owner : this;
 		ProjectileHitResolver.Hit hit = ProjectileHitResolver.resolve(
-				world, this, from, to, 1.0D,
+				world, source, from, to, 1.0D,
 				candidates == null ? List.of() : candidates);
 		if (hit.entityHit() != null) {
 			triggerGuidedImpact(hit.entityHit().getEntity(),
@@ -639,6 +704,44 @@ public class BulletEntity extends Entity {
 			return true;
 		}
 		return false;
+	}
+
+	private boolean dynamicBulletCollides(ServerWorld world, Vec3d from, Vec3d to,
+										  Vec3d direction, int style) {
+		Entity owner = ownerId >= 0 ? world.getEntityById(ownerId) : null;
+		Entity source = owner != null ? owner : this;
+		ProjectileHitResolver.Hit hit = ProjectileHitResolver.resolve(
+				world, source, from, to, dynamicHitRadius);
+		if (hit.entityHit() != null) {
+			Vec3d hitPos = hit.entityHit().getPos();
+			if (style == STYLE_TRAIL) {
+				spawnTrailParticles(world, from, hitPos);
+			}
+			triggerGuidedImpact(hit.entityHit().getEntity(), hitPos, direction);
+			return true;
+		}
+		if (hit.blockHit().getType() != HitResult.Type.MISS) {
+			Vec3d hitPos = hit.blockHit().getPos();
+			if (style == STYLE_TRAIL) {
+				spawnTrailParticles(world, from, hitPos);
+			}
+			triggerGuidedImpact(null, hitPos, direction);
+			return true;
+		}
+		return false;
+	}
+
+	private void spawnTrailParticles(ServerWorld world, Vec3d from, Vec3d to) {
+		double dist = from.distanceTo(to);
+		int steps = Math.max(1, (int) Math.ceil(dist / 0.55D));
+		for (int i = 1; i <= steps; i++) {
+			double f = i / (double) steps;
+			world.spawnParticles(ParticleTypes.FLAME,
+					from.x + (to.x - from.x) * f,
+					from.y + (to.y - from.y) * f,
+					from.z + (to.z - from.z) * f,
+					1, 0.0D, 0.0D, 0.0D, 0.0D);
+		}
 	}
 
 	private void triggerGuidedImpact(Entity target, Vec3d hitPos, Vec3d direction) {
@@ -664,8 +767,9 @@ public class BulletEntity extends Entity {
 	}
 
 	private void spawnImpact(ServerWorld world, Vec3d pos) {
-		world.spawnParticles(com.tk.gun.TkGunParticles.GRAPESHOT_IMPACT,
-				pos.x, pos.y, pos.z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+		com.tk.gun.TkGunServer.broadcastProjectileImpactFx(world, null, pos,
+				com.tk.gun.net.ProjectileImpactFxPayload.Kind
+						.GRAPESHOT_IMPACT);
 		if (grapeshotVolley != null) {
 			grapeshotVolley.playMergedHitSound(world, pos);
 		}

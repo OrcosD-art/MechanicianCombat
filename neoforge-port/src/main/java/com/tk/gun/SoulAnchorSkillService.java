@@ -21,7 +21,9 @@ import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.RaycastContext;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -83,6 +85,7 @@ public final class SoulAnchorSkillService {
 		long slidePausedDashTicks;
 		long slidePausedSpeedBoostTicks;
 		double slideResumeSpeed;
+		final List<Integer> vortexPulledEntityIds = new ArrayList<>();
 	}
 
 	private static final Map<UUID, Skill> SKILLS = new HashMap<>();
@@ -157,6 +160,12 @@ public final class SoulAnchorSkillService {
 		Skill skill = SKILLS.get(player.getUuid());
 		if (skill != null && canSneakRecall(skill.stage)) {
 			cancelDrag(player, skill);
+		}
+	}
+
+	public static void finishForPlayer(ServerPlayerEntity player) {
+		if (player != null) {
+			finish(player);
 		}
 	}
 
@@ -366,19 +375,45 @@ public final class SoulAnchorSkillService {
 			beginStage(player, skill, Stage.GUN_RECALL,
 					recallTicks(skill));
 		} else if (hooked != null && hooked.isAlive()) {
+			boolean wasMarked = hooked instanceof LivingEntity living
+					&& SoulAnchorMarks.isMarked(living);
 			if (hooked instanceof LivingEntity living) {
 				SoulAnchorMarks.mark(living, player);
+			}
+			skill.vortexPulledEntityIds.clear();
+			if (wasMarked && hooked instanceof LivingEntity living
+					&& ArmorUpgradeData.hasBinderSoulVortex(player)) {
+				// Re-hooking a marked target refreshes cooldown, triggers max
+				// Soul Chain links, and pulls all chained entities simultaneously.
+				player.getItemCooldownManager().remove(
+						TkGunServer.SOUL_ANCHOR_PART);
+				List<LivingEntity> chained =
+						SoulChainAbility.triggerVortexMaxChain(player, living);
+				for (LivingEntity linked : chained) {
+					if (linked != null && linked.isAlive()
+							&& linked.getId() != hookedId) {
+						skill.vortexPulledEntityIds.add(linked.getId());
+					}
+				}
 			}
 			anchor.retrieve(player);
 			beginStage(player, skill,
 					usesGunMotion(skill)
 							? Stage.GUN_ENTITY_DRAG : Stage.ENTITY_DRAG,
 					ENTITY_DRAG_TICKS);
-		} else if (usesGunMotion(skill)) {
-			beginGunSliding(player, skill, anchor);
+		} else if (ArmorUpgradeData.hasBinderSoulHook(player)) {
+			if (usesGunMotion(skill)) {
+				beginGunSliding(player, skill, anchor);
+			} else {
+				beginStage(player, skill, Stage.PLAYER_DRAG,
+						PLAYER_DRAG_TIMEOUT_TICKS);
+			}
 		} else {
-			beginStage(player, skill, Stage.PLAYER_DRAG,
-					PLAYER_DRAG_TIMEOUT_TICKS);
+			// Soul Anchor without Soul Hook automatically recalls on block hit.
+			anchor.retrieve(player);
+			resumeAccelerationCountdown(player, skill, now);
+			beginStage(player, skill, Stage.GUN_RECALL,
+					recallTicks(skill));
 		}
 	}
 
@@ -613,6 +648,7 @@ public final class SoulAnchorSkillService {
 
 	private static void observeRecall(ServerPlayerEntity player, Skill skill,
 			long now) {
+		pullVortexEntities(player, skill);
 		Entity entity = player.getServerWorld().getEntityById(skill.anchorId);
 		if (!(entity instanceof SoulAnchorEntity anchor)
 				|| anchor.isRemoved() || now >= skill.stageEnd) {
@@ -620,6 +656,30 @@ public final class SoulAnchorSkillService {
 				anchor2.discard();
 			}
 			finish(player);
+		}
+	}
+
+	private static void pullVortexEntities(ServerPlayerEntity player,
+			Skill skill) {
+		if (skill.vortexPulledEntityIds.isEmpty()
+				|| (skill.stage != Stage.ENTITY_DRAG
+						&& skill.stage != Stage.GUN_ENTITY_DRAG)) {
+			return;
+		}
+		ServerWorld world = player.getServerWorld();
+		for (int entityId : skill.vortexPulledEntityIds) {
+			Entity target = world.getEntityById(entityId);
+			if (!(target instanceof LivingEntity living) || !living.isAlive()) {
+				continue;
+			}
+			if (player.squaredDistanceTo(living) <= 6.25D) {
+				continue;
+			}
+			Vec3d center = living.getBoundingBox().getCenter();
+			Vec3d pull = player.getPos().subtract(center).multiply(0.1D);
+			living.setVelocity(living.getVelocity().add(pull));
+			living.velocityModified = true;
+			living.fallDistance = 0.0F;
 		}
 	}
 

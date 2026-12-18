@@ -1,16 +1,12 @@
 package com.tk.gun.client;
 
-import com.tk.gun.CombatTargeting;
 import com.tk.gun.TkGun;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.Camera;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.entity.projectile.ProjectileUtil;
 import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.RaycastContext;
@@ -807,23 +803,11 @@ public final class GunCamera {
 		return a.add(b).normalize();
 	}
 
-	/** 从 {@code from} 沿 {@code dir} 打一条射线（方块 + 生物，取更近的那个），返回命中点。 */
+	/** 从 {@code from} 沿 {@code dir} 打一条方块射线（不吸附实体），返回命中点。 */
 	private static Vec3d cast(MinecraftClient client, Vec3d from, Vec3d dir) {
 		Vec3d end = from.add(dir.multiply(AIM_RANGE));
 		BlockHitResult blockHit = client.world.raycast(new RaycastContext(from, end,
 				RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, client.player));
-		double blockDist = blockHit.getType() == HitResult.Type.MISS
-				? AIM_RANGE : from.distanceTo(blockHit.getPos());
-		// 生物：和服务端 hitscan 同一套（ProjectileUtil.raycast）
-		EntityHitResult entHit = ProjectileUtil.raycast(client.player, from, end,
-				new Box(from, end).expand(1.0D),
-				e -> e.isAlive() && !e.isSpectator() && e != client.player && e.canHit()
-						&& !CombatTargeting.isGolem(e),
-				AIM_RANGE * AIM_RANGE);
-		double entDist = entHit == null ? Double.MAX_VALUE : from.distanceTo(entHit.getPos());
-		if (entHit != null && entDist <= blockDist) {
-			return entHit.getPos();
-		}
 		return blockHit.getType() == HitResult.Type.MISS ? end : blockHit.getPos();
 	}
 

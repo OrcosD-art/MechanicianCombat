@@ -216,6 +216,45 @@ public final class FortressCapsuleBindingData {
 	}
 
 	/**
+	 * Binds a heavy cannon directly to the player's Herald undersuit carrier
+	 * when clicking the Dispatch Fortress node with a cannon on the cursor.
+	 */
+	public static boolean bindGunToCarrier(ServerPlayerEntity serverPlayer,
+			ItemStack carrier, ItemStack gun) {
+		if (serverPlayer == null || carrier == null || carrier.isEmpty()
+				|| !BackpackUpgradeData.isCarrier(carrier)
+				|| !isFortressGun(gun)) {
+			return false;
+		}
+		UUID uuid = gunUuid(gun);
+		String code = gunCode(gun);
+		if (uuid == null || code.isEmpty()) {
+			if (uuid == null) {
+				uuid = UUID.randomUUID();
+			}
+			code = FortressCapsuleBindingState.allocateCode(serverPlayer);
+			setGunBinding(gun, uuid, code);
+		} else if (!code.contains("：") && !code.contains(":")) {
+			code = serverPlayer.getName().getString() + "：" + code;
+			setGunBinding(gun, uuid, code);
+		}
+		int variant = gunVariant(gun);
+		BackpackUpgradeData.setFortressCapsuleBinding(
+				carrier, uuid, code, variant);
+		serverPlayer.getServerWorld().playSound(null,
+				serverPlayer.getX(), serverPlayer.getY(), serverPlayer.getZ(),
+				SoundEvents.BLOCK_ENCHANTMENT_TABLE_USE,
+				SoundCategory.PLAYERS, 1.0F, 1.0F);
+		serverPlayer.sendMessage(
+				Text.translatable("message.mechaniciancombat.fortress_capsule.bound", code),
+				true);
+		TkGun.LOGGER.info(
+				"[mechaniciancombat] 召令底衣重炮绑定成功 code={} variant={} uuid={} 玩家={}",
+				code, variant, uuid, serverPlayer.getName().getString());
+		return true;
+	}
+
+	/**
 	 * Clears the binding from a bound Universal Cannon Dispatch Capsule or a
 	 * bound heavy cannon when Shift+right-clicking an empty GUI slot.
 	 */

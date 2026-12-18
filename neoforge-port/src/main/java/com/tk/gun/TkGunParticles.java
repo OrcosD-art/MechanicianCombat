@@ -29,6 +29,8 @@ public final class TkGunParticles {
 	public static final SimpleParticleType EXPLOSIVE_BOLT_IMPACT = FabricParticleTypes.simple(true);
 	/** 枪口自发光辉光（与 fire1..4 枪口焰同为 5 tick，由亮到暗）。 */
 	public static final SimpleParticleType MUZZLE_GLOW = FabricParticleTypes.simple(true);
+	/** 推进器喷口闪光（复用枪口闪光贴图，短寿命暖白→橙金自发光，取代旧火焰/烟雾尾迹）。 */
+	public static final SimpleParticleType THRUSTER_GLOW = FabricParticleTypes.simple(true);
 	/** Cutting-round impact effect (6 frames from 粒子/切割弹/cutting.png). */
 	public static final SimpleParticleType CUTTING_EXPLO = FabricParticleTypes.simple(true);
 	/** Sculk-round impact effect (8 frames from 粒子/幽匿弹/sonic_boom.ase). */
@@ -88,6 +90,7 @@ public final class TkGunParticles {
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("explosive_bolt_impact"),
 				EXPLOSIVE_BOLT_IMPACT);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("muzzle_glow"), MUZZLE_GLOW);
+		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("thruster_glow"), THRUSTER_GLOW);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("cutting_explo"), CUTTING_EXPLO);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("sonic_boom"), SONIC_BOOM);
 		com.tk.gun.neoforge.RegistryBridge.register(Registries.PARTICLE_TYPE, TkGun.id("grapeshot_impact"), GRAPESHOT_IMPACT);
