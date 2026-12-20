@@ -21,8 +21,8 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
-import java.util.Comparator;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -48,12 +48,19 @@ public final class SoulChainAbility {
 			SOUL_BIND_HOLD_TICKS + SOUL_BIND_FADE_TICKS;
 	private static final int SOUL_BIND_DURATION_TICKS = 60;
 	private static final double SOUL_BIND_SPEED_PENALTY = -0.80D;
+	private static final int PULL_ACTIVE_EXTEND_TICKS = 2;
+	private static final int PULL_GRACE_TICKS = 15;
+	private static final double PULL_GLIDE_SPEED_SQ_THRESHOLD = 0.04D;
 	private static final Identifier SOUL_BIND_MODIFIER_ID =
 			TkGun.id("soul_bind_slow");
 	private static final Map<UUID, BoundTarget> BOUND_TARGETS = new HashMap<>();
+	private static final Map<UUID, PullPriority> PULL_PRIORITIES = new HashMap<>();
 	private static boolean resolving;
 
 	private record BoundTarget(ServerWorld world, UUID entityId, long expiresAt) {
+	}
+
+	private record PullPriority(long activeUntil, long graceUntil) {
 	}
 
 	private SoulChainAbility() {
@@ -62,28 +69,80 @@ public final class SoulChainAbility {
 	public static void register() {
 		ServerLivingEntityEvents.AFTER_DAMAGE.register(
 				SoulChainAbility::afterDamage);
-		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) ->
-				BOUND_TARGETS.remove(entity.getUuid()));
+		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+			BOUND_TARGETS.remove(entity.getUuid());
+			PULL_PRIORITIES.remove(entity.getUuid());
+		});
 		ServerTickEvents.END_SERVER_TICK.register(
 				SoulChainAbility::tickBoundTargets);
-		ServerLifecycleEvents.SERVER_STOPPED.register(
-				server -> BOUND_TARGETS.clear());
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			BOUND_TARGETS.clear();
+			PULL_PRIORITIES.clear();
+		});
+	}
+
+	/**
+	 * Marks an entity as actively pulled so Soul Bind's movement restriction
+	 * yields to the pull impulse and airborne/sliding follow-through.
+	 */
+	public static void markPullActive(Entity entity, long now) {
+		if (entity == null) {
+			return;
+		}
+		long activeUntil = now + PULL_ACTIVE_EXTEND_TICKS;
+		long graceUntil = now + PULL_GRACE_TICKS;
+		PULL_PRIORITIES.compute(entity.getUuid(), (id, prev) -> prev == null
+				? new PullPriority(activeUntil, graceUntil)
+				: new PullPriority(
+						Math.max(prev.activeUntil(), activeUntil),
+						Math.max(prev.graceUntil(), graceUntil)));
+		if (entity instanceof LivingEntity living) {
+			syncBindSpeedModifier(living, false);
+		}
+	}
+
+	private static boolean isPullPriorityActive(LivingEntity entity, long now) {
+		PullPriority pull = PULL_PRIORITIES.get(entity.getUuid());
+		if (pull == null) {
+			return false;
+		}
+		if (now < pull.activeUntil()) {
+			return true;
+		}
+		if (now < pull.graceUntil()) {
+			Vec3d velocity = entity.getVelocity();
+			double horizSq = velocity.x * velocity.x + velocity.z * velocity.z;
+			if (!entity.isOnGround() || horizSq > PULL_GLIDE_SPEED_SQ_THRESHOLD) {
+				return true;
+			}
+		}
+		PULL_PRIORITIES.remove(entity.getUuid());
+		return false;
 	}
 
 	private static void afterDamage(LivingEntity target, DamageSource source,
 									float baseDamage, float damageTaken,
 									boolean blocked) {
-		if (resolving || blocked || damageTaken <= 0.0F
-				|| !(source.getAttacker() instanceof ServerPlayerEntity player)) {
+		if (resolving || blocked || damageTaken <= 0.0F || source == null) {
 			return;
 		}
-		boolean marked = SoulAnchorMarks.isMarked(target);
-		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C3)
-				|| !marked
-						&& player.getRandom().nextDouble() >= LINK_CHANCE) {
+		ServerPlayerEntity player = source.getAttacker() instanceof ServerPlayerEntity sp
+				? sp
+				: source.getSource() instanceof ServerPlayerEntity sp2
+						? sp2 : null;
+		if (player == null) {
 			return;
 		}
-		executeChain(player, target, damageTaken, marked, false);
+		boolean highlighted = SoulAnchorMarks.isMarked(target)
+				|| target.isGlowing();
+		if (!ArmorUpgradeData.hasSuitPart(player, ArmorPartItem.Kind.C3)) {
+			return;
+		}
+		if (!highlighted
+				&& player.getRandom().nextDouble() >= LINK_CHANCE) {
+			return;
+		}
+		executeChain(player, target, damageTaken, highlighted, false);
 	}
 
 	/**
@@ -122,7 +181,7 @@ public final class SoulChainAbility {
 						? MARKED_MAX_TARGETS
 						: painLink ? PAIN_LINK_MAX_TARGETS : NORMAL_MAX_TARGETS;
 		List<LivingEntity> targets = new ArrayList<>(maxTargets);
-		List<java.util.UUID> excluded = new ArrayList<>(maxTargets + 1);
+		List<UUID> excluded = new ArrayList<>(maxTargets + 1);
 		targets.add(target);
 		excluded.add(target.getUuid());
 		excluded.add(player.getUuid());
@@ -138,7 +197,7 @@ public final class SoulChainAbility {
 			current = next;
 		}
 		if (targets.size() < 2) {
-			if (soulBind && forceMax) {
+			if (soulBind && (forceMax || marked)) {
 				applySoulBind(target, world.getTime() + SOUL_BIND_DURATION_TICKS);
 			}
 			return targets;
@@ -157,7 +216,11 @@ public final class SoulChainAbility {
 				} else {
 					factor = index == 1 ? SECONDARY_DAMAGE : TERTIARY_DAMAGE;
 				}
-				targets.get(index).damage(
+				LivingEntity linked = targets.get(index);
+				// Clear vanilla hurt i-frames so chain damage always lands
+				// even when triggered during multi-target cleave or follow-up hits.
+				linked.timeUntilRegen = 0;
+				linked.damage(
 						player.getDamageSources().playerAttack(player),
 						baseDamage * factor);
 			}
@@ -199,15 +262,24 @@ public final class SoulChainAbility {
 				|| !(target.getWorld() instanceof ServerWorld world)) {
 			return;
 		}
+		long now = world.getTime();
 		BOUND_TARGETS.put(target.getUuid(),
 				new BoundTarget(world, target.getUuid(), expiresAt));
 		target.addStatusEffect(new StatusEffectInstance(
 				StatusEffects.SLOWNESS, SOUL_BIND_DURATION_TICKS, 3,
 				true, true, true));
-		syncBindSpeedModifier(target, true);
+		if (!isPullPriorityActive(target, now)) {
+			syncBindSpeedModifier(target, true);
+		}
 	}
 
 	private static void tickBoundTargets(MinecraftServer server) {
+		long overworldNow = server.getOverworld() == null
+				? 0L : server.getOverworld().getTime();
+		if (!PULL_PRIORITIES.isEmpty()) {
+			PULL_PRIORITIES.entrySet().removeIf(
+					entry -> overworldNow >= entry.getValue().graceUntil());
+		}
 		if (BOUND_TARGETS.isEmpty()) {
 			return;
 		}
@@ -224,6 +296,10 @@ public final class SoulChainAbility {
 			if (now >= entry.expiresAt()) {
 				syncBindSpeedModifier(living, false);
 				iterator.remove();
+				continue;
+			}
+			if (isPullPriorityActive(living, now)) {
+				syncBindSpeedModifier(living, false);
 				continue;
 			}
 			syncBindSpeedModifier(living, true);
@@ -256,7 +332,7 @@ public final class SoulChainAbility {
 
 	private static LivingEntity nearest(ServerWorld world, LivingEntity center,
 										ServerPlayerEntity owner,
-										List<java.util.UUID> excluded,
+										List<UUID> excluded,
 										double radius) {
 		Vec3d position = center.getPos();
 		Box bounds = new Box(

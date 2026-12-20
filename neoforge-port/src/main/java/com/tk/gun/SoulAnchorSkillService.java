@@ -18,6 +18,7 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.RaycastContext;
 
@@ -46,6 +47,8 @@ public final class SoulAnchorSkillService {
 	private static final double CHAIN_SLIDING_ARRIVAL_DISTANCE = 0.5D;
 	private static final int CLIENT_HOLD_TIMEOUT_TICKS = 1200;
 	private static final double TARGET_RANGE = 32.0D;
+	private static final double MAX_ANCHOR_FLIGHT_DISTANCE = 36.0D;
+	private static final double MAX_CAMERA_OFFSET_SQ = 16.0D * 16.0D;
 	private static final double FIREWORK_FORWARD_SPEED = 1.5D;
 	private static final double FIREWORK_FORWARD_BIAS = 0.1D;
 	private static final double FIREWORK_VELOCITY_BLEND = 0.5D;
@@ -74,6 +77,7 @@ public final class SoulAnchorSkillService {
 		long stageEnd;
 		int anchorId = -1;
 		long anchorLandedAt;
+		boolean hookedWasMarked;
 		int lastPhase = -1;
 		boolean throwSoundPlayed;
 		int targetId = -1;
@@ -85,7 +89,18 @@ public final class SoulAnchorSkillService {
 		long slidePausedDashTicks;
 		long slidePausedSpeedBoostTicks;
 		double slideResumeSpeed;
+		boolean hasCamera;
+		double cameraX;
+		double cameraY;
+		double cameraZ;
+		float cameraYaw;
+		float cameraPitch;
+		Vec3d releaseAimPoint;
+		Vec3d releaseAimDirection;
 		final List<Integer> vortexPulledEntityIds = new ArrayList<>();
+	}
+
+	private record AimRay(Vec3d origin, Vec3d direction) {
 	}
 
 	private static final Map<UUID, Skill> SKILLS = new HashMap<>();
@@ -119,7 +134,9 @@ public final class SoulAnchorSkillService {
 						player, ArmorPartItem.Kind.T1);
 	}
 
-	public static boolean press(ServerPlayerEntity player, boolean sprintingAtPress) {
+	public static boolean press(ServerPlayerEntity player,
+			com.tk.gun.net.SoulAnchorInputPayload payload) {
+		boolean sprintingAtPress = payload != null && payload.sprinting();
 		if (!isAvailable(player) || player.isUsingItem()) {
 			return false;
 		}
@@ -134,10 +151,24 @@ public final class SoulAnchorSkillService {
 			}
 		}
 		return startReady(player, gun, TkGun.isBasicCombatWeapon(player),
-				sprintingAtPress);
+				sprintingAtPress, payload);
 	}
 
-	public static void release(ServerPlayerEntity player) {
+	public static void updateAimCamera(ServerPlayerEntity player,
+			com.tk.gun.net.SoulAnchorInputPayload payload) {
+		if (player == null || payload == null) {
+			return;
+		}
+		Skill skill = SKILLS.get(player.getUuid());
+		if (skill == null || skill.stage != Stage.READY) {
+			return;
+		}
+		applyCamera(skill, payload);
+		selectTarget(player, skill);
+	}
+
+	public static void release(ServerPlayerEntity player,
+			com.tk.gun.net.SoulAnchorInputPayload payload) {
 		if (player == null) {
 			return;
 		}
@@ -145,8 +176,12 @@ public final class SoulAnchorSkillService {
 		if (skill == null || skill.stage != Stage.READY) {
 			return;
 		}
+		applyCamera(skill, payload);
 		pauseAccelerationCountdown(player, skill);
 		selectTarget(player, skill);
+		AimRay ray = resolveAimRay(player, skill);
+		skill.releaseAimDirection = ray.direction();
+		skill.releaseAimPoint = computeCrosshairAimPoint(player, ray);
 		clearReadyTarget(player, skill);
 		beginStage(player, skill,
 				usesGunMotion(skill) ? Stage.GUN_THROWING : Stage.THROW,
@@ -180,11 +215,13 @@ public final class SoulAnchorSkillService {
 	}
 
 	private static boolean startReady(ServerPlayerEntity player, boolean gun,
-									  boolean sword, boolean sprintingAtPress) {
+									  boolean sword, boolean sprintingAtPress,
+									  com.tk.gun.net.SoulAnchorInputPayload payload) {
 		if (SKILLS.containsKey(player.getUuid())) {
 			return false;
 		}
 		Skill skill = new Skill();
+		applyCamera(skill, payload);
 		skill.gun = gun;
 		skill.sword = sword;
 		skill.readyFromRun = sword
@@ -281,31 +318,53 @@ public final class SoulAnchorSkillService {
 	}
 
 	private static boolean spawnAnchor(ServerPlayerEntity player, Skill skill) {
-		Vec3d direction = player.getRotationVector().normalize();
+		Vec3d fallbackDirection = skill.releaseAimDirection != null
+				&& skill.releaseAimDirection.lengthSquared() > 1.0E-6D
+				? skill.releaseAimDirection.normalize()
+				: resolveAimRay(player, skill).direction();
+		double yaw = Math.toRadians(player.getYaw());
+		Vec3d left = new Vec3d(Math.cos(yaw), 0.0D, Math.sin(yaw));
+		Vec3d rawSpawn = player.getPos()
+				.add(0.0D, player.getStandingEyeHeight() * 0.72D, 0.0D)
+				.add(left.multiply(0.32D))
+				.add(fallbackDirection.multiply(0.45D));
+		Vec3d eye = player.getEyePos();
+		BlockHitResult spawnClip = player.getServerWorld().raycast(
+				new RaycastContext(eye, rawSpawn,
+						RaycastContext.ShapeType.COLLIDER,
+						RaycastContext.FluidHandling.NONE, player));
+		Vec3d spawn = spawnClip.getType() == HitResult.Type.MISS
+				? rawSpawn
+				: eye.add(rawSpawn.subtract(eye).normalize().multiply(
+						Math.max(0.0D, eye.distanceTo(spawnClip.getPos()) - 0.12D)));
+
+		Vec3d direction = fallbackDirection;
 		Entity marked = skill.targetId < 0 ? null
 				: player.getServerWorld().getEntityById(skill.targetId);
 		if (marked instanceof LivingEntity living && living.isAlive()) {
-			Vec3d toTarget = living.getBoundingBox().getCenter()
-					.subtract(player.getEyePos());
+			Vec3d toTarget = living.getBoundingBox().getCenter().subtract(spawn);
 			if (toTarget.lengthSquared() > 1.0E-6D) {
 				direction = toTarget.normalize();
 			}
 		} else {
 			skill.targetId = -1;
+			if (skill.releaseAimPoint != null) {
+				Vec3d toAim = skill.releaseAimPoint.subtract(spawn);
+				if (toAim.lengthSquared() > 0.25D
+						&& toAim.dotProduct(fallbackDirection) > 0.5D) {
+					direction = toAim.normalize();
+				}
+			}
 		}
-		double yaw = Math.toRadians(player.getYaw());
-		Vec3d left = new Vec3d(Math.cos(yaw), 0.0D, Math.sin(yaw));
-		Vec3d spawn = player.getPos()
-				.add(0.0D, player.getStandingEyeHeight() * 0.72D, 0.0D)
-				.add(left.multiply(0.32D))
-				.add(direction.multiply(0.45D));
 		SoulAnchorEntity anchor = new SoulAnchorEntity(
 				TkGunServer.SOUL_ANCHOR_ENTITY, player.getWorld(), player);
+		anchor.setNoGravity(true);
 		anchor.setPosition(spawn.x, spawn.y, spawn.z);
 		anchor.setVelocity(direction.multiply(2.75D));
 		player.getServerWorld().spawnEntity(anchor);
 		skill.anchorId = anchor.getId();
 		skill.anchorLandedAt = 0L;
+		skill.hookedWasMarked = false;
 		skill.stage = usesGunMotion(skill)
 				? Stage.GUN_FLYING : Stage.ANCHOR_FLYING;
 		skill.stageStart = player.getWorld().getTime();
@@ -342,7 +401,10 @@ public final class SoulAnchorSkillService {
 			}
 		}
 		if (anchor.anchorState() != SoulAnchorEntity.State.ANCHORED) {
-			if (now >= skill.stageEnd) {
+			boolean exceededRange = anchor.anchorState() == SoulAnchorEntity.State.FLYING
+					&& anchor.squaredDistanceTo(player)
+							>= MAX_ANCHOR_FLIGHT_DISTANCE * MAX_ANCHOR_FLIGHT_DISTANCE;
+			if (now >= skill.stageEnd || exceededRange) {
 				anchor.retrieve(player);
 				resumeAccelerationCountdown(player, skill, now);
 				beginStage(player, skill, Stage.GUN_RECALL,
@@ -352,6 +414,14 @@ public final class SoulAnchorSkillService {
 		}
 		if (skill.anchorLandedAt == 0L) {
 			skill.anchorLandedAt = now;
+			Entity landedHooked = anchor.hookedEntity();
+			if (landedHooked instanceof LivingEntity living && living.isAlive()) {
+				skill.hookedWasMarked = SoulAnchorMarks.isMarked(living);
+				SoulAnchorMarks.mark(living, player);
+				SoulChainAbility.markPullActive(living, now);
+			} else {
+				skill.hookedWasMarked = false;
+			}
 			// Entity hooks never enter the gun-slide branch. Continue the
 			// acceleration clock immediately instead of staying paused.
 			if (usesGunMotion(skill) && anchor.hookedEntityId() >= 0) {
@@ -375,10 +445,10 @@ public final class SoulAnchorSkillService {
 			beginStage(player, skill, Stage.GUN_RECALL,
 					recallTicks(skill));
 		} else if (hooked != null && hooked.isAlive()) {
-			boolean wasMarked = hooked instanceof LivingEntity living
-					&& SoulAnchorMarks.isMarked(living);
+			boolean wasMarked = skill.hookedWasMarked;
 			if (hooked instanceof LivingEntity living) {
 				SoulAnchorMarks.mark(living, player);
+				SoulChainAbility.markPullActive(living, now);
 			}
 			skill.vortexPulledEntityIds.clear();
 			if (wasMarked && hooked instanceof LivingEntity living
@@ -390,9 +460,11 @@ public final class SoulAnchorSkillService {
 				List<LivingEntity> chained =
 						SoulChainAbility.triggerVortexMaxChain(player, living);
 				for (LivingEntity linked : chained) {
-					if (linked != null && linked.isAlive()
-							&& linked.getId() != hookedId) {
-						skill.vortexPulledEntityIds.add(linked.getId());
+					if (linked != null && linked.isAlive()) {
+						SoulChainAbility.markPullActive(linked, now);
+						if (linked.getId() != hookedId) {
+							skill.vortexPulledEntityIds.add(linked.getId());
+						}
 					}
 				}
 			}
@@ -675,6 +747,7 @@ public final class SoulAnchorSkillService {
 			if (player.squaredDistanceTo(living) <= 6.25D) {
 				continue;
 			}
+			SoulChainAbility.markPullActive(living, world.getTime());
 			Vec3d center = living.getBoundingBox().getCenter();
 			Vec3d pull = player.getPos().subtract(center).multiply(0.1D);
 			living.setVelocity(living.getVelocity().add(pull));
@@ -711,7 +784,7 @@ public final class SoulAnchorSkillService {
 	}
 
 	private static void selectTarget(ServerPlayerEntity player, Skill skill) {
-		LivingEntity target = findAimTarget(player);
+		LivingEntity target = findAimTarget(player, skill);
 		if (target != null && target.getId() == skill.targetId) {
 			return;
 		}
@@ -727,18 +800,83 @@ public final class SoulAnchorSkillService {
 				CLIENT_HOLD_TIMEOUT_TICKS, SoulAnchorMarks.COLOR);
 	}
 
-	private static LivingEntity findAimTarget(ServerPlayerEntity player) {
+	private static void applyCamera(Skill skill,
+			com.tk.gun.net.SoulAnchorInputPayload payload) {
+		if (skill == null || payload == null || !payload.hasCamera()) {
+			return;
+		}
+		if (!Double.isFinite(payload.cameraX())
+				|| !Double.isFinite(payload.cameraY())
+				|| !Double.isFinite(payload.cameraZ())
+				|| !Float.isFinite(payload.cameraYaw())
+				|| !Float.isFinite(payload.cameraPitch())) {
+			return;
+		}
+		skill.hasCamera = true;
+		skill.cameraX = payload.cameraX();
+		skill.cameraY = payload.cameraY();
+		skill.cameraZ = payload.cameraZ();
+		skill.cameraYaw = payload.cameraYaw();
+		skill.cameraPitch = payload.cameraPitch();
+	}
+
+	private static AimRay resolveAimRay(ServerPlayerEntity player, Skill skill) {
+		Vec3d eye = player.getEyePos();
+		if (skill != null && skill.hasCamera) {
+			Vec3d camPos = new Vec3d(skill.cameraX, skill.cameraY, skill.cameraZ);
+			Vec3d dir = Vec3d.fromPolar(skill.cameraPitch, skill.cameraYaw);
+			if (camPos.squaredDistanceTo(eye) <= MAX_CAMERA_OFFSET_SQ
+					&& dir.lengthSquared() > 1.0E-6D) {
+				dir = dir.normalize();
+				// Project the player's eye onto the camera ray so aiming starts
+				// abeam the player rather than hitting targets behind the back.
+				double forwardOffset = Math.max(0.0D,
+						eye.subtract(camPos).dotProduct(dir));
+				return new AimRay(camPos.add(dir.multiply(forwardOffset)), dir);
+			}
+		}
+		return new AimRay(eye, player.getRotationVector().normalize());
+	}
+
+	private static Vec3d computeCrosshairAimPoint(ServerPlayerEntity player,
+			AimRay ray) {
 		ServerWorld world = player.getServerWorld();
-		Vec3d start = player.getEyePos();
-		Vec3d look = player.getRotationVector().normalize();
+		Vec3d start = ray.origin();
+		Vec3d look = ray.direction();
+		Vec3d end = start.add(look.multiply(TARGET_RANGE));
+		BlockHitResult block = world.raycast(new RaycastContext(
+				start, end, RaycastContext.ShapeType.COLLIDER,
+				RaycastContext.FluidHandling.NONE, player));
+		Vec3d best = block.getType() == HitResult.Type.MISS
+				? end : block.getPos();
+		double bestDistSq = start.squaredDistanceTo(best);
+		Box searchBox = new Box(start, best).expand(1.0D);
+		EntityHitResult hit = ProjectileUtil.raycast(
+				player, start, best, searchBox,
+				entity -> entity instanceof LivingEntity
+						&& entity != player && entity.isAlive()
+						&& !entity.isSpectator() && entity.canHit()
+						&& CombatTargeting.isTargetable(entity),
+				bestDistSq);
+		if (hit != null && start.squaredDistanceTo(hit.getPos()) <= bestDistSq) {
+			return hit.getPos();
+		}
+		return best;
+	}
+
+	private static LivingEntity findAimTarget(ServerPlayerEntity player,
+			Skill skill) {
+		ServerWorld world = player.getServerWorld();
+		AimRay ray = resolveAimRay(player, skill);
+		Vec3d start = ray.origin();
+		Vec3d look = ray.direction();
 		Vec3d end = start.add(look.multiply(TARGET_RANGE));
 		BlockHitResult block = world.raycast(new RaycastContext(
 				start, end, RaycastContext.ShapeType.COLLIDER,
 				RaycastContext.FluidHandling.NONE, player));
 		EntityHitResult hit = ProjectileUtil.raycast(
 				player, start, end,
-				player.getBoundingBox().stretch(look.multiply(TARGET_RANGE))
-						.expand(1.0D),
+				new Box(start, end).expand(1.0D),
 				entity -> entity instanceof LivingEntity
 						&& entity != player && entity.isAlive()
 						&& !entity.isSpectator() && entity.canHit()
@@ -755,7 +893,7 @@ public final class SoulAnchorSkillService {
 		double bestDistance = Double.MAX_VALUE;
 		for (LivingEntity living : world.getEntitiesByClass(
 				LivingEntity.class,
-				player.getBoundingBox().expand(TARGET_RANGE),
+				new Box(start, end).expand(TARGET_RANGE * 0.25D + 2.0D),
 				entity -> entity != player && entity.isAlive()
 						&& !entity.isSpectator() && entity.canHit()
 						&& CombatTargeting.isTargetable(entity))) {

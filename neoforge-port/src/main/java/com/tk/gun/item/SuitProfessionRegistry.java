@@ -71,7 +71,22 @@ public final class SuitProfessionRegistry {
 					TkGun.id("animations/entity/war_banner_backpack.animation.json"),
 					List.of(),
 					null,
-					true);
+					null,
+					true,
+					false);
+
+	/** Independent Binder backpack model with animated full-bright soul chain overlay. */
+	public static final ProfessionBackpackVisual.AssetSpec BINDER_BACKPACK_ASSET =
+			new ProfessionBackpackVisual.AssetSpec(
+					TkGun.id("binder_backpack"),
+					TkGun.id("geo/entity/binder_backpack.geo.json"),
+					TkGun.id("textures/entity/binder_backpack.png"),
+					TkGun.id("animations/entity/binder_backpack.animation.json"),
+					List.of(),
+					null,
+					TkGun.id("textures/entity/mechanician_soul_chain.png"),
+					true,
+					false);
 
 	/** Strider thruster + missile-box backpack visual slot (replace paths once split). */
 	public static final ProfessionBackpackVisual.AssetSpec STRIDER_BACKPACK_ASSET =
@@ -82,7 +97,9 @@ public final class SuitProfessionRegistry {
 					SHARED_BACKPACK_ANIMATION,
 					List.of(JUMP_STATES_ANIMATION),
 					BACKPACK_FLAME_TEXTURE,
-					false);
+					null,
+					false,
+					true);
 
 	/** Gunner shoulder auto-turret backpack visual slot (replace paths once split). */
 	public static final ProfessionBackpackVisual.AssetSpec GUNNER_BACKPACK_ASSET =
@@ -93,7 +110,9 @@ public final class SuitProfessionRegistry {
 					SHARED_BACKPACK_ANIMATION,
 					List.of(),
 					null,
-					false);
+					null,
+					false,
+					true);
 
 	/** Herald summon-antenna backpack visual slot (replace paths once split). */
 	public static final ProfessionBackpackVisual.AssetSpec HERALD_BACKPACK_ASSET =
@@ -104,7 +123,9 @@ public final class SuitProfessionRegistry {
 					SHARED_BACKPACK_ANIMATION,
 					List.of(),
 					null,
-					false);
+					null,
+					false,
+					true);
 
 	private static final Map<Identifier, SuitProfession> REGISTRY =
 			new LinkedHashMap<>();
@@ -144,7 +165,7 @@ public final class SuitProfessionRegistry {
 			false,
 			false,
 			false,
-			ProfessionBackpackVisual.NONE));
+			ProfessionBackpackVisual.fixed(BINDER_BACKPACK_ASSET)));
 
 	public static final SuitProfession STRIDER = register(new SuitProfession(
 			STRIDER_ID,

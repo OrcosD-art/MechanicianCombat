@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class EnergyParticle extends SpriteBillboardParticle {
 	private final SpriteProvider provider;
 	private final boolean fade;
+	private final float baseAlpha;
 	private int attachedPlayerId = -1;
 	private String attachedLocator = "aim";
 	private int attachedClearGeneration;
@@ -30,11 +31,19 @@ public class EnergyParticle extends SpriteBillboardParticle {
 
 	protected EnergyParticle(ClientWorld world, double x, double y, double z,
 							 SpriteProvider provider, int maxAge, float scale, boolean fade) {
+		this(world, x, y, z, provider, maxAge, scale, fade, 1.0F);
+	}
+
+	protected EnergyParticle(ClientWorld world, double x, double y, double z,
+							 SpriteProvider provider, int maxAge, float scale,
+							 boolean fade, float baseAlpha) {
 		super(world, x, y, z);
 		this.provider = provider;
 		this.maxAge = maxAge;
 		this.scale = scale;
 		this.fade = fade;
+		this.baseAlpha = Math.max(0.0F, Math.min(1.0F, baseAlpha));
+		this.setAlpha(this.baseAlpha);
 		this.velocityX = 0.0D;
 		this.velocityY = 0.0D;
 		this.velocityZ = 0.0D;
@@ -52,7 +61,7 @@ public class EnergyParticle extends SpriteBillboardParticle {
 		this.setSpriteForAge(this.provider);      // 逐帧翻页（寿命归一化）
 		if (this.fade) {
 			float life = (float) this.age / (float) this.maxAge;
-			this.setAlpha(Math.max(0.0F, 1.0F - life * life));
+			this.setAlpha(Math.max(0.0F, this.baseAlpha * (1.0F - life * life)));
 		}
 	}
 
@@ -130,6 +139,13 @@ public class EnergyParticle extends SpriteBillboardParticle {
 	public static boolean spawnAttached(net.minecraft.entity.Entity player,
 										net.minecraft.util.math.Vec3d position,
 										String locator, float scale) {
+		return spawnAttached(player, position, locator, scale, 1.0F);
+	}
+
+	/** Spawn a size- and opacity-calibrated convergence effect for a specific weapon. */
+	public static boolean spawnAttached(net.minecraft.entity.Entity player,
+										net.minecraft.util.math.Vec3d position,
+										String locator, float scale, float alpha) {
 		net.minecraft.client.MinecraftClient client =
 				net.minecraft.client.MinecraftClient.getInstance();
 		SpriteProvider provider = activeProvider;
@@ -138,7 +154,8 @@ public class EnergyParticle extends SpriteBillboardParticle {
 			return false;
 		}
 		EnergyParticle particle = new EnergyParticle(client.world,
-				position.x, position.y, position.z, provider, 10, scale, true);
+				position.x, position.y, position.z, provider, 10, scale,
+				true, alpha);
 		particle.attachedPlayerId = player.getId();
 		particle.attachedLocator = locator == null ? "locator" : locator;
 		particle.attachedClearGeneration =

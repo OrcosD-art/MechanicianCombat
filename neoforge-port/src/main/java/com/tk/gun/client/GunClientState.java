@@ -337,7 +337,9 @@ public final class GunClientState {
 			// 翻滚/翻滚回待机的位移不是玩家输入；别让 MOVING_HOLD_TICKS 把它续成 run。
 			TkGunClient.clearMovingHold(payload.playerId());
 		} else if (e.state == TkGun.State.ROLL_TO_IDLE
-				|| e.state == TkGun.State.ROLL_TO_RUN) {
+				|| e.state == TkGun.State.ROLL_TO_RUN
+				|| e.state == TkGun.State.SLIDE_TO_IDLE
+				|| e.state == TkGun.State.SLIDE_TO_RUN) {
 			// If the player has already resumed movement, seed the movement
 			// sampler from the keys now so there is no one-frame idle_lower.
 			if (movementInput) {
@@ -346,7 +348,8 @@ public final class GunClientState {
 				TkGunClient.clearMovingHold(payload.playerId());
 			}
 		} else if ((previousState == TkGun.State.ROLL
-				|| previousState == TkGun.State.ROLL_TO_RUN)
+				|| previousState == TkGun.State.ROLL_TO_RUN
+				|| previousState == TkGun.State.SLIDE_TO_RUN)
 				&& e.state == TkGun.State.IDLE
 				&& movementInput) {
 			TkGunClient.primeMovementFromInput(payload.playerId());
@@ -701,6 +704,12 @@ public final class GunClientState {
 				return "sliding";
 			case SLIDE_READY:
 				return "sliding_fast_ready";
+			case SLIDE_TO_IDLE:
+				return "sliding-idle";
+			case SLIDE_TO_RUN:
+				return "sliding-run";
+			case EQUIP:
+				return "equip";
 			case OVER:
 				return "Focus_over";                 // 进入强化：把炮抬到肩上（1 秒）
 			case RELOAD:
@@ -913,6 +922,8 @@ public final class GunClientState {
 		}
 		return dashing(entityId) || ticks < e.heatLockUntil || e.heat >= TkGun.HEAT_MAX
 				|| GunStateMachine.blocksAimInput(e.state)
+				|| (e.state == TkGun.State.EQUIP && e.active()
+						&& e.elapsed < TkGun.EQUIP_FIRE_LOCK_TICKS)
 				|| ticks < e.aimLockUntil;
 	}
 
@@ -989,7 +1000,8 @@ public final class GunClientState {
 
 	public static boolean slideMovementLocked(int entityId) {
 		Entry entry = ENTRIES.get(entityId);
-		return entry != null && (entry.state.isSliding()
+		return entry != null && (entry.state == TkGun.State.SLIDE
+				|| entry.state == TkGun.State.SLIDE_READY
 				|| ticks < entry.localSlidePendingUntil);
 	}
 

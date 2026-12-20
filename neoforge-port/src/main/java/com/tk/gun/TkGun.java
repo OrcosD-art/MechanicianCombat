@@ -21,7 +21,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r1614-2026-12-19";
+	public static final String BUILD = "r1631-2026-12-20";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -79,7 +79,13 @@ public final class TkGun {
 		/** Fortress Destroyer in-place kneel morph from Focus_hold to Mortar_hold (0.35 s). */
 		FOCUS_TO_MORTAR(25),
 		/** Fortress Destroyer in-place kneel morph from Mortar_hold to Focus_hold (0.35 s). */
-		MORTAR_TO_FOCUS(26);
+		MORTAR_TO_FOCUS(26),
+		/** 滑铲自然结束、玩家停步：播 `sliding-idle` 起立过渡，再回 IDLE。 */
+		SLIDE_TO_IDLE(27),
+		/** 滑铲自然结束、玩家保持移动：播 `sliding-run` 起立过渡，再进奔跑。 */
+		SLIDE_TO_RUN(28),
+		/** 切入重炮：播 `equip_upper` + `equip_lower`/移动下身（0.5 s，前 0.25 s 禁开火/瞄准/专注，全阶段可闪避打断）。 */
+		EQUIP(29);
 
 		private static final State[] BY_ID;
 
@@ -117,7 +123,8 @@ public final class TkGun {
 		}
 
 		public boolean isSliding() {
-			return this == SLIDE || this == SLIDE_READY;
+			return this == SLIDE || this == SLIDE_READY
+					|| this == SLIDE_TO_IDLE || this == SLIDE_TO_RUN;
 		}
 
 		public boolean isDodgeMotion() {
@@ -915,6 +922,13 @@ public final class TkGun {
 	 * 滑铲收势长度。收势结束后回到 IDLE；若服务端仍标记为专注，则重新进入快速举枪。
 	 */
 	public static final int SLIDE_READY_TICKS = 14;
+	/** Authored sliding-idle / sliding-run recovery clip duration (0.125 s = 2.5 ticks -> 3 ticks). */
+	public static final int SLIDE_TO_IDLE_TICKS = 3;
+	public static final int SLIDE_TO_RUN_TICKS = 3;
+	/** Heavy cannon equip clip length (0.5 s = 10 ticks), 0.25 s draw windup lock, and 0.208 s settle cue tick. */
+	public static final int EQUIP_TICKS = 10;
+	public static final int EQUIP_FIRE_LOCK_TICKS = 5;
+	public static final int EQUIP_SETTLE_SOUND_TICK = 4;
 	public static final int BOLT_TICKS = 8;           // 拉栓(栓声)时长
 	/** 专注连射窗口：两发间隔不超过该 tick 数时继续累积射速与伤害递增。 */
 	public static final int COMBO_WINDOW = 60;

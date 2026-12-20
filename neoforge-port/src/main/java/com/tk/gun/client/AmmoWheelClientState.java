@@ -12,21 +12,19 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.collection.DefaultedList;
 
 /**
- * Client-side state for the hold-F radial ammo selection wheel with smooth
- * alpha fade-in / fade-out transitions.
+ * Client-side state for the hold-F radial ammo selection wheel, mirroring
+ * {@link HeraldWheelClientState}'s spritesheet expand/retract animation timing.
  */
 public final class AmmoWheelClientState {
 	public static final int SLOT_COUNT = GunAmmoData.SIZE;
 	public static final int HOLD_OPEN_TICKS = 4;
-	public static final long FADE_IN_MS = 140L;
-	public static final long FADE_OUT_MS = 140L;
 
 	private static boolean open;
 	private static long openedAtMs;
-	private static float openStartAlpha;
+	private static long openStartElapsedMs;
 	private static boolean closing;
 	private static long closedAtMs;
-	private static float closeStartAlpha;
+	private static long closeStartElapsedMs;
 	private static int hoveredSlot = -1;
 
 	private AmmoWheelClientState() {
@@ -40,25 +38,29 @@ public final class AmmoWheelClientState {
 		return open || closing;
 	}
 
-	/** Returns normalized visibility alpha in {@code [0, 1]} for fade-in/out. */
-	public static float renderAlpha() {
-		long now = System.currentTimeMillis();
-		if (open) {
-			float progress = Math.min(1.0F,
-					Math.max(0.0F, (now - openedAtMs) / (float) FADE_IN_MS));
-			return openStartAlpha + (1.0F - openStartAlpha) * progress;
-		}
-		if (closing) {
-			float progress = Math.min(1.0F,
-					Math.max(0.0F, (now - closedAtMs) / (float) FADE_OUT_MS));
-			float alpha = closeStartAlpha * (1.0F - progress);
-			if (alpha <= 0.005F) {
-				finishClosing();
-				return 0.0F;
-			}
-			return alpha;
-		}
-		return 0.0F;
+	public static long openElapsedMs() {
+		return open
+				? openStartElapsedMs
+						+ Math.max(0L, System.currentTimeMillis() - openedAtMs)
+				: 0L;
+	}
+
+	public static boolean isClosing() {
+		return closing;
+	}
+
+	public static long closeElapsedMs() {
+		return closing ? Math.max(0L, System.currentTimeMillis() - closedAtMs) : 0L;
+	}
+
+	public static long closeStartElapsedMs() {
+		return closeStartElapsedMs;
+	}
+
+	public static void finishClosing() {
+		closing = false;
+		closedAtMs = 0L;
+		closeStartElapsedMs = 0L;
 	}
 
 	public static int hoveredSlot() {
@@ -85,9 +87,17 @@ public final class AmmoWheelClientState {
 				|| HeraldWheelClientState.isOpen()) {
 			return;
 		}
-		openStartAlpha = closing ? renderAlpha() : 0.0F;
+		long resumeElapsedMs = 0L;
+		if (closing) {
+			long currentRetractFrame = AmmoWheelHud.currentClosingFrame();
+			if (currentRetractFrame > 0L) {
+				resumeElapsedMs = currentRetractFrame
+						* AmmoWheelHud.OPEN_ANIM_FRAME_MS;
+			}
+		}
 		finishClosing();
 		open = true;
+		openStartElapsedMs = resumeElapsedMs;
 		openedAtMs = System.currentTimeMillis();
 		hoveredSlot = -1;
 		if (client.mouse != null) {
@@ -100,8 +110,8 @@ public final class AmmoWheelClientState {
 	}
 
 	/**
-	 * Closes the wheel on F release and commits whichever non-empty ammo slot
-	 * is currently hovered.
+	 * Closes the wheel on F release, commits whichever non-empty ammo slot
+	 * is currently hovered, and plays the reverse spritesheet retract animation.
 	 */
 	public static void confirmAndClose(MinecraftClient client) {
 		if (!open) {
@@ -111,8 +121,9 @@ public final class AmmoWheelClientState {
 			updateHover(client);
 		}
 		int chosen = hoveredSlot;
-		float currentAlpha = renderAlpha();
+		long elapsedOnClose = openElapsedMs();
 		open = false;
+		openStartElapsedMs = 0L;
 		hoveredSlot = -1;
 		if (client != null && client.currentScreen == null
 				&& client.mouse != null) {
@@ -128,20 +139,21 @@ public final class AmmoWheelClientState {
 						SoundEvents.BLOCK_WOODEN_BUTTON_CLICK_ON, 1.2F, 0.6F));
 			}
 		}
-		startFadeOut(currentAlpha);
+		startClosing(elapsedOnClose);
 	}
 
 	public static void cancelClose(MinecraftClient client) {
 		boolean wasOpen = open;
-		float currentAlpha = renderAlpha();
+		long elapsedOnClose = openElapsedMs();
 		open = false;
+		openStartElapsedMs = 0L;
 		hoveredSlot = -1;
 		if (wasOpen && client != null && client.currentScreen == null
 				&& client.mouse != null) {
 			client.mouse.lockCursor();
 		}
-		if (wasOpen && currentAlpha > 0.01F) {
-			startFadeOut(currentAlpha);
+		if (wasOpen) {
+			startClosing(elapsedOnClose);
 		} else {
 			finishClosing();
 		}
@@ -149,25 +161,15 @@ public final class AmmoWheelClientState {
 
 	public static void reset() {
 		open = false;
+		openStartElapsedMs = 0L;
 		hoveredSlot = -1;
-		openStartAlpha = 0.0F;
 		finishClosing();
 	}
 
-	private static void startFadeOut(float startAlpha) {
-		if (startAlpha <= 0.01F) {
-			finishClosing();
-			return;
-		}
+	private static void startClosing(long elapsedOnClose) {
 		closing = true;
 		closedAtMs = System.currentTimeMillis();
-		closeStartAlpha = startAlpha;
-	}
-
-	private static void finishClosing() {
-		closing = false;
-		closedAtMs = 0L;
-		closeStartAlpha = 0.0F;
+		closeStartElapsedMs = Math.max(0L, elapsedOnClose);
 	}
 
 	public static boolean isSlotSelectable(MinecraftClient client, int slot) {

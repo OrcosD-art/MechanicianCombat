@@ -55,8 +55,6 @@ import java.util.Set;
  */
 public final class CombatBackpackGeoRenderer
 		extends GeoObjectRenderer<CombatBackpackItem> {
-	private static final Identifier FLAME_TEXTURE =
-			TkGun.id("textures/entity/combat_backpack_flame.png");
 	/**
 	 * Base geometry uses a 48x48 atlas while combat_backpack_flame.png is a
 	 * 16x48 3-frame blaze flipbook synced at 8 FPS (125 ms/frame) with the
@@ -116,6 +114,7 @@ public final class CombatBackpackGeoRenderer
 	private boolean previewMode;
 	private boolean flamePass;
 	private boolean laserPass;
+	private boolean emissivePass;
 	private boolean attachedCoreInstalled;
 	private boolean attachedMissileBox;
 	private BackpackUpgradeData.LauncherType attachedLauncherType =
@@ -160,30 +159,6 @@ public final class CombatBackpackGeoRenderer
 	 */
 	public static CombatBackpackGeoRenderer getForStack(ItemStack stack) {
 		return get(SuitProfessionRegistry.resolveBackpackVisual(stack));
-	}
-
-	public static CombatBackpackGeoRenderer get(boolean banner) {
-		return get(banner
-				? SuitProfessionRegistry.WARDEN_BANNER_BACKPACK_ASSET
-				: SuitProfessionRegistry.GUNNER_BACKPACK_ASSET);
-	}
-
-	public static CombatBackpackGeoRenderer getAccessory(boolean banner) {
-		return get(banner);
-	}
-
-	public static CombatBackpackGeoRenderer getRig(boolean banner) {
-		return get(banner);
-	}
-
-	public static CombatBackpackGeoRenderer getPreview(boolean banner) {
-		return get(banner);
-	}
-
-	public static boolean usesBannerBackpack(ItemStack stack) {
-		return BackpackUpgradeData.canUseLauncher(stack)
-				&& BackpackUpgradeData.launcherType(stack)
-						== BackpackUpgradeData.LauncherType.BATTLE_BANNER;
 	}
 
 	public static void clearPoseDiagnostics() {
@@ -304,6 +279,7 @@ public final class CombatBackpackGeoRenderer
 		this.attachedMissileBox = BackpackUpgradeData.canUseMissileBox(stack);
 		this.flamePass = false;
 		this.laserPass = false;
+		this.emissivePass = false;
 		matrices.push();
 		try {
 			net.minecraft.client.render.DiffuseLighting.disableGuiDepthLighting();
@@ -312,6 +288,19 @@ public final class CombatBackpackGeoRenderer
 			RenderLayer layer = getRenderType(item, texture, consumers, 0.0F);
 			VertexConsumer buffer = consumers.getBuffer(layer);
 			render(matrices, item, consumers, layer, buffer, light, 0.0F);
+			if (assetSpec.emissiveTextureLocation() != null) {
+				this.emissivePass = true;
+				try {
+					Identifier emissiveTexture = assetSpec.emissiveTextureLocation();
+					AnimatableTexture.setAndUpdate(emissiveTexture);
+					RenderLayer emissiveLayer =
+							RenderLayer.getEntityCutoutNoCull(emissiveTexture);
+					VertexConsumer emissiveBuffer = consumers.getBuffer(emissiveLayer);
+					render(matrices, item, consumers, emissiveLayer, emissiveBuffer, light, 0.0F);
+				} finally {
+					this.emissivePass = false;
+				}
+			}
 			if (consumers instanceof VertexConsumerProvider.Immediate immediate) {
 				immediate.draw();
 			}
@@ -327,6 +316,7 @@ public final class CombatBackpackGeoRenderer
 			this.attachedMissileBox = false;
 			this.flamePass = false;
 			this.laserPass = false;
+			this.emissivePass = false;
 		}
 	}
 
@@ -340,6 +330,7 @@ public final class CombatBackpackGeoRenderer
 		this.previewMode = false;
 		this.flamePass = false;
 		this.laserPass = false;
+		this.emissivePass = false;
 		CombatBackpackAnimation.setRenderingPlayer(entity.getId());
 		BackpackUpgradeData.LauncherType installedType =
 				BackpackUpgradeData.canUseLauncher(stack)
@@ -361,10 +352,24 @@ public final class CombatBackpackGeoRenderer
 			RenderLayer layer = getRenderType(item, texture, consumers, tickDelta);
 			VertexConsumer buffer = consumers.getBuffer(layer);
 			render(matrices, item, consumers, layer, buffer, light, tickDelta);
+			// Animated full-bright overlay pass (e.g. Binder soul chain energy band).
+			if (assetSpec.emissiveTextureLocation() != null) {
+				this.emissivePass = true;
+				try {
+					Identifier emissiveTexture = assetSpec.emissiveTextureLocation();
+					AnimatableTexture.setAndUpdate(emissiveTexture);
+					RenderLayer emissiveLayer =
+							RenderLayer.getEntityCutoutNoCull(emissiveTexture);
+					VertexConsumer emissiveBuffer = consumers.getBuffer(emissiveLayer);
+					render(matrices, item, consumers, emissiveLayer, emissiveBuffer, light, tickDelta);
+				} finally {
+					this.emissivePass = false;
+				}
+			}
 			// Only run the second animated-flame pass when a jump thruster is
 			// installed AND flames are active (synced with boot thruster effect:
 			// active flight, swimming pose, or boot slow-fall cushioning).
-			if (this.attachedJumpThruster && !assetSpec.staticModel()
+			if (assetSpec.sharedModularGeo() && this.attachedJumpThruster && !assetSpec.staticModel()
 					&& assetSpec.flameTextureLocation() != null
 					&& isBackpackFlameActive(entity)) {
 				this.flamePass = true;
@@ -379,7 +384,7 @@ public final class CombatBackpackGeoRenderer
 			}
 			// Run a translucent emissive pass for the auto-turret laser sight
 			// only while actively locked onto a target.
-			if (this.attachedAutoLauncherVisible && !assetSpec.staticModel()
+			if (assetSpec.sharedModularGeo() && this.attachedAutoLauncherVisible && !assetSpec.staticModel()
 					&& isAutoLaserSightActive(entity)) {
 				this.laserPass = true;
 				try {
@@ -402,6 +407,7 @@ public final class CombatBackpackGeoRenderer
 			this.attachedMissileBox = false;
 			this.flamePass = false;
 			this.laserPass = false;
+			this.emissivePass = false;
 		}
 	}
 
@@ -499,10 +505,14 @@ public final class CombatBackpackGeoRenderer
 		return "auto_lazer_sight".equals(name) || "lazer_sight".equals(name);
 	}
 
+	private static boolean isEmissiveOverlayBone(String name) {
+		return "O_chain".equals(name);
+	}
+
 	@Override
 	public void updateAnimatedTextureFrame(CombatBackpackItem animatable) {
-		if (flamePass || laserPass) {
-			// Flame pass drives flipbook UV manually; laser pass reuses current frame.
+		if (flamePass || laserPass || emissivePass) {
+			// Flame/emissive passes manage flipbook texture updates explicitly; laser pass reuses current frame.
 			return;
 		}
 		super.updateAnimatedTextureFrame(animatable);
@@ -519,7 +529,7 @@ public final class CombatBackpackGeoRenderer
 					packedOverlay, colour);
 			return;
 		}
-		if (laserPass) {
+		if (laserPass || emissivePass) {
 			super.renderCube(matrices, cube, buffer,
 					LightmapTextureManager.MAX_LIGHT_COORDINATE,
 					packedOverlay, colour);
@@ -568,15 +578,7 @@ public final class CombatBackpackGeoRenderer
 								  RenderLayer renderType, VertexConsumerProvider consumers,
 								  VertexConsumer buffer, boolean isReRender, float tickDelta,
 								  int packedLight, int packedOverlay, int colour) {
-		boolean coreInstalled = attachedCoreInstalled;
-		boolean launcherInstalled = attachedLauncherType
-				!= BackpackUpgradeData.LauncherType.NONE;
-		boolean autoLauncher = attachedAutoLauncherVisible;
-		boolean summonLauncher = attachedLauncherType
-				== BackpackUpgradeData.LauncherType.SUMMON_ANTENNA;
-		boolean battleBanner = attachedLauncherType
-				== BackpackUpgradeData.LauncherType.BATTLE_BANNER;
-		boolean jumpThruster = attachedJumpThruster;
+		boolean sharedModular = assetSpec.sharedModularGeo();
 		if (previewMode) {
 			CombatBackpackPoseAnimation.apply(bone, assetSpec,
 					assetSpec.staticModel()
@@ -594,19 +596,16 @@ public final class CombatBackpackGeoRenderer
 						currentEntity.getId(), tickDelta) / 20.0D;
 				CombatBackpackAnimation.Phase posePhase =
 						CombatBackpackAnimation.phase(currentEntity.getId());
-				if (isBannerPhase(posePhase)) {
-					posePhase = CombatBackpackAnimation.Phase.READY;
-				}
 				CombatBackpackPoseAnimation.apply(bone, assetSpec,
 						posePhase, seconds,
-						jumpThruster);
-				if (!jumpThruster && "B".equals(bone.getName())) {
+						attachedJumpThruster);
+				if (sharedModular && !attachedJumpThruster && "B".equals(bone.getName())) {
 					bone.setScaleX(1.0F);
 					bone.setScaleY(1.0F);
 					bone.setScaleZ(1.0F);
 					bone.setHidden(false);
 				}
-				if (attachedMissileBox) {
+				if (sharedModular && attachedMissileBox) {
 					CombatBackpackPoseAnimation.applyMissileOverlay(bone,
 							assetSpec,
 							CombatBackpackAnimation.missilePhase(
@@ -616,55 +615,60 @@ public final class CombatBackpackGeoRenderer
 				}
 			}
 		}
-		if (currentEntity != null && !previewMode && !flamePass
-				&& launcherInstalled && !summonLauncher
-				&& !jumpThruster && !battleBanner && autoLauncher) {
-			boolean isAimPhase = CombatBackpackAnimation.phase(currentEntity.getId())
-					== CombatBackpackAnimation.Phase.AIM;
-			if ("auto_C3".equals(bone.getName())) {
-				applyAutoTurretYaw(matrices, currentEntity, bone, tickDelta,
-						isAimPhase, !laserPass);
-			} else if ("auto_ejector".equals(bone.getName())) {
-				applyAutoTurretPitch(matrices, currentEntity, bone, !laserPass);
+		if (sharedModular) {
+			boolean coreInstalled = attachedCoreInstalled;
+			boolean autoLauncher = attachedAutoLauncherVisible;
+			boolean summonLauncher = attachedLauncherType
+					== BackpackUpgradeData.LauncherType.SUMMON_ANTENNA;
+			boolean jumpThruster = attachedJumpThruster;
+			if (currentEntity != null && !previewMode && !flamePass && !emissivePass
+					&& autoLauncher && !summonLauncher && !jumpThruster) {
+				boolean isAimPhase = CombatBackpackAnimation.phase(currentEntity.getId())
+						== CombatBackpackAnimation.Phase.AIM;
+				if ("auto_C3".equals(bone.getName())) {
+					applyAutoTurretYaw(matrices, currentEntity, bone, tickDelta,
+							isAimPhase, !laserPass);
+				} else if ("auto_ejector".equals(bone.getName())) {
+					applyAutoTurretPitch(matrices, currentEntity, bone, !laserPass);
+				}
 			}
-		}
-		switch (bone.getName()) {
-			case "A", "B" -> bone.setHidden(jumpThruster);
-			case "core" -> bone.setHidden(!coreInstalled);
-			case "C1", "C2", "C3" ->
-					// Legacy portable launcher model is retired; keep hidden.
-					bone.setHidden(true);
-			case "auto_C1", "auto_C2", "auto_C3", "auto_ejector",
-					"auto_box", "auto_sight", "auto_barrel" ->
-					bone.setHidden(!autoLauncher);
-			case "auto_lazer_sight", "lazer_sight" ->
-					bone.setHidden(!autoLauncher || !laserPass);
-			case "summon_C1", "summon_C2", "summon_C3", "summon_locator" ->
-					bone.setHidden(!summonLauncher);
-			case "jet_bar", "jet_F", "jet_F2", "jet_right", "jet_left" ->
-					bone.setHidden(!jumpThruster);
-			case "jet_F2_flame", "jet_right_flame", "jet_left_flame" ->
-					bone.setHidden(!jumpThruster);
-			default -> {
+			switch (bone.getName()) {
+				case "A", "B" -> bone.setHidden(jumpThruster);
+				case "core" -> bone.setHidden(!coreInstalled);
+				case "auto_C1", "auto_C2", "auto_C3", "auto_ejector",
+						"auto_box", "auto_sight", "auto_barrel" ->
+						bone.setHidden(!autoLauncher);
+				case "auto_lazer_sight", "lazer_sight" ->
+						bone.setHidden(!autoLauncher || !laserPass);
+				case "summon_C1", "summon_C2", "summon_C3", "summon_locator" ->
+						bone.setHidden(!summonLauncher);
+				case "jet_bar", "jet_F", "jet_F2", "jet_right", "jet_left" ->
+						bone.setHidden(!jumpThruster);
+				case "jet_F2_flame", "jet_right_flame", "jet_left_flame" ->
+						bone.setHidden(!jumpThruster);
+				default -> {
+				}
 			}
 		}
 		super.renderRecursively(matrices, animatable, bone, renderType, consumers, buffer,
 				isReRender, tickDelta, packedLight, packedOverlay, colour);
-		if (currentEntity != null && !flamePass && !laserPass && !previewMode) {
-			recordLocator(matrices, bone, currentEntity, autoLauncher, tickDelta);
+		if (sharedModular && currentEntity != null && !flamePass && !laserPass
+				&& !emissivePass && !previewMode) {
+			recordLocator(matrices, bone, currentEntity, attachedAutoLauncherVisible, tickDelta);
 		}
-	}
-
-	private static boolean isBannerPhase(
-			CombatBackpackAnimation.Phase phase) {
-		return phase == CombatBackpackAnimation.Phase.BANNER_READY
-				|| phase == CombatBackpackAnimation.Phase.BANNER_AIM
-				|| phase == CombatBackpackAnimation.Phase.BANNER_CD;
 	}
 
 	@Override
 	public void renderCubesOfBone(MatrixStack matrices, GeoBone bone, VertexConsumer buffer,
 								  int packedLight, int packedOverlay, int colour) {
+		boolean emissiveBone = isEmissiveOverlayBone(bone.getName());
+		if (emissivePass != emissiveBone) {
+			return;
+		}
+		if (!assetSpec.sharedModularGeo()) {
+			super.renderCubesOfBone(matrices, bone, buffer, packedLight, packedOverlay, colour);
+			return;
+		}
 		boolean flameBone = bone.getName().endsWith("_flame");
 		if (flamePass != flameBone) {
 			return;
@@ -683,11 +687,6 @@ public final class CombatBackpackGeoRenderer
 			return;
 		}
 		if (!jumpThruster && "jet_bar".equals(bone.getName())) {
-			return;
-		}
-		if ("C1".equals(bone.getName())
-				|| "C2".equals(bone.getName())
-				|| "C3".equals(bone.getName())) {
 			return;
 		}
 		super.renderCubesOfBone(matrices, bone, buffer, packedLight, packedOverlay, colour);
@@ -1035,10 +1034,8 @@ public final class CombatBackpackGeoRenderer
 	private void recordLocator(MatrixStack matrices, GeoBone bone, LivingEntity entity,
 			boolean autoLauncher, float tickDelta) {
 		String boneName = bone.getName();
-		String activeFront = autoLauncher ? "auto_front" : "front";
-		String activeRear = autoLauncher ? "auto_rear" : "rear";
-		boolean isFront = activeFront.equals(boneName);
-		boolean isRear = !isFront && activeRear.equals(boneName);
+		boolean isFront = autoLauncher && "auto_front".equals(boneName);
+		boolean isRear = !isFront && autoLauncher && "auto_rear".equals(boneName);
 		boolean isMissilePort = !isFront && !isRear
 				&& attachedMissileBox && MISSILE_PORT_BONES.contains(boneName);
 		boolean isSummonLocator = !isFront && !isRear && !isMissilePort

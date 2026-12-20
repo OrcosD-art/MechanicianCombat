@@ -162,14 +162,28 @@ public final class ThunderHammerFirstPersonRenderer
 				&& ("effects".equals(bone.getName())
 						|| "EFFECT_1".equals(bone.getName())
 						|| "EFFECT_2".equals(bone.getName()))) {
-			org.joml.Vector3d world = bone.getWorldPosition();
+			net.minecraft.client.MinecraftClient client =
+					net.minecraft.client.MinecraftClient.getInstance();
+			org.joml.Vector3d local = bone.getWorldPosition();
+			// First-person item bones are in camera-local view space (+X right,
+			// +Y up, -Z forward). Transform into world space and enforce a safe
+			// forward distance so close-range hammer particles never clip the lens.
+			double lx = local.x;
+			double ly = local.y;
+			double lz = local.z;
+			if (lz > -0.90D) {
+				lz = -0.90D;
+			}
+			var camera = client.gameRenderer.getCamera();
+			org.joml.Vector3f rotated = camera.getRotation().transform(
+					new org.joml.Vector3f((float) lx, (float) ly, (float) lz));
+			net.minecraft.util.math.Vec3d worldPos = camera.getPos().add(
+					rotated.x, rotated.y, rotated.z);
 			com.tk.gun.client.rig.BowgunRigRenderer
 					.acceptFirstPersonEffectPosition(
-							net.minecraft.client.MinecraftClient
-									.getInstance().player.getId(),
+							client.player.getId(),
 							bone.getName(),
-							new net.minecraft.util.math.Vec3d(
-									world.x, world.y, world.z));
+							worldPos);
 		}
 	}
 }

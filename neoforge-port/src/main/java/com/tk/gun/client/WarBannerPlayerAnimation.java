@@ -15,81 +15,116 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.util.Identifier;
 
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 /** One-shot upper-body animation for deploying the War Banner. */
 public final class WarBannerPlayerAnimation {
 	/** Above Better Combat (2000) and the gun/sword pose bridge (2100). */
 	private static final int LAYER_PRIORITY = 2101;
+	private static final Identifier LAYER_KEY =
+			TkGun.id("war_banner_layer");
 	private static final Identifier CLIP = TkGun.id("flag_skill");
-	private static final Map<UUID, ModifierLayer<IAnimation>> LAYERS =
-			new HashMap<>();
-	private static final Set<UUID> ACTIVE = new HashSet<>();
+
+	private static final class TrackedLayer extends ModifierLayer<IAnimation> {
+		boolean active;
+	}
 
 	public static void register() {
 		PlayerAnimationAccess.REGISTER_ANIMATION_EVENT.register((player, stack) -> {
-			ModifierLayer<IAnimation> layer = new ModifierLayer<>();
+			TrackedLayer layer = new TrackedLayer();
 			stack.addAnimLayer(LAYER_PRIORITY, layer);
-			LAYERS.put(player.getUuid(), layer);
-			ACTIVE.remove(player.getUuid());
+			PlayerAnimationAccess.getPlayerAssociatedData(player)
+					.set(LAYER_KEY, layer);
 		});
 	}
 
 	public static void play(AbstractClientPlayerEntity player, boolean gunHeld) {
-		UUID uuid = player.getUuid();
+		if (player == null) {
+			return;
+		}
 		if (gunHeld) {
 			// The gun rig consumes skill_flag_gun through GeckoLib and bridges
 			// its body pose back to PlayerAnimator. A second upper-body clip
 			// would overwrite the authored arms, head and legs.
-			clear(uuid);
+			clear(player.getUuid());
 			return;
 		}
-		if (ACTIVE.contains(uuid)) {
+		TrackedLayer layer = layerFor(player);
+		if (layer == null) {
 			return;
 		}
-		ModifierLayer<IAnimation> layer = layerFor(player);
+		if (layer.active) {
+			return;
+		}
 		IPlayable playable = PlayerAnimationRegistry.getAnimation(CLIP);
-		if (layer == null || playable == null) {
+		if (playable == null) {
 			TkGun.LOGGER.warn("[mechaniciancombat] Missing War Banner PlayerAnimator clip {}", CLIP);
 			return;
 		}
 		PlayerAnimationTransitions.play(layer,
 				new HoldAnimation(playable.playAnimation()),
 				PlayerAnimationTransitions.NORMAL_TICKS);
-		ACTIVE.add(uuid);
+		layer.active = true;
 	}
 
 	public static void clear(UUID uuid) {
-		ModifierLayer<IAnimation> layer = LAYERS.get(uuid);
-		if (ACTIVE.remove(uuid)) {
-			PlayerAnimationTransitions.clear(
-					layer, PlayerAnimationTransitions.NORMAL_TICKS);
+		if (uuid == null) {
+			return;
+		}
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.world == null) {
+			return;
+		}
+		for (AbstractClientPlayerEntity player : client.world.getPlayers()) {
+			if (uuid.equals(player.getUuid())) {
+				TrackedLayer layer = existingLayer(player);
+				if (layer != null && layer.active) {
+					layer.active = false;
+					PlayerAnimationTransitions.clear(
+							layer, PlayerAnimationTransitions.NORMAL_TICKS);
+				}
+			}
 		}
 	}
 
 	public static void clearAll() {
-		for (ModifierLayer<IAnimation> layer : LAYERS.values()) {
-			layer.setAnimation(null);
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.world == null) {
+			return;
 		}
-		LAYERS.clear();
-		ACTIVE.clear();
+		for (AbstractClientPlayerEntity player : client.world.getPlayers()) {
+			TrackedLayer layer = existingLayer(player);
+			if (layer != null) {
+				layer.active = false;
+				layer.setAnimation(null);
+			}
+		}
 	}
 
-	private static ModifierLayer<IAnimation> layerFor(
-			AbstractClientPlayerEntity player) {
-		ModifierLayer<IAnimation> layer = LAYERS.get(player.getUuid());
+	private static TrackedLayer existingLayer(AbstractClientPlayerEntity player) {
+		if (player == null) {
+			return null;
+		}
+		try {
+			IAnimation existing = PlayerAnimationAccess
+					.getPlayerAssociatedData(player).get(LAYER_KEY);
+			return existing instanceof TrackedLayer tracked ? tracked : null;
+		} catch (RuntimeException exception) {
+			return null;
+		}
+	}
+
+	private static TrackedLayer layerFor(AbstractClientPlayerEntity player) {
+		TrackedLayer layer = existingLayer(player);
 		if (layer != null) {
 			return layer;
 		}
 		try {
-			layer = new ModifierLayer<>();
+			layer = new TrackedLayer();
 			PlayerAnimationAccess.getPlayerAnimLayer(player)
 					.addAnimLayer(LAYER_PRIORITY, layer);
-			LAYERS.put(player.getUuid(), layer);
+			PlayerAnimationAccess.getPlayerAssociatedData(player)
+					.set(LAYER_KEY, layer);
 			return layer;
 		} catch (RuntimeException exception) {
 			return null;

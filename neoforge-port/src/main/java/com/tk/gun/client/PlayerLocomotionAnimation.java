@@ -35,6 +35,10 @@ import java.util.UUID;
 public final class PlayerLocomotionAnimation {
 	private static final int LAYER_PRIORITY = 1;
 	private static final int PREVIEW_LAYER_PRIORITY = 12000;
+	private static final Identifier LAYER_KEY =
+			TkGun.id("locomotion_layer");
+	private static final Identifier PREVIEW_LAYER_KEY =
+			TkGun.id("locomotion_preview_layer");
 	private static final int LAND_RECOVERY_TICKS = 5;
 	private static final Identifier IDLE =
 			TkGun.id("player_idle");
@@ -61,13 +65,15 @@ public final class PlayerLocomotionAnimation {
 					"rightLeg", "leftLeg");
 	private static final Set<String> UPPER_BODY_VANILLA =
 			Set.of("body", "torso", "rightArm", "leftArm");
-	private static final Map<UUID, ModifierLayer<IAnimation>> LAYERS =
-			new HashMap<>();
-	private static final Map<UUID, ModifierLayer<IAnimation>>
-			PREVIEW_LAYERS = new HashMap<>();
-	private static final Map<UUID, State> STATES = new HashMap<>();
-	private static final Set<UUID> FIXED_IDLE_PREVIEWS = new HashSet<>();
 	private static int fixedPreviewEntityId = -1;
+
+	private static final class LocomotionLayer extends ModifierLayer<IAnimation> {
+		final State state = new State();
+	}
+
+	private static final class PreviewLayer extends ModifierLayer<IAnimation> {
+		boolean fixedIdleActive;
+	}
 
 	private static final class State {
 		Identifier clip;
@@ -79,14 +85,13 @@ public final class PlayerLocomotionAnimation {
 
 	public static void register() {
 		PlayerAnimationAccess.REGISTER_ANIMATION_EVENT.register((player, stack) -> {
-			ModifierLayer<IAnimation> layer = new ModifierLayer<>();
+			LocomotionLayer layer = new LocomotionLayer();
 			stack.addAnimLayer(LAYER_PRIORITY, layer);
-			ModifierLayer<IAnimation> previewLayer = new ModifierLayer<>();
+			PreviewLayer previewLayer = new PreviewLayer();
 			stack.addAnimLayer(PREVIEW_LAYER_PRIORITY, previewLayer);
-			LAYERS.put(player.getUuid(), layer);
-			PREVIEW_LAYERS.put(player.getUuid(), previewLayer);
-			STATES.remove(player.getUuid());
-			FIXED_IDLE_PREVIEWS.remove(player.getUuid());
+			var data = PlayerAnimationAccess.getPlayerAssociatedData(player);
+			data.set(LAYER_KEY, layer);
+			data.set(PREVIEW_LAYER_KEY, previewLayer);
 		});
 	}
 
@@ -122,12 +127,11 @@ public final class PlayerLocomotionAnimation {
 		MinecraftClient client = MinecraftClient.getInstance();
 		if (client.player != null
 				&& client.player.getId() == entityId) {
-			ModifierLayer<IAnimation> layer = PREVIEW_LAYERS.get(
-					client.player.getUuid());
+			PreviewLayer layer = existingPreviewLayer(client.player);
 			if (layer != null) {
 				layer.setAnimation(null);
+				layer.fixedIdleActive = false;
 			}
-			FIXED_IDLE_PREVIEWS.remove(client.player.getUuid());
 		}
 		fixedPreviewEntityId = -1;
 	}
@@ -139,14 +143,12 @@ public final class PlayerLocomotionAnimation {
 
 	private static void ensureFixedIdlePreview(
 			AbstractClientPlayerEntity player) {
-		UUID uuid = player.getUuid();
-		if (!FIXED_IDLE_PREVIEWS.add(uuid)) {
+		PreviewLayer layer = previewLayerFor(player);
+		if (layer == null || layer.fixedIdleActive) {
 			return;
 		}
-		ModifierLayer<IAnimation> layer = previewLayerFor(player);
 		IPlayable playable = PlayerAnimationRegistry.getAnimation(IDLE);
-		if (layer == null || playable == null) {
-			FIXED_IDLE_PREVIEWS.remove(uuid);
+		if (playable == null) {
 			return;
 		}
 		IActualAnimation<?> animation;
@@ -159,30 +161,34 @@ public final class PlayerLocomotionAnimation {
 		animation.setFirstPersonConfiguration(
 				new FirstPersonConfiguration(false, false, false, false));
 		layer.setAnimation(new FixedFirstFrame(animation));
+		layer.fixedIdleActive = true;
 	}
 
 	private static void apply(AbstractClientPlayerEntity player) {
-		UUID uuid = player.getUuid();
-		State state = STATES.computeIfAbsent(uuid, ignored -> new State());
+		LocomotionLayer layer = layerFor(player);
+		if (layer == null) {
+			return;
+		}
+		State state = layer.state;
 		if (TkGun.holdingGun(player)
 				|| com.tk.gun.client.SoulAnchorSkillClientState
 						.active(player.getId())) {
 			// The weapon pose bridge now owns the complete visible body.
 			// A generic locomotion fallback would still be injected into the
 			// arm POSITION channel and leak its walk transitions into the hand.
-			disableImmediately(uuid, state);
+			disableImmediately(layer, state);
 			return;
 		}
 		if (com.tk.gun.client.rig.PlayerLocomotionRigClient
 				.hasActivePose(player)) {
-			clearState(uuid, state);
+			clearState(layer, state);
 			state.initialized = false;
 			state.wasAirborne = false;
 			state.fallBackUntil = 0L;
 			return;
 		}
 		if (!isSupported(player)) {
-			clearState(uuid, state);
+			clearState(layer, state);
 			state.initialized = false;
 			state.wasAirborne = false;
 			state.fallBackUntil = 0L;
@@ -219,7 +225,7 @@ public final class PlayerLocomotionAnimation {
 		int transitionTicks = isGait(state.clip) && isGait(selected)
 				? PlayerAnimationTransitions.QUICK_TICKS
 				: PlayerAnimationTransitions.NORMAL_TICKS;
-		play(player.getId(), uuid, state, selected,
+		play(player.getId(), layer, state, selected,
 				transitionTicks,
 				upperBodyVanilla ? UPPER_BODY_VANILLA : Set.of());
 	}
@@ -239,7 +245,7 @@ public final class PlayerLocomotionAnimation {
 						net.minecraft.entity.effect.StatusEffects.LEVITATION);
 	}
 
-	private static void play(int entityId, UUID uuid, State state,
+	private static void play(int entityId, LocomotionLayer layer, State state,
 			Identifier clip, int transitionTicks,
 			Set<String> suppressedParts) {
 		if (clip.equals(state.clip)) {
@@ -248,7 +254,6 @@ public final class PlayerLocomotionAnimation {
 			}
 			return;
 		}
-		ModifierLayer<IAnimation> layer = layerFor(uuid);
 		if (layer == null) {
 			return;
 		}
@@ -314,52 +319,68 @@ public final class PlayerLocomotionAnimation {
 				|| RUN.equals(clip);
 	}
 
-	private static ModifierLayer<IAnimation> layerFor(UUID uuid) {
-		ModifierLayer<IAnimation> layer = LAYERS.get(uuid);
-		if (layer != null) {
-			return layer;
-		}
-		MinecraftClient client = MinecraftClient.getInstance();
-		if (client.world == null) {
+	private static LocomotionLayer existingLayer(AbstractClientPlayerEntity player) {
+		if (player == null) {
 			return null;
 		}
-		for (AbstractClientPlayerEntity player : client.world.getPlayers()) {
-			if (!player.getUuid().equals(uuid)) {
-				continue;
-			}
-			try {
-				layer = new ModifierLayer<>();
-				PlayerAnimationAccess.getPlayerAnimLayer(player)
-						.addAnimLayer(LAYER_PRIORITY, layer);
-				LAYERS.put(uuid, layer);
-				return layer;
-			} catch (RuntimeException exception) {
-				return null;
-			}
+		try {
+			IAnimation existing = PlayerAnimationAccess
+					.getPlayerAssociatedData(player).get(LAYER_KEY);
+			return existing instanceof LocomotionLayer tracked ? tracked : null;
+		} catch (RuntimeException exception) {
+			return null;
 		}
-		return null;
 	}
 
-	private static ModifierLayer<IAnimation> previewLayerFor(
-			AbstractClientPlayerEntity player) {
-		ModifierLayer<IAnimation> layer =
-				PREVIEW_LAYERS.get(player.getUuid());
+	private static LocomotionLayer layerFor(AbstractClientPlayerEntity player) {
+		LocomotionLayer layer = existingLayer(player);
 		if (layer != null) {
 			return layer;
 		}
 		try {
-			layer = new ModifierLayer<>();
+			layer = new LocomotionLayer();
 			PlayerAnimationAccess.getPlayerAnimLayer(player)
-					.addAnimLayer(PREVIEW_LAYER_PRIORITY, layer);
-			PREVIEW_LAYERS.put(player.getUuid(), layer);
+					.addAnimLayer(LAYER_PRIORITY, layer);
+			PlayerAnimationAccess.getPlayerAssociatedData(player)
+					.set(LAYER_KEY, layer);
 			return layer;
 		} catch (RuntimeException exception) {
 			return null;
 		}
 	}
 
-	private static void clearState(UUID uuid, State state) {
-		ModifierLayer<IAnimation> layer = LAYERS.get(uuid);
+	private static PreviewLayer existingPreviewLayer(AbstractClientPlayerEntity player) {
+		if (player == null) {
+			return null;
+		}
+		try {
+			IAnimation existing = PlayerAnimationAccess
+					.getPlayerAssociatedData(player).get(PREVIEW_LAYER_KEY);
+			return existing instanceof PreviewLayer tracked ? tracked : null;
+		} catch (RuntimeException exception) {
+			return null;
+		}
+	}
+
+	private static PreviewLayer previewLayerFor(
+			AbstractClientPlayerEntity player) {
+		PreviewLayer layer = existingPreviewLayer(player);
+		if (layer != null) {
+			return layer;
+		}
+		try {
+			layer = new PreviewLayer();
+			PlayerAnimationAccess.getPlayerAnimLayer(player)
+					.addAnimLayer(PREVIEW_LAYER_PRIORITY, layer);
+			PlayerAnimationAccess.getPlayerAssociatedData(player)
+					.set(PREVIEW_LAYER_KEY, layer);
+			return layer;
+		} catch (RuntimeException exception) {
+			return null;
+		}
+	}
+
+	private static void clearState(LocomotionLayer layer, State state) {
 		if (layer != null && state.clip != null) {
 			PlayerAnimationTransitions.clear(
 					layer, PlayerAnimationTransitions.QUICK_TICKS);
@@ -368,8 +389,7 @@ public final class PlayerLocomotionAnimation {
 		state.animation = null;
 	}
 
-	private static void disableImmediately(UUID uuid, State state) {
-		ModifierLayer<IAnimation> layer = LAYERS.get(uuid);
+	private static void disableImmediately(LocomotionLayer layer, State state) {
 		if (layer != null) {
 			layer.setAnimation(null);
 		}
@@ -381,34 +401,44 @@ public final class PlayerLocomotionAnimation {
 	}
 
 	public static void clear(UUID uuid) {
-		State state = STATES.remove(uuid);
-		ModifierLayer<IAnimation> layer = LAYERS.remove(uuid);
-		ModifierLayer<IAnimation> previewLayer =
-				PREVIEW_LAYERS.remove(uuid);
-		if (layer != null) {
-			layer.setAnimation(null);
+		if (uuid == null) {
+			return;
 		}
-		if (previewLayer != null) {
-			previewLayer.setAnimation(null);
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.world == null) {
+			return;
 		}
-		FIXED_IDLE_PREVIEWS.remove(uuid);
-		if (state != null) {
-			state.clip = null;
-			state.animation = null;
+		for (AbstractClientPlayerEntity player : client.world.getPlayers()) {
+			if (!uuid.equals(player.getUuid())) {
+				continue;
+			}
+			LocomotionLayer layer = existingLayer(player);
+			if (layer != null) {
+				disableImmediately(layer, layer.state);
+			}
+			PreviewLayer previewLayer = existingPreviewLayer(player);
+			if (previewLayer != null) {
+				previewLayer.setAnimation(null);
+				previewLayer.fixedIdleActive = false;
+			}
 		}
 	}
 
 	public static void clearAll() {
-		for (ModifierLayer<IAnimation> layer : LAYERS.values()) {
-			layer.setAnimation(null);
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client != null && client.world != null) {
+			for (AbstractClientPlayerEntity player : client.world.getPlayers()) {
+				LocomotionLayer layer = existingLayer(player);
+				if (layer != null) {
+					disableImmediately(layer, layer.state);
+				}
+				PreviewLayer previewLayer = existingPreviewLayer(player);
+				if (previewLayer != null) {
+					previewLayer.setAnimation(null);
+					previewLayer.fixedIdleActive = false;
+				}
+			}
 		}
-		for (ModifierLayer<IAnimation> layer : PREVIEW_LAYERS.values()) {
-			layer.setAnimation(null);
-		}
-		LAYERS.clear();
-		PREVIEW_LAYERS.clear();
-		STATES.clear();
-		FIXED_IDLE_PREVIEWS.clear();
 		fixedPreviewEntityId = -1;
 	}
 

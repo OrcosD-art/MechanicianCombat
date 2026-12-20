@@ -96,6 +96,19 @@ public final class NeoForgeEventBridge {
 		}
 	}
 
+	static void playerResync(PlayerEntity player) {
+		if (!(player instanceof ServerPlayerEntity serverPlayer)
+				|| serverPlayer.getServer() == null) {
+			return;
+		}
+		com.tk.gun.TkGunServer.onPlayerWorldTransition(serverPlayer);
+		ServerPlayNetworkHandler handler = serverPlayer.networkHandler;
+		for (ServerPlayConnectionEvents.Join listener :
+				ServerPlayConnectionEvents.JOIN.listeners()) {
+			listener.onPlayReady(handler, null, serverPlayer.getServer());
+		}
+	}
+
 	static void playerDisconnect(PlayerEntity player) {
 		if (!(player instanceof ServerPlayerEntity serverPlayer)
 				|| serverPlayer.getServer() == null) {

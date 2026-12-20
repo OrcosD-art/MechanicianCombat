@@ -6,6 +6,7 @@ import org.joml.Vector3f;
 import software.bernie.geckolib.cache.object.GeoCube;
 import software.bernie.geckolib.cache.object.GeoQuad;
 import software.bernie.geckolib.cache.object.GeoVertex;
+import software.bernie.geckolib.loading.json.raw.FaceUV;
 
 /** Creates the two standard 64x64 player-skin layers from an authored head cube. */
 final class ArmorHeadSkinGeometry {
@@ -69,6 +70,7 @@ final class ArmorHeadSkinGeometry {
 			quads[index] = GeoQuad.build(vertices,
 					uvFor(direction, uOffset),
 					uvSizeFor(direction),
+					FaceUV.Rotation.NONE,
 					64.0F, 64.0F, false, direction);
 		}
 		return new GeoCube(quads, source.pivot(), source.rotation(),

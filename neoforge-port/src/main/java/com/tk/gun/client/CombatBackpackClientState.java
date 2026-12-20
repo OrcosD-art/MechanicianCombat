@@ -22,6 +22,8 @@ import java.util.Map;
 
 public final class CombatBackpackClientState {
 	private static final int FIRE_RESULT_TIMEOUT_TICKS = 40;
+	/** Authored shoulder-turret unfold clip length (combat_backpack.animation.json ready = 0.75 s = 15 ticks). */
+	private static final int TURRET_DEPLOY_ANIM_TICKS = 15;
 	private static final int MAX_CHARGES =
 			com.tk.gun.item.ArmorUpgradeData.GUNNER_MAX_CHARGES;
 	private static final double PROJECTILE_OFFSET_X = -3.0D / 16.0D;
@@ -47,6 +49,7 @@ public final class CombatBackpackClientState {
 		CombatBackpackAnimation.Phase animationPhase = CombatBackpackAnimation.Phase.READY;
 		boolean animationInitialized;
 		int animationStartedAt;
+		int deployUntilTick = -1;
 		CombatBackpackAnimation.Phase missileAnimationPhase =
 				CombatBackpackAnimation.Phase.READY;
 		boolean missileAnimationInitialized;
@@ -60,6 +63,8 @@ public final class CombatBackpackClientState {
 	}
 
 	private static final Map<Integer, Entry> ENTRIES = new HashMap<>();
+	private static final Map<Integer, Integer> MISSILE_TRAIL_LAST_AGE =
+			new HashMap<>();
 	private static int ticks;
 	private static int nextViewSyncAt;
 
@@ -375,9 +380,23 @@ public final class CombatBackpackClientState {
 			entry.turretCdStartedAt = -1;
 			entry.aimLatched = false;
 			entry.animationInitialized = false;
+			entry.deployUntilTick = -1;
 			entry.missileAnimationInitialized = false;
 			entry.missileTargetIds = new int[0];
 			entry.recoilStartedNs = -1L;
+		}
+		boolean turretExitedCooldown =
+				(entry.launcherType == BackpackUpgradeData.LauncherType.AUTO
+						|| entry.launcherType == BackpackUpgradeData.LauncherType.PORTABLE)
+				&& previousPhase == CombatBackpackStatusPayload.PHASE_COOLDOWN
+				&& entry.phase != CombatBackpackStatusPayload.PHASE_COOLDOWN;
+		if (turretExitedCooldown) {
+			entry.deployUntilTick = ticks + TURRET_DEPLOY_ANIM_TICKS;
+			entry.turretCdLatched = false;
+			entry.turretCdStartedAt = -1;
+			if (entry.turretActivationAt >= 0) {
+				entry.turretActivationAt = ticks;
+			}
 		}
 		if (turretActivatedNow) {
 			entry.turretActivationAt = ticks;
@@ -405,6 +424,7 @@ public final class CombatBackpackClientState {
 		if (entry.launcherType != BackpackUpgradeData.LauncherType.NONE
 				&& entry.phase
 					== CombatBackpackStatusPayload.PHASE_COOLDOWN) {
+			entry.deployUntilTick = -1;
 			entry.turretCdLatched = true;
 			if (entry.turretCdStartedAt < 0) {
 				entry.turretCdStartedAt = ticks;
@@ -491,8 +511,21 @@ public final class CombatBackpackClientState {
 		CombatBackpackGeoRenderer.evictPlayer(playerId);
 	}
 
+	public static boolean shouldSpawnMissileTrail(int entityId, int age) {
+		Integer prevAge = MISSILE_TRAIL_LAST_AGE.get(entityId);
+		if (prevAge != null && prevAge == age) {
+			return false;
+		}
+		if (MISSILE_TRAIL_LAST_AGE.size() > 64) {
+			MISSILE_TRAIL_LAST_AGE.clear();
+		}
+		MISSILE_TRAIL_LAST_AGE.put(entityId, age);
+		return true;
+	}
+
 	public static void resetAll() {
 		ENTRIES.clear();
+		MISSILE_TRAIL_LAST_AGE.clear();
 		ticks = 0;
 		nextViewSyncAt = 0;
 		CombatBackpackAnimation.clearAll();
@@ -797,6 +830,12 @@ public final class CombatBackpackClientState {
 						CombatBackpackAnimation.Phase.BANNER_AIM;
 				default -> CombatBackpackAnimation.Phase.BANNER_CD;
 			};
+		}
+		if ((entry.launcherType == BackpackUpgradeData.LauncherType.AUTO
+				|| entry.launcherType == BackpackUpgradeData.LauncherType.PORTABLE)
+				&& entry.phase != CombatBackpackStatusPayload.PHASE_COOLDOWN
+				&& entry.deployUntilTick >= 0 && ticks < entry.deployUntilTick) {
+			return CombatBackpackAnimation.Phase.READY;
 		}
 		if (entry.phase == CombatBackpackStatusPayload.PHASE_READY && entry.aimLatched) {
 			return CombatBackpackAnimation.Phase.AIM;

@@ -3,11 +3,13 @@ package com.tk.gun.client;
 import com.tk.gun.TkGun;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.option.Perspective;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.BlockView;
@@ -199,25 +201,106 @@ public final class FallbackShoulderCamera {
 		Vec3d right = new Vec3d(-Math.cos(yawRadians), 0.0D, -Math.sin(yawRadians));
 		Vec3d interpolated = player.getLerpedPos(tickDelta);
 		Vec3d eye = interpolated.add(0.0D, player.getEyeHeight(player.getPose()), 0.0D);
-		Vec3d desired = eye
-				.subtract(look.multiply(distance))
-				.add(right.multiply(side))
-				.add(0.0D, height, 0.0D);
 
-		Vec3d delta = desired.subtract(eye);
-		double desiredDistance = delta.length();
-		if (desiredDistance > 1.0E-5D) {
-			BlockHitResult hit = view.raycast(new RaycastContext(
-					eye, desired, RaycastContext.ShapeType.COLLIDER,
-					RaycastContext.FluidHandling.NONE, player));
-			if (hit.getType() != HitResult.Type.MISS) {
-				double safeDistance = Math.max(0.0D,
-						eye.distanceTo(hit.getPos()) - COLLISION_MARGIN);
-				desired = eye.add(delta.normalize().multiply(safeDistance));
+		// Looking upward widens the lateral shoulder offset slightly and trims extra
+		// vertical height so the character stays cleanly to the left of the crosshair.
+		double upFactor = MathHelper.clamp((-cameraPitch - 15.0D) / 60.0D, 0.0D, 1.0D);
+		double effectiveSide = side + upFactor * 0.35D;
+		double effectiveHeight = height * (1.0D - upFactor * 0.55D);
+
+		// Step 1: lateral + vertical shoulder offset clipped independently so ground
+		// collisions beneath the camera never collapse the side offset back into the player.
+		Vec3d rawPivot = eye
+				.add(right.multiply(effectiveSide))
+				.add(0.0D, effectiveHeight, 0.0D);
+		Vec3d pivot = clipSegment(view, player, eye, rawPivot);
+
+		// Step 2: backward pullback from the shoulder pivot along -look.
+		Vec3d rawDesired = pivot.subtract(look.multiply(distance));
+		Vec3d desired = clipSegment(view, player, pivot, rawDesired);
+
+		// Step 3: when looking sharply upward and terrain clips the pullback downward,
+		// test a ground-skimming rear position so the camera glides above the floor
+		// beside the player instead of collapsing underneath the torso.
+		if (cameraPitch < -15.0F && desired.squaredDistanceTo(rawDesired) > 0.04D) {
+			double minFloorY = interpolated.y + 0.35D;
+			double hitDist = pivot.distanceTo(desired);
+			if (hitDist < distance * 0.72D && rawDesired.y < minFloorY) {
+				Vec3d horizBack = new Vec3d(-look.x, 0.0D, -look.z);
+				if (horizBack.lengthSquared() < 1.0E-5D) {
+					horizBack = Vec3d.fromPolar(0.0F, cameraYaw).multiply(-1.0D);
+				} else {
+					horizBack = horizBack.normalize();
+				}
+				double horizPull = Math.max(1.6D,
+						distance * (0.45D + 0.35D * (1.0D - upFactor)));
+				Vec3d skimTarget = new Vec3d(
+						pivot.x + horizBack.x * horizPull,
+						minFloorY,
+						pivot.z + horizBack.z * horizPull);
+				Vec3d skimSafe = clipSegment(view, player, pivot, skimTarget);
+				if (skimSafe.squaredDistanceTo(eye) > desired.squaredDistanceTo(eye)) {
+					desired = skimSafe;
+				}
 			}
 		}
 
 		return new Pose(desired, cameraYaw, cameraPitch);
+	}
+
+	private static Vec3d clipSegment(BlockView view, Entity player,
+			Vec3d from, Vec3d to) {
+		Vec3d delta = to.subtract(from);
+		double len = delta.length();
+		if (len <= 1.0E-5D) {
+			return to;
+		}
+		BlockHitResult hit = view.raycast(new RaycastContext(
+				from, to, RaycastContext.ShapeType.COLLIDER,
+				RaycastContext.FluidHandling.NONE, player));
+		if (hit.getType() != HitResult.Type.MISS) {
+			double safeDistance = Math.max(0.0D,
+					from.distanceTo(hit.getPos()) - COLLISION_MARGIN);
+			return from.add(delta.multiply(safeDistance / len));
+		}
+		return to;
+	}
+
+	/**
+	 * Hides only the local player model in third-person when tight wall/floor
+	 * camera pinches or extreme upward pitches would otherwise put the player
+	 * silhouette directly over the center crosshair.
+	 */
+	public static boolean shouldHideLocalPlayer(
+			AbstractClientPlayerEntity player, float tickDelta) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.player != player
+				|| client.options.getPerspective().isFirstPerson()
+				|| ArmorDressingClientState.holdsCameraSession(player.getId())) {
+			return false;
+		}
+		var camera = client.gameRenderer.getCamera();
+		Vec3d camPos = camera.getPos();
+		Vec3d pos = player.getLerpedPos(tickDelta);
+		double entityHeight = player.getHeight();
+		Vec3d torso = pos.add(0.0D, entityHeight * 0.58D, 0.0D);
+		Vec3d eye = pos.add(0.0D, player.getEyeHeight(player.getPose()), 0.0D);
+		if (camPos.squaredDistanceTo(torso) < 1.45D * 1.45D
+				|| camPos.squaredDistanceTo(eye) < 1.30D * 1.30D) {
+			return true;
+		}
+		if (camera.getPitch() < -35.0F) {
+			Vec3d camLook = Vec3d.fromPolar(camera.getPitch(), camera.getYaw());
+			Box selfBox = new Box(
+					pos.x - 0.62D, pos.y - 0.05D, pos.z - 0.62D,
+					pos.x + 0.62D, pos.y + entityHeight + 0.25D, pos.z + 0.62D);
+			if (selfBox.contains(camPos)
+					|| selfBox.raycast(camPos,
+							camPos.add(camLook.multiply(6.0D))).isPresent()) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public static void leave(MinecraftClient client) {

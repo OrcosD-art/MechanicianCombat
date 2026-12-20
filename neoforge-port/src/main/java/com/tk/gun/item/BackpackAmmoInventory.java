@@ -148,6 +148,7 @@ public final class BackpackAmmoInventory implements Inventory {
 				owner.getWorld().getRegistryManager());
 		if (owner instanceof ServerPlayerEntity serverPlayer) {
 			BackpackPlatform.markSuitChanged(serverPlayer);
+			com.tk.gun.FloatingTridentService.syncWithSlot(serverPlayer);
 		}
 		lastPersisted = backing.copy();
 	}

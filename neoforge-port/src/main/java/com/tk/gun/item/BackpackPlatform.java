@@ -43,7 +43,7 @@ public final class BackpackPlatform {
 	private static final Map<UUID, PlatformState> LAST_SENT_STATES =
 			new HashMap<>();
 	private static final Map<UUID, RenderCache> RENDER_CACHE =
-			new HashMap<>();
+			new ConcurrentHashMap<>();
 
 	private record PlatformState(boolean unlocked, boolean visible) {
 	}

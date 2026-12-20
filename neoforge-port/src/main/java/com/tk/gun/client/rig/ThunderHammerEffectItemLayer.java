@@ -38,7 +38,7 @@ public final class ThunderHammerEffectItemLayer
 			poseStack.push();
 			BowgunCloseCombatEffectLayer.renderUnshadedCube(
 					poseStack, ThunderHammerEffectLayer.rescaleUv(cube),
-					effect, packedOverlay);
+					effect, packedOverlay, 155);
 			poseStack.pop();
 		}
 	}

@@ -36,6 +36,22 @@ public final class ThunderHammerParticleEvents {
 			new ConcurrentHashMap<>();
 	private static final long GROUND_DUST_REPEAT_TICKS = 5L;
 	private static final long STAGE34_HITSTOP_WINDOW_TICKS = 10L;
+	/** Local first-person calibration: compact & translucent to keep center view clear. */
+	private static final float FP_THUNDER_SCALE = 1.05F;
+	private static final float FP_THUNDER_ALPHA = 0.55F;
+	private static final float FP_CHARGE_THUNDER_SCALE = 1.35F;
+	private static final float FP_CHARGE_THUNDER_ALPHA = 0.48F;
+	private static final float FP_SLAM_THUNDER_SCALE = 6.5F;
+	private static final float FP_SLAM_THUNDER_ALPHA = 0.62F;
+	private static final float FP_CONVERGE_SCALE = 0.40F;
+	private static final float FP_CONVERGE_2_SCALE = 0.42F;
+	private static final float FP_CONVERGE_ALPHA = 0.48F;
+
+	private static boolean isLocalFirstPerson(PlayerEntity player) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		return client != null && client.player == player
+				&& client.options.getPerspective().isFirstPerson();
+	}
 
 	public static boolean play(PlayerEntity player, String effect,
 			String locator) {
@@ -63,20 +79,25 @@ public final class ThunderHammerParticleEvents {
 		}
 		LAST_EVENTS.put(player.getUuid(), new LastEvent(now, key, marker));
 		Vec3d position = resolvePosition(player, key, marker);
+		boolean localFirstPerson = isLocalFirstPerson(player);
+		ClientWorld clientWorld = player.getWorld() instanceof ClientWorld cw
+				? cw : null;
 		switch (key) {
-			case "thunder" ->
+			case "thunder" -> {
+				if (!localFirstPerson || !ThunderParticle.spawnCustom(
+						clientWorld, position,
+						FP_THUNDER_SCALE, FP_THUNDER_ALPHA)) {
 					player.getWorld().addParticle(
 							TkGunParticles.THUNDER,
 							position.x, position.y, position.z,
 							0.0D, 0.0D, 0.0D);
+				}
+			}
 			case "thunder_big" -> {
 				boolean chargeLocator = "EFFECT_1".equals(marker)
 						|| "EFFECT_2".equals(marker);
 				if (!chargeLocator && "effects".equals(marker)) {
 					STAGE34_IMPACT_REACHED.put(player.getId(), now);
-					MinecraftClient client = MinecraftClient.getInstance();
-					boolean localFirstPerson = client.player == player
-							&& client.options.getPerspective().isFirstPerson();
 					if (localFirstPerson) {
 						// In first-person, BowgunRigRenderer hides the local third-person
 						// rig and the FPA item renderer is in camera-local space. Compute
@@ -91,26 +112,42 @@ public final class ThunderHammerParticleEvents {
 					PENDING_STAGE34_IMPACT.put(player.getId(), now);
 					return true;
 				}
-				player.getWorld().addParticle(
-						chargeLocator
-								? TkGunParticles.THUNDER_BIG_CHARGE
-								: TkGunParticles.THUNDER_BIG,
-						position.x, position.y, position.z,
-						0.0D, 0.0D, 0.0D);
+				boolean spawnedCustom = false;
+				if (localFirstPerson) {
+					spawnedCustom = chargeLocator
+							? ThunderBigChargeParticle.spawnCustom(
+									clientWorld, position,
+									FP_CHARGE_THUNDER_SCALE,
+									FP_CHARGE_THUNDER_ALPHA)
+							: ThunderBigParticle.spawnCustom(
+									clientWorld, position,
+									FP_SLAM_THUNDER_SCALE,
+									FP_SLAM_THUNDER_ALPHA);
+				}
+				if (!spawnedCustom) {
+					player.getWorld().addParticle(
+							chargeLocator
+									? TkGunParticles.THUNDER_BIG_CHARGE
+									: TkGunParticles.THUNDER_BIG,
+							position.x, position.y, position.z,
+							0.0D, 0.0D, 0.0D);
+				}
 				// Stage 3/4 uses one authored ground impact, independent of
 				// entities struck while the launched targets travel.
 				if (!chargeLocator
 						&& claimGroundDust(player, now)
-						&& player.getWorld() instanceof ClientWorld world) {
+						&& clientWorld != null) {
 					RoundAttackClientState.spawnFixed(player, position,
 							"GH-EX_ATK_stage3/4");
-					ParticleUtil.spawnSmashAttackParticles(world,
-							groundBlockPos(world, position), 750);
+					ParticleUtil.spawnSmashAttackParticles(clientWorld,
+							groundBlockPos(clientWorld, position), 750);
 				}
 			}
 			case "energy_converge" -> {
+				float scale = localFirstPerson ? FP_CONVERGE_SCALE : 1.0F;
+				float alpha = localFirstPerson ? FP_CONVERGE_ALPHA : 1.0F;
 				if (!EnergyParticle.spawnAttached(
-						player, position, marker, 1.0F)) {
+						player, position, marker, scale, alpha)) {
 					player.getWorld().addParticle(
 							TkGunParticles.ENERGY_CONVERGE,
 							position.x, position.y, position.z,
@@ -118,12 +155,14 @@ public final class ThunderHammerParticleEvents {
 				}
 			}
 			case "energy_converge_2" -> {
+				float scale = localFirstPerson ? FP_CONVERGE_2_SCALE : 1.0F;
+				float alpha = localFirstPerson ? FP_CONVERGE_ALPHA : 1.0F;
 				if (!GolemEnergyParticle.spawnAttachedToPlayer(
-						player, position, marker, 1.0F)) {
+						player, position, marker, scale, alpha)) {
 					player.getWorld().addParticle(
 							TkGunParticles.GOLEM_ENERGY_CONVERGE_2,
 							position.x, position.y, position.z,
-							player.getId(), 1.0D, 0.0D);
+							player.getId(), scale, 0.0D);
 				}
 			}
 			case "energy_xplo" -> player.getWorld().addParticle(
@@ -190,10 +229,14 @@ public final class ThunderHammerParticleEvents {
 		STAGE34_IMPACT_REACHED.put(player.getId(), now);
 		if (claimGroundDust(player, now)
 				&& player.getWorld() instanceof ClientWorld world) {
-			world.addParticle(
-					TkGunParticles.THUNDER_BIG,
-					impactPos.x, impactPos.y, impactPos.z,
-					0.0D, 0.0D, 0.0D);
+			if (!isLocalFirstPerson(player)
+					|| !ThunderBigParticle.spawnCustom(world, impactPos,
+							FP_SLAM_THUNDER_SCALE, FP_SLAM_THUNDER_ALPHA)) {
+				world.addParticle(
+						TkGunParticles.THUNDER_BIG,
+						impactPos.x, impactPos.y, impactPos.z,
+						0.0D, 0.0D, 0.0D);
+			}
 			RoundAttackClientState.spawnFixed(player, impactPos,
 					"GH-EX_ATK_stage3/4");
 			ParticleUtil.spawnSmashAttackParticles(world,
@@ -273,8 +316,25 @@ public final class ThunderHammerParticleEvents {
 		MinecraftClient client = MinecraftClient.getInstance();
 		double partialTick = client.world == null ? 1.0D
 				: client.getRenderTickCounter().getTickDelta(false);
-		return player.getEyePos().add(player.getRotationVec(
-				(float) partialTick).multiply(0.75D));
+		Vec3d forward = player.getRotationVec((float) partialTick);
+		if (isLocalFirstPerson(player)) {
+			// Place fallback off-center toward the main-hand hammer head instead
+			// of directly over the center crosshair.
+			var camera = client.gameRenderer.getCamera();
+			org.joml.Vector3f right = camera.getRotation().transform(
+					new org.joml.Vector3f(1.0F, 0.0F, 0.0F));
+			org.joml.Vector3f up = camera.getRotation().transform(
+					new org.joml.Vector3f(0.0F, 1.0F, 0.0F));
+			double handSign = player.getMainArm() == net.minecraft.util.Arm.LEFT
+					? -1.0D : 1.0D;
+			return camera.getPos()
+					.add(forward.multiply(1.15D))
+					.add(right.x * 0.45D * handSign,
+							right.y * 0.45D * handSign,
+							right.z * 0.45D * handSign)
+					.add(-up.x * 0.25D, -up.y * 0.25D, -up.z * 0.25D);
+		}
+		return player.getEyePos().add(forward.multiply(0.75D));
 	}
 
 	private static Vec3d snapToGround(PlayerEntity player, Vec3d position) {

@@ -1,7 +1,10 @@
 package com.tk.gun.client;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.tk.gun.TkGun;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.render.AnchorLockRenderLayers;
 import net.minecraft.client.render.LightmapTextureManager;
 import net.minecraft.client.render.RenderLayer;
@@ -15,17 +18,19 @@ import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
-/** Camera-facing anchor-lock marker rendered without depth testing. */
+/** Camera-facing anchor-lock marker and unlocked crosshair reticle from anchor_lock.ase. */
 public final class AnchorLockParticleRenderer {
 	private static final int FRAME_COUNT = 6;
 	private static final int TICKS_PER_FRAME = 2;
+	private static final int RETICLE_SIZE = 32;
+	private static final Identifier[] TEXTURES = new Identifier[FRAME_COUNT];
 	private static final RenderLayer[] LAYERS = new RenderLayer[FRAME_COUNT];
 
 	static {
 		for (int frame = 0; frame < FRAME_COUNT; frame++) {
-			LAYERS[frame] = createLayer(
-					TkGun.id("textures/particle/anchor_lock_" + frame + ".png"),
-					frame);
+			TEXTURES[frame] = TkGun.id(
+					"textures/particle/anchor_lock_" + frame + ".png");
+			LAYERS[frame] = createLayer(TEXTURES[frame], frame);
 		}
 	}
 
@@ -38,9 +43,7 @@ public final class AnchorLockParticleRenderer {
 					|| SoulAnchorMarkClientState.readyMarks().isEmpty()) {
 				return;
 			}
-			int frame = Math.floorMod(
-					(int) (context.world().getTime() / TICKS_PER_FRAME),
-					FRAME_COUNT);
+			int frame = currentFrame(context.world().getTime());
 			RenderLayer layer = LAYERS[frame];
 			VertexConsumerProvider consumers = context.consumers();
 			VertexConsumer buffer = consumers.getBuffer(layer);
@@ -70,6 +73,35 @@ public final class AnchorLockParticleRenderer {
 				immediate.draw(layer);
 			}
 		});
+	}
+
+	/**
+	 * Renders anchor_lock.ase centered as the Soul Anchor crosshair whenever
+	 * the local player is aiming in READY state with no entity currently locked.
+	 */
+	public static void renderReticle(DrawContext context) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client.player == null || client.world == null
+				|| client.options.hudHidden || client.currentScreen != null) {
+			return;
+		}
+		int playerId = client.player.getId();
+		if (!SoulAnchorSkillClientState.ready(playerId)
+				|| SoulAnchorMarkClientState.hasActiveReadyMark(
+						playerId, client.world)) {
+			return;
+		}
+		int frame = currentFrame(client.world.getTime());
+		int x = (context.getScaledWindowWidth() - RETICLE_SIZE) / 2;
+		int y = (context.getScaledWindowHeight() - RETICLE_SIZE) / 2;
+		RenderSystem.enableBlend();
+		RenderSystem.defaultBlendFunc();
+		context.drawTexture(TEXTURES[frame], x, y, 0, 0,
+				RETICLE_SIZE, RETICLE_SIZE, RETICLE_SIZE, RETICLE_SIZE);
+	}
+
+	private static int currentFrame(long worldTime) {
+		return Math.floorMod((int) (worldTime / TICKS_PER_FRAME), FRAME_COUNT);
 	}
 
 	private static RenderLayer createLayer(Identifier texture, int frame) {

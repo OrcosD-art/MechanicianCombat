@@ -11,38 +11,34 @@ import dev.kosmx.playerAnim.api.layered.ModifierLayer;
 import dev.kosmx.playerAnim.core.util.Vec3f;
 import dev.kosmx.playerAnim.minecraftApi.PlayerAnimationAccess;
 import dev.kosmx.playerAnim.minecraftApi.PlayerAnimationRegistry;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.util.Identifier;
 
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.WeakHashMap;
 
 /** Native PlayerAnimator playback for the player jump backpack poses. */
 public final class JumpBackpackPlayerAnimation {
 	private static final int LAYER_PRIORITY = 25;
+	private static final Identifier LAYER_KEY =
+			TkGun.id("jump_backpack_layer");
 	private static final Identifier JUMP_ANIMATION =
 			TkGun.id("backpack_air_jump");
 	private static final Identifier FALLING_ANIMATION =
 			TkGun.id("backpack_air_falling");
-	/**
-	 * Keyed by concrete player entity instance so a newly respawned client
-	 * player never inherits a stale layer or active-clip entry from its
-	 * previous (dead) entity sharing the same UUID.
-	 */
-	private static final Map<AbstractClientPlayerEntity, ModifierLayer<IAnimation>> LAYERS =
-			new WeakHashMap<>();
-	private static final Map<AbstractClientPlayerEntity, Identifier> ACTIVE =
-			new WeakHashMap<>();
+
+	private static final class TrackedLayer extends ModifierLayer<IAnimation> {
+		Identifier activeClip;
+	}
 
 	public static void register() {
 		PlayerAnimationAccess.REGISTER_ANIMATION_EVENT.register((player, stack) -> {
-			ModifierLayer<IAnimation> layer = new ModifierLayer<>();
+			TrackedLayer layer = new TrackedLayer();
 			stack.addAnimLayer(LAYER_PRIORITY, layer);
-			LAYERS.put(player, layer);
-			ACTIVE.remove(player);
+			PlayerAnimationAccess.getPlayerAssociatedData(player)
+					.set(LAYER_KEY, layer);
 		});
 	}
 
@@ -63,19 +59,15 @@ public final class JumpBackpackPlayerAnimation {
 			default -> null;
 		};
 		if (clip == null) {
-			if (ACTIVE.remove(player) != null) {
-				PlayerAnimationTransitions.clear(
-						LAYERS.get(player),
-						PlayerAnimationTransitions.QUICK_TICKS);
-			}
+			clear(player);
 			return;
 		}
-		if (clip.equals(ACTIVE.get(player))) {
-			return;
-		}
-		ModifierLayer<IAnimation> layer = layerFor(player);
+		TrackedLayer layer = layerFor(player);
 		if (layer == null) {
 			TkGun.LOGGER.warn("[mechaniciancombat] PlayerAnimator layer unavailable for {}", player.getUuid());
+			return;
+		}
+		if (clip.equals(layer.activeClip)) {
 			return;
 		}
 		IPlayable playable = PlayerAnimationRegistry.getAnimation(clip);
@@ -86,21 +78,34 @@ public final class JumpBackpackPlayerAnimation {
 		PlayerAnimationTransitions.play(layer,
 				new HoldAnimation(player.getId(), clip, playable.playAnimation()),
 				PlayerAnimationTransitions.QUICK_TICKS);
-		ACTIVE.put(player, clip);
+		layer.activeClip = clip;
 		TkGun.LOGGER.info("[mechaniciancombat] PlayerAnimator play {} for {}", clip, player.getUuid());
 	}
 
-	private static ModifierLayer<IAnimation> layerFor(
-			AbstractClientPlayerEntity player) {
-		ModifierLayer<IAnimation> layer = LAYERS.get(player);
+	private static TrackedLayer existingLayer(AbstractClientPlayerEntity player) {
+		if (player == null) {
+			return null;
+		}
+		try {
+			IAnimation existing = PlayerAnimationAccess
+					.getPlayerAssociatedData(player).get(LAYER_KEY);
+			return existing instanceof TrackedLayer tracked ? tracked : null;
+		} catch (RuntimeException exception) {
+			return null;
+		}
+	}
+
+	private static TrackedLayer layerFor(AbstractClientPlayerEntity player) {
+		TrackedLayer layer = existingLayer(player);
 		if (layer != null) {
 			return layer;
 		}
 		try {
-			layer = new ModifierLayer<>();
+			layer = new TrackedLayer();
 			PlayerAnimationAccess.getPlayerAnimLayer(player)
 					.addAnimLayer(LAYER_PRIORITY, layer);
-			LAYERS.put(player, layer);
+			PlayerAnimationAccess.getPlayerAssociatedData(player)
+					.set(LAYER_KEY, layer);
 			return layer;
 		} catch (RuntimeException exception) {
 			return null;
@@ -108,11 +113,9 @@ public final class JumpBackpackPlayerAnimation {
 	}
 
 	public static void clear(AbstractClientPlayerEntity player) {
-		if (player == null) {
-			return;
-		}
-		ModifierLayer<IAnimation> layer = LAYERS.get(player);
-		if (ACTIVE.remove(player) != null) {
+		TrackedLayer layer = existingLayer(player);
+		if (layer != null && layer.activeClip != null) {
+			layer.activeClip = null;
 			PlayerAnimationTransitions.clear(
 					layer, PlayerAnimationTransitions.QUICK_TICKS);
 		}
@@ -122,29 +125,29 @@ public final class JumpBackpackPlayerAnimation {
 		if (uuid == null) {
 			return;
 		}
-		for (Map.Entry<AbstractClientPlayerEntity, ModifierLayer<IAnimation>> entry
-				: new HashSet<>(LAYERS.entrySet())) {
-			AbstractClientPlayerEntity player = entry.getKey();
-			if (player != null && uuid.equals(player.getUuid())
-					&& ACTIVE.remove(player) != null) {
-				PlayerAnimationTransitions.clear(
-						entry.getValue(), PlayerAnimationTransitions.QUICK_TICKS);
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.world == null) {
+			return;
+		}
+		for (AbstractClientPlayerEntity player : client.world.getPlayers()) {
+			if (uuid.equals(player.getUuid())) {
+				clear(player);
 			}
 		}
 	}
 
 	public static void clearAll() {
-		// Only stop active animations without dropping LAYERS: on respawn,
-		// REGISTER_ANIMATION_EVENT runs on the new ClientPlayerEntity before
-		// TkGunClient's world-change clearSessionState runs, so clearing LAYERS
-		// would discard the newly registered layer. WeakHashMap reclaims old
-		// player instances automatically.
-		for (ModifierLayer<IAnimation> layer : LAYERS.values()) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.world == null) {
+			return;
+		}
+		for (AbstractClientPlayerEntity player : client.world.getPlayers()) {
+			TrackedLayer layer = existingLayer(player);
 			if (layer != null) {
+				layer.activeClip = null;
 				layer.setAnimation(null);
 			}
 		}
-		ACTIVE.clear();
 	}
 
 	/**

@@ -54,6 +54,17 @@ public final class SoulAnchorMarkClientState {
 		return new ArrayList<>(READY.values());
 	}
 
+	public static boolean hasActiveReadyMark(int ownerEntityId,
+			net.minecraft.client.world.ClientWorld world) {
+		ReadyMark mark = READY.get(ownerEntityId);
+		if (mark == null || mark.expiresAt() <= ticks || world == null) {
+			return false;
+		}
+		net.minecraft.entity.Entity target =
+				world.getEntityById(mark.targetEntityId());
+		return target != null && target.isAlive();
+	}
+
 	public static int glowColor(int entityId) {
 		GlowMark mark = GLOW.get(entityId);
 		return mark == null || mark.expiresAt() <= ticks

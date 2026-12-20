@@ -1,6 +1,7 @@
 package com.tk.gun.mixin;
 
 import com.tk.gun.TkGun;
+import com.tk.gun.client.CombatBackpackClientState;
 import com.tk.gun.item.BackpackFireworkData;
 import net.minecraft.client.render.LightmapTextureManager;
 import net.minecraft.client.render.OverlayTexture;
@@ -23,9 +24,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import java.util.HashMap;
-import java.util.Map;
-
 /**
  * Renders backpack missile-box rockets with the authored {@code 导弹.bbmodel}
  * geometry:
@@ -46,9 +44,6 @@ public abstract class BackpackMissileRenderMixin {
 	private static final float MECHANICIANCOMBAT$TEX_SIZE = 48.0F;
 	@Unique
 	private static final float MECHANICIANCOMBAT$PX = 1.0F / 16.0F;
-	@Unique
-	private static final Map<Integer, Integer> MECHANICIANCOMBAT$LAST_TRAIL_AGE =
-			new HashMap<>();
 
 	@Inject(
 			method = "render(Lnet/minecraft/world/entity/projectile/FireworkRocketEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
@@ -126,16 +121,11 @@ public abstract class BackpackMissileRenderMixin {
 	@Unique
 	private static void mechaniciancombat$spawnClientTrail(
 			FireworkRocketEntity rocket, Vector3f dir) {
-		int id = rocket.getId();
 		int age = rocket.age;
-		Integer prevAge = MECHANICIANCOMBAT$LAST_TRAIL_AGE.get(id);
-		if (prevAge != null && prevAge == age) {
+		if (!CombatBackpackClientState.shouldSpawnMissileTrail(
+				rocket.getId(), age)) {
 			return;
 		}
-		if (MECHANICIANCOMBAT$LAST_TRAIL_AGE.size() > 64) {
-			MECHANICIANCOMBAT$LAST_TRAIL_AGE.clear();
-		}
-		MECHANICIANCOMBAT$LAST_TRAIL_AGE.put(id, age);
 		var world = rocket.getWorld();
 		if (world == null) {
 			return;

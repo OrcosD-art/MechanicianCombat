@@ -111,6 +111,7 @@ public final class ShoulderCouplingState {
 		}
 		return switch (state.state) {
 			case ROLL, ROLL_TO_IDLE, SLIDE, SLIDE_READY,
+					SLIDE_TO_IDLE, SLIDE_TO_RUN,
 					OVERHEAT, OVER, INSPECT, SKILL_JUMP,
 					FALL_ATTACK, FALL_ATTACK_RECOVERY -> false;
 			default -> true;
@@ -197,6 +198,8 @@ public final class ShoulderCouplingState {
 			case ROLL_TO_IDLE -> 5;
 			case SLIDE -> 7;
 			case SLIDE_READY -> 8;
+			case SLIDE_TO_IDLE -> 29;
+			case SLIDE_TO_RUN -> 30;
 			case OVERHEAT -> 9;
 			case OVER -> 10;
 			case INSPECT -> 11;
@@ -260,7 +263,9 @@ public final class ShoulderCouplingState {
 											  GunClientState.Entry state) {
 		// IDLE is broadcast with ticks=0, so Entry#active() is intentionally false
 		// while the player is standing or walking in the normal gun state.
-		return state != null && state.state == TkGun.State.IDLE
+		return state != null
+				&& (state.state == TkGun.State.IDLE
+						|| state.state == TkGun.State.EQUIP)
 				&& !state.focus && !client.player.isUsingItem();
 	}
 

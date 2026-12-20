@@ -20,6 +20,7 @@ public final class GolemEnergyParticle extends SpriteBillboardParticle {
 	private final int ownerEntityId;
 	private final int generation;
 	private final boolean normalConverge;
+	private final float baseAlpha;
 	private int attachedPlayerId = -1;
 	private String attachedLocator = "effects";
 	private int attachedClearGeneration;
@@ -30,13 +31,21 @@ public final class GolemEnergyParticle extends SpriteBillboardParticle {
 	private GolemEnergyParticle(ClientWorld world, double x, double y, double z,
 								SpriteProvider provider, int ownerEntityId,
 								float scale, int generation) {
+		this(world, x, y, z, provider, ownerEntityId, scale, generation, 1.0F);
+	}
+
+	private GolemEnergyParticle(ClientWorld world, double x, double y, double z,
+								SpriteProvider provider, int ownerEntityId,
+								float scale, int generation, float baseAlpha) {
 		super(world, x, y, z);
 		this.provider = provider;
 		this.ownerEntityId = ownerEntityId;
 		this.generation = generation;
 		this.normalConverge = scale < 1.5F;
+		this.baseAlpha = Math.max(0.0F, Math.min(1.0F, baseAlpha));
 		this.maxAge = 20;
 		this.scale = scale;
+		this.setAlpha(this.baseAlpha);
 		this.velocityX = 0.0D;
 		this.velocityY = 0.0D;
 		this.velocityZ = 0.0D;
@@ -57,7 +66,7 @@ public final class GolemEnergyParticle extends SpriteBillboardParticle {
 		}
 		this.setSpriteForAge(this.provider);
 		float life = (float) this.age / (float) this.maxAge;
-		this.setAlpha(Math.max(0.0F, 1.0F - life * life));
+		this.setAlpha(Math.max(0.0F, this.baseAlpha * (1.0F - life * life)));
 	}
 
 	@Override
@@ -106,6 +115,12 @@ public final class GolemEnergyParticle extends SpriteBillboardParticle {
 	public static boolean spawnAttachedToPlayer(
 			net.minecraft.entity.player.PlayerEntity player,
 			Vec3d position, String locator, float scale) {
+		return spawnAttachedToPlayer(player, position, locator, scale, 1.0F);
+	}
+
+	public static boolean spawnAttachedToPlayer(
+			net.minecraft.entity.player.PlayerEntity player,
+			Vec3d position, String locator, float scale, float alpha) {
 		net.minecraft.client.MinecraftClient client =
 				net.minecraft.client.MinecraftClient.getInstance();
 		SpriteProvider provider = activeProvider;
@@ -115,7 +130,7 @@ public final class GolemEnergyParticle extends SpriteBillboardParticle {
 		}
 		GolemEnergyParticle particle = new GolemEnergyParticle(
 				client.world, position.x, position.y, position.z,
-				provider, player.getId(), scale, 0);
+				provider, player.getId(), scale, 0, alpha);
 		particle.attachedPlayerId = player.getId();
 		particle.attachedLocator = locator == null
 				? "effects" : locator;

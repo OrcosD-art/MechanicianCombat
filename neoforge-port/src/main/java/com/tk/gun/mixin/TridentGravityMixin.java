@@ -37,6 +37,17 @@ public abstract class TridentGravityMixin {
 		}
 	}
 
+	@Inject(method = "method_5773()V", at = @At("HEAD"), cancellable = true)
+	private void mechaniciancombat$discardOrphanFloatingTrident(CallbackInfo ci) {
+		if ((Object) this instanceof TridentEntity trident
+				&& !trident.getWorld().isClient
+				&& com.tk.gun.FloatingTridentService.isFloatingTrident(trident)
+				&& !com.tk.gun.FloatingTridentService.isTrackedEntity(trident)) {
+			trident.discard();
+			ci.cancel();
+		}
+	}
+
 	@Inject(method = "method_5773()V", at = @At("TAIL"))
 	private void mechaniciancombat$orientFloatingTrident(CallbackInfo ci) {
 		if (!((Object) this instanceof TridentEntity trident)

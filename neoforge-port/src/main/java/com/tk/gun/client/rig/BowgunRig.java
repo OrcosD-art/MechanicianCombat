@@ -1257,6 +1257,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 		GunClientState.Entry e = GunClientState.get(entity.getId());
 		boolean firing = e != null && e.active() && e.state == TkGun.State.FIRE;
 		boolean meleeing = e != null && e.active() && e.state == TkGun.State.MELEE;
+		boolean equipping = e != null && e.active() && e.state == TkGun.State.EQUIP;
 		// 打一行日志（变化时才打）：验收"举枪/开火时上半身叠 stand_shooting"看这一行
 		String tag = play + (firing ? "(开火)" : "(保持)");
 		if (!tag.equals(lastLoggedUpper)) {
@@ -1271,7 +1272,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 		// 换段 / 开火那一发：给一份新实例从头播（GeckoLib 认"同一份 RawAnimation"就会不重播）
 		// ⚠️ 2026-10-17：重播信号从"包刚到（elapsed <= 1）"改成**射击序号变化**（`shotSeq`）——
 		// 点按快的时候两包挨在一起，旧判据会漏掉一次重播（用户报"点按过快射击动画丢失"）。
-		boolean newShot = (firing || meleeing) && e != null
+		boolean newShot = (firing || meleeing || equipping) && e != null
 				&& e.shotSeq != lastUpperShotSeq;
 		if (newShot) {
 			lastUpperShotSeq = e.shotSeq;
@@ -1280,9 +1281,14 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (changed) {
 			boolean reloadToIdleUpper = "reload_upper".equals(upperName)
 					&& "idle_upper".equals(play);
+			boolean equipTransition = "equip_upper".equals(play)
+					|| "equip_upper".equals(upperName) && "idle_upper".equals(play);
+			boolean slideToIdleUpper = "sliding-idle".equals(currentAnimationName)
+					&& "idle_upper".equals(play);
 			upperName = play;
 			state.getController().transitionLength(
-					(isHipAimTransition(play) || reloadToIdleUpper) ? 0 : 1);
+					(isHipAimTransition(play) || reloadToIdleUpper
+							|| equipTransition || slideToIdleUpper) ? 0 : 1);
 			return state.setAndContinue(RawAnimation.begin().thenPlayAndHold(play));
 		}
 		if (newShot) {
@@ -1515,7 +1521,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 			return PlayState.STOP;
 		}
 		boolean nonFocusDodge = switch (entry.state) {
-			case ROLL, ROLL_TO_IDLE, SLIDE, SLIDE_READY -> true;
+			case ROLL, ROLL_TO_IDLE, SLIDE, SLIDE_READY,
+					SLIDE_TO_IDLE, SLIDE_TO_RUN -> true;
 			default -> false;
 		};
 		// Veritas keeps its deployed blade geometry while rolling or sliding.
@@ -1523,7 +1530,9 @@ public final class BowgunRig implements GeoReplacedEntity {
 				&& (entry.state == TkGun.State.ROLL
 						|| entry.state == TkGun.State.ROLL_TO_IDLE
 						|| entry.state == TkGun.State.SLIDE
-						|| entry.state == TkGun.State.SLIDE_READY)) {
+						|| entry.state == TkGun.State.SLIDE_READY
+						|| entry.state == TkGun.State.SLIDE_TO_IDLE
+						|| entry.state == TkGun.State.SLIDE_TO_RUN)) {
 			state.getController().transitionLength(2);
 			return state.setAndContinue(rawFor("open"));
 		}
@@ -1772,6 +1781,9 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (e.state == TkGun.State.RELOAD) {
 			return "reload_upper";
 		}
+		if (e.active() && e.state == TkGun.State.EQUIP) {
+			return "equip_upper";
+		}
 		boolean holding = holdingGunUp(entity);
 		String moveAnim = TkGunClient.walkAnimation(entity.getId());
 		// Keep the split upper/lower representation through a walk-to-idle
@@ -2014,7 +2026,9 @@ public final class BowgunRig implements GeoReplacedEntity {
 			// The recovery clip has already reached the planted landing pose.
 			// Let the authored run start immediately from that pose instead of
 			// retaining the previous one-tick crossfade.
-			if ("roll_to_idle".equals(currentAnimationName)) {
+			if ("roll_to_idle".equals(currentAnimationName)
+					|| "sliding-run".equals(currentAnimationName)
+					|| "sliding-idle".equals(currentAnimationName)) {
 				state.getController().transitionLength(0);
 			}
 			return play(state, "veritas_accelerated_run");
@@ -2074,8 +2088,16 @@ public final class BowgunRig implements GeoReplacedEntity {
 						? play(state, walkOrIdleLower(entity))
 						: play(state, "reload_lower");
 			}
+			if (e != null && e.active() && e.state == TkGun.State.EQUIP) {
+				state.getController().transitionLength(0);
+				return TkGunClient.isMoving(entity.getId())
+						? play(state, walkOrIdleLower(entity))
+						: play(state, "equip_lower");
+			}
 			String lowerNext = walkOrIdleLower(entity);
-			if ("reload_lower".equals(currentAnimationName)
+			if (("reload_lower".equals(currentAnimationName)
+					|| "equip_lower".equals(currentAnimationName)
+					|| "sliding-idle".equals(currentAnimationName))
 					&& "idle_lower".equals(lowerNext)) {
 				state.getController().transitionLength(0);
 			}
@@ -2226,6 +2248,12 @@ public final class BowgunRig implements GeoReplacedEntity {
 					return play(state, "sliding");
 				case SLIDE_READY:
 					return play(state, "sliding_fast_ready");
+				case SLIDE_TO_IDLE:
+					state.getController().transitionLength(0);
+					return play(state, "sliding-idle");
+				case SLIDE_TO_RUN:
+					state.getController().transitionLength(0);
+					return play(state, "sliding-run");
 				case ROLL:
 					return play(state, "roll");
 				case ROLL_TO_IDLE: {
@@ -2259,7 +2287,12 @@ public final class BowgunRig implements GeoReplacedEntity {
 				case IDLE: {
 					// 待机 / 四方向走动 / 跑：全都看"有没有真在动、往哪个方向动"
 					String target = walkOrIdle(entity);
-					state.getController().transitionLength(locomotionTransitionTicks(target));
+					if ("sliding-run".equals(currentAnimationName)
+							&& "run".equals(target)) {
+						state.getController().transitionLength(0);
+					} else {
+						state.getController().transitionLength(locomotionTransitionTicks(target));
+					}
 					return play(state, target);
 				}
 				default:

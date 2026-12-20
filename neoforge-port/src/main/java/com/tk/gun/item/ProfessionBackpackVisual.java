@@ -29,7 +29,9 @@ public interface ProfessionBackpackVisual {
 	 * @param animationLocation       primary {@code animations/.../*.animation.json} identifier
 	 * @param extraAnimationLocations optional secondary animation files merged into the pose cache
 	 * @param flameTextureLocation    optional animated thruster flame texture, or {@code null}
+	 * @param emissiveTextureLocation optional full-bright animated overlay texture (e.g. Binder soul chain), or {@code null}
 	 * @param staticModel             true when the model has no pose animation clips
+	 * @param sharedModularGeo        true for the legacy shared modular backpack geo that needs cross-module bone hiding and locator sampling
 	 */
 	record AssetSpec(
 			Identifier variantKey,
@@ -38,7 +40,9 @@ public interface ProfessionBackpackVisual {
 			Identifier animationLocation,
 			List<Identifier> extraAnimationLocations,
 			Identifier flameTextureLocation,
-			boolean staticModel) {
+			Identifier emissiveTextureLocation,
+			boolean staticModel,
+			boolean sharedModularGeo) {
 		public AssetSpec {
 			Objects.requireNonNull(variantKey, "variantKey");
 			Objects.requireNonNull(modelLocation, "modelLocation");

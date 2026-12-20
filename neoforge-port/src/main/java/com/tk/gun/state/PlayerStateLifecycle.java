@@ -63,6 +63,7 @@ public final class PlayerStateLifecycle {
 		st.pendingAmmo = ItemStack.EMPTY;
 		st.shotAnimating = false;
 		st.shootAt = 0L;
+		st.equipSoundPlayed = false;
 		st.shootStartTick = 0L;
 		st.shotReleaseAt = 0L;
 		st.shotCycleAt = 0L;

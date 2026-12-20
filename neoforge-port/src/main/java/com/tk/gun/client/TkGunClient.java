@@ -55,6 +55,10 @@ public class TkGunClient implements ClientModInitializer {
 	private static int heraldKeyHoldTicks = 0;
 	private static boolean soulAnchorKeyDown = false;
 	private static boolean soulAnchorSneakDown = false;
+	private static Vec3d soulAnchorLastCamPos = null;
+	private static float soulAnchorLastCamYaw = 0.0F;
+	private static float soulAnchorLastCamPitch = 0.0F;
+	private static int soulAnchorCamSyncCooldown = 0;
 	private static boolean helmetToggleKeyDown = false;
 	private static boolean armorStationUseDown = false;
 	private static boolean armorStationSneakDown = false;
@@ -551,6 +555,8 @@ public class TkGunClient implements ClientModInitializer {
 					|| ge.state == TkGun.State.ROLL_TO_IDLE
 					|| ge.state == TkGun.State.SLIDE
 					|| ge.state == TkGun.State.SLIDE_READY
+					|| ge.state == TkGun.State.SLIDE_TO_IDLE
+					|| ge.state == TkGun.State.SLIDE_TO_RUN
 					|| ge.state == TkGun.State.AIM_SLIDE
 					|| (ge.state == TkGun.State.AIM_HOLD
 						&& GunClientState.focusish(player.getId())));
@@ -1125,6 +1131,9 @@ public class TkGunClient implements ClientModInitializer {
 				(context, tickCounter) -> GunReticle.render(
 						context, tickCounter.getTickDelta(false)));
 		net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register(
+				(context, tickCounter) -> AnchorLockParticleRenderer.renderReticle(
+						context));
+		net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register(
 				(context, tickCounter) -> HeraldWheelHud.render(context));
 		net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register(
 				(context, tickCounter) -> AmmoWheelHud.render(context));
@@ -1330,6 +1339,8 @@ public class TkGunClient implements ClientModInitializer {
 		HeraldWheelClientState.reset();
 		soulAnchorKeyDown = false;
 		soulAnchorSneakDown = false;
+		soulAnchorLastCamPos = null;
+		soulAnchorCamSyncCooldown = 0;
 		helmetToggleKeyDown = false;
 		armorStationUseDown = false;
 		armorStationSneakDown = false;
@@ -1345,6 +1356,7 @@ public class TkGunClient implements ClientModInitializer {
 		rollKeyDown = false;
 		GunClientState.clearAll();
 		CombatBackpackClientState.resetAll();
+		BackpackPlatformClientState.clearAll();
 		com.tk.gun.item.BackpackPlatform.clearRenderCache();
 		JumpBackpackClientState.resetAll();
 		ArmorAbilityClientState.reset();
@@ -1371,6 +1383,7 @@ public class TkGunClient implements ClientModInitializer {
 		com.tk.gun.client.rig.PlayerLocomotionPoseBridge.clear();
 		com.tk.gun.client.rig.BowgunPlayerAnimatorPose.clear();
 		com.tk.gun.client.rig.BowgunRigClient.clear();
+		com.tk.gun.client.rig.BowgunRigRenderer.clearSessionCaches();
 		WarBannerHeldRenderer.clearSession();
 		HunterSpearHeldRenderer.clearSession();
 		KineticSwordFirstPersonState.reset();
@@ -1404,6 +1417,7 @@ public class TkGunClient implements ClientModInitializer {
 			CombatBackpackGeoRenderer.clearPoseDiagnostics();
 			MechanicianArmorGeometry.clearCache();
 			HeraldWheelHud.clearMetricsCache();
+			AmmoWheelHud.clearMetricsCache();
 		}
 		SlashHitStencilBuffer.prewarmMainFramebuffer(client);
 		GunClientState.tickAll();
@@ -1564,10 +1578,13 @@ public class TkGunClient implements ClientModInitializer {
 					boolean accelerated = GunClientState.dashing(client.player.getId()) || slidingNow;
 					boolean stateOk = jumpCurState == null
 							|| jumpCurState.state == TkGun.State.IDLE
+							|| jumpCurState.state == TkGun.State.EQUIP
 							|| jumpCurState.state == TkGun.State.FIRE
 							|| jumpCurState.state == TkGun.State.RUN
 							|| jumpCurState.state == TkGun.State.ROLL_TO_IDLE
 							|| jumpCurState.state == TkGun.State.ROLL_TO_RUN
+							|| jumpCurState.state == TkGun.State.SLIDE_TO_IDLE
+							|| jumpCurState.state == TkGun.State.SLIDE_TO_RUN
 							|| slidingNow;
 					if ((client.player.isOnGround() || coyote) && accelerated && stateOk) {
 						silentStormJumpPendingUntil = ticks + 4;
@@ -1643,7 +1660,12 @@ public class TkGunClient implements ClientModInitializer {
 						curVel.z * scale);
 			}
 		}
-		boolean kineticMoveInput = basicCombatWeapon
+		boolean slideRecoveryMoveTrack = holdingGunNow && !basicCombatWeapon
+				&& jumpCurState != null
+				&& (jumpCurState.state == TkGun.State.SLIDE
+						|| jumpCurState.state == TkGun.State.SLIDE_TO_IDLE
+						|| jumpCurState.state == TkGun.State.SLIDE_TO_RUN);
+		boolean kineticMoveInput = (basicCombatWeapon || slideRecoveryMoveTrack)
 				&& hasMovementInput(client.player.getId());
 		// A decoupled sprint deliberately converts all camera-relative WASD
 		// input into body-forward steering. Report raw S as a boost-cancelling
@@ -2202,13 +2224,16 @@ public class TkGunClient implements ClientModInitializer {
 				&& SoulAnchorSkillClientState.cancelable(
 						client.player.getId())) {
 			ClientPlayNetworking.send(
-					new com.tk.gun.net.SoulAnchorInputPayload(
-							false, true, false));
+					com.tk.gun.net.SoulAnchorInputPayload.cancelInput());
 		}
 		soulAnchorSneakDown = sneakDown;
 		if (sprintingBeforeAnchor) {
 			client.player.setSprinting(false);
 		}
+		var camera = client.gameRenderer.getCamera();
+		Vec3d camPos = camera.getPos();
+		float camYaw = camera.getYaw();
+		float camPitch = camera.getPitch();
 		if (down != soulAnchorKeyDown) {
 			boolean blockedByBanner = down
 					&& WarBannerSkillClientState.isActive(
@@ -2216,23 +2241,45 @@ public class TkGunClient implements ClientModInitializer {
 			if (down && !blockedByBanner) {
 				// Ready couples the view immediately so the server's target ray
 				// uses the current crosshair rather than a stale decoupled yaw.
-				float yaw = client.gameRenderer.getCamera().getYaw();
-				float pitch = client.gameRenderer.getCamera().getPitch();
-				client.player.setYaw(yaw);
-				client.player.setHeadYaw(yaw);
-				client.player.setBodyYaw(yaw);
-				client.player.setPitch(pitch);
-				client.player.prevYaw = yaw;
-				client.player.prevHeadYaw = yaw;
-				client.player.prevPitch = pitch;
+				client.player.setYaw(camYaw);
+				client.player.setHeadYaw(camYaw);
+				client.player.setBodyYaw(camYaw);
+				client.player.setPitch(camPitch);
+				client.player.prevYaw = camYaw;
+				client.player.prevHeadYaw = camYaw;
+				client.player.prevPitch = camPitch;
 			}
 			soulAnchorKeyDown = down;
 			if (!blockedByBanner) {
 				ClientPlayNetworking.send(
-						new com.tk.gun.net.SoulAnchorInputPayload(
+						com.tk.gun.net.SoulAnchorInputPayload.withCamera(
 								down, false,
-								down && sprintingBeforeAnchor));
+								down && sprintingBeforeAnchor, false,
+								camPos, camYaw, camPitch));
+				soulAnchorLastCamPos = down ? camPos : null;
+				soulAnchorLastCamYaw = camYaw;
+				soulAnchorLastCamPitch = camPitch;
+				soulAnchorCamSyncCooldown = 2;
 			}
+		} else if (down && SoulAnchorSkillClientState.ready(
+				client.player.getId())) {
+			boolean moved = soulAnchorLastCamPos == null
+					|| soulAnchorLastCamPos.squaredDistanceTo(camPos) > 0.0004D
+					|| Math.abs(net.minecraft.util.math.MathHelper.wrapDegrees(
+							camYaw - soulAnchorLastCamYaw)) > 0.35F
+					|| Math.abs(camPitch - soulAnchorLastCamPitch) > 0.35F;
+			if (moved || --soulAnchorCamSyncCooldown <= 0) {
+				ClientPlayNetworking.send(
+						com.tk.gun.net.SoulAnchorInputPayload.withCamera(
+								true, false, false, true,
+								camPos, camYaw, camPitch));
+				soulAnchorLastCamPos = camPos;
+				soulAnchorLastCamYaw = camYaw;
+				soulAnchorLastCamPitch = camPitch;
+				soulAnchorCamSyncCooldown = 3;
+			}
+		} else if (!down) {
+			soulAnchorLastCamPos = null;
 		}
 	}
 

@@ -11,42 +11,47 @@ import dev.kosmx.playerAnim.api.layered.ModifierLayer;
 import dev.kosmx.playerAnim.core.util.Vec3f;
 import dev.kosmx.playerAnim.minecraftApi.PlayerAnimationAccess;
 import dev.kosmx.playerAnim.minecraftApi.PlayerAnimationRegistry;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.util.Identifier;
 
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 /** Upper-body PlayerAnimator clip used while deploying the hunter turret. */
 public final class HunterSpearPlayerAnimation {
 	/** Above Better Combat (2000) and the gun/sword pose bridge (2100). */
 	private static final int LAYER_PRIORITY = 2102;
+	private static final Identifier LAYER_KEY =
+			TkGun.id("hunter_spear_layer");
 	private static final Identifier CLIP =
 			TkGun.id("hunter_spear_deploy");
-	private static final Map<UUID, ModifierLayer<IAnimation>> LAYERS =
-			new HashMap<>();
-	private static final Set<UUID> ACTIVE = new HashSet<>();
+
+	private static final class TrackedLayer extends ModifierLayer<IAnimation> {
+		boolean active;
+	}
 
 	public static void register() {
 		PlayerAnimationAccess.REGISTER_ANIMATION_EVENT.register((player, stack) -> {
-			ModifierLayer<IAnimation> layer = new ModifierLayer<>();
+			TrackedLayer layer = new TrackedLayer();
 			stack.addAnimLayer(LAYER_PRIORITY, layer);
-			LAYERS.put(player.getUuid(), layer);
-			ACTIVE.remove(player.getUuid());
+			PlayerAnimationAccess.getPlayerAssociatedData(player)
+					.set(LAYER_KEY, layer);
 		});
 	}
 
 	public static void play(AbstractClientPlayerEntity player) {
-		UUID uuid = player.getUuid();
-		if (ACTIVE.contains(uuid)) {
+		if (player == null) {
 			return;
 		}
-		ModifierLayer<IAnimation> layer = layerFor(player);
+		TrackedLayer layer = layerFor(player);
+		if (layer == null) {
+			return;
+		}
+		if (layer.active) {
+			return;
+		}
 		IPlayable playable = PlayerAnimationRegistry.getAnimation(CLIP);
-		if (layer == null || playable == null) {
+		if (playable == null) {
 			TkGun.LOGGER.warn(
 					"[mechaniciancombat] Missing hunter spear PlayerAnimator clip {}", CLIP);
 			return;
@@ -54,36 +59,67 @@ public final class HunterSpearPlayerAnimation {
 		PlayerAnimationTransitions.play(layer,
 				new HoldAnimation(playable.playAnimation()),
 				PlayerAnimationTransitions.NORMAL_TICKS);
-		ACTIVE.add(uuid);
+		layer.active = true;
 	}
 
 	public static void clear(UUID uuid) {
-		ModifierLayer<IAnimation> layer = LAYERS.get(uuid);
-		if (ACTIVE.remove(uuid)) {
-			PlayerAnimationTransitions.clear(
-					layer, PlayerAnimationTransitions.NORMAL_TICKS);
+		if (uuid == null) {
+			return;
+		}
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.world == null) {
+			return;
+		}
+		for (AbstractClientPlayerEntity player : client.world.getPlayers()) {
+			if (uuid.equals(player.getUuid())) {
+				TrackedLayer layer = existingLayer(player);
+				if (layer != null && layer.active) {
+					layer.active = false;
+					PlayerAnimationTransitions.clear(
+							layer, PlayerAnimationTransitions.NORMAL_TICKS);
+				}
+			}
 		}
 	}
 
 	public static void clearAll() {
-		for (ModifierLayer<IAnimation> layer : LAYERS.values()) {
-			layer.setAnimation(null);
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.world == null) {
+			return;
 		}
-		LAYERS.clear();
-		ACTIVE.clear();
+		for (AbstractClientPlayerEntity player : client.world.getPlayers()) {
+			TrackedLayer layer = existingLayer(player);
+			if (layer != null) {
+				layer.active = false;
+				layer.setAnimation(null);
+			}
+		}
 	}
 
-	private static ModifierLayer<IAnimation> layerFor(
-			AbstractClientPlayerEntity player) {
-		ModifierLayer<IAnimation> layer = LAYERS.get(player.getUuid());
+	private static TrackedLayer existingLayer(AbstractClientPlayerEntity player) {
+		if (player == null) {
+			return null;
+		}
+		try {
+			IAnimation existing = PlayerAnimationAccess
+					.getPlayerAssociatedData(player).get(LAYER_KEY);
+			return existing instanceof TrackedLayer tracked ? tracked : null;
+		} catch (RuntimeException exception) {
+			return null;
+		}
+	}
+
+	private static TrackedLayer layerFor(AbstractClientPlayerEntity player) {
+		TrackedLayer layer = existingLayer(player);
 		if (layer != null) {
 			return layer;
 		}
 		try {
-			layer = new ModifierLayer<>();
+			layer = new TrackedLayer();
 			PlayerAnimationAccess.getPlayerAnimLayer(player)
 					.addAnimLayer(LAYER_PRIORITY, layer);
-			LAYERS.put(player.getUuid(), layer);
+			PlayerAnimationAccess.getPlayerAssociatedData(player)
+					.set(LAYER_KEY, layer);
 			return layer;
 		} catch (RuntimeException exception) {
 			return null;

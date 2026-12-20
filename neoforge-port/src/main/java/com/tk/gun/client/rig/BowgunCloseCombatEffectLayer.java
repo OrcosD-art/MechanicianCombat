@@ -237,22 +237,28 @@ public final class BowgunCloseCombatEffectLayer
 	 */
 	static void renderUnshadedCube(MatrixStack poseStack, GeoCube cube,
 			VertexConsumer buffer, int packedOverlay) {
+		renderUnshadedCube(poseStack, cube, buffer, packedOverlay, 255);
+	}
+
+	static void renderUnshadedCube(MatrixStack poseStack, GeoCube cube,
+			VertexConsumer buffer, int packedOverlay, int alpha) {
 		Matrix4f matrix = poseStack.peek().getPositionMatrix();
 		for (GeoQuad quad : cube.quads()) {
 			if (quad == null) {
 				continue;
 			}
-			emitQuad(matrix, quad, buffer, packedOverlay, false);
+			emitQuad(matrix, quad, buffer, packedOverlay, false, alpha);
 			// Entity render layers enable back-face culling. Emit the reversed
 			// winding as well so a plane remains visible after effect_1/effect_2
 			// rotate it away from the camera. The culled side produces no
 			// duplicate fragments at any viewing angle.
-			emitQuad(matrix, quad, buffer, packedOverlay, true);
+			emitQuad(matrix, quad, buffer, packedOverlay, true, alpha);
 		}
 	}
 
 	private static void emitQuad(Matrix4f matrix, GeoQuad quad,
-			VertexConsumer buffer, int packedOverlay, boolean reverse) {
+			VertexConsumer buffer, int packedOverlay, boolean reverse,
+			int alpha) {
 		GeoVertex[] vertices = quad.vertices();
 		for (int index = 0; index < vertices.length; index++) {
 			GeoVertex vertex = vertices[reverse
@@ -260,7 +266,7 @@ public final class BowgunCloseCombatEffectLayer
 			Vector4f position = matrix.transform(
 					new Vector4f(vertex.position(), 1.0F));
 			buffer.vertex(position.x, position.y, position.z)
-					.color(255, 255, 255, 255)
+					.color(255, 255, 255, alpha)
 					.texture(vertex.texU(), vertex.texV())
 					.overlay(packedOverlay)
 					.light(LightmapTextureManager.MAX_LIGHT_COORDINATE)

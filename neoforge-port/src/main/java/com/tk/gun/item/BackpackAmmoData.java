@@ -170,7 +170,23 @@ public final class BackpackAmmoData {
 		setStored(backpack, merged, registries);
 		incoming.decrement(count);
 		markChanged(player);
+		com.tk.gun.FloatingTridentService.syncWithSlot(player);
 		return true;
+	}
+
+	/** Updates the stored ammo stack in place (e.g. slot-backed trident durability). */
+	public static void updateStoredInPlace(ServerPlayerEntity player,
+			ItemStack updated) {
+		if (player == null) {
+			return;
+		}
+		ItemStack backpack = BackpackPlatform.stack(player);
+		if (backpack == null || backpack.isEmpty()) {
+			return;
+		}
+		setStored(backpack, updated,
+				player.getServerWorld().getRegistryManager());
+		markChanged(player);
 	}
 
 	public static boolean consumeOne(ServerPlayerEntity player) {
@@ -201,6 +217,7 @@ public final class BackpackAmmoData {
 		setStored(backpack, ItemStack.EMPTY, registries);
 		player.getInventory().offerOrDrop(stored);
 		markChanged(player);
+		com.tk.gun.FloatingTridentService.syncWithSlot(player);
 	}
 
 	/**
@@ -228,6 +245,7 @@ public final class BackpackAmmoData {
 		state.enqueue(player.getUuid(), backpackId(backpack),
 				backpack, stored);
 		processPendingAmmoReturns(player);
+		com.tk.gun.FloatingTridentService.syncWithSlot(player);
 	}
 
 	/** Clears only the persisted slot payload, without consuming the backpack. */

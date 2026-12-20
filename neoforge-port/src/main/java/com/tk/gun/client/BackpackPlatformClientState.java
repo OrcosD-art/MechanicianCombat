@@ -76,6 +76,10 @@ public final class BackpackPlatformClientState {
 		return visible ? stack : ItemStack.EMPTY;
 	}
 
+	public static void clearAll() {
+		STATES.clear();
+	}
+
 	private BackpackPlatformClientState() {
 	}
 }

@@ -27,6 +27,8 @@ public final class NeoForgeBootstrap {
 		NeoForge.EVENT_BUS.addListener(this::serverStopped);
 		NeoForge.EVENT_BUS.addListener(this::playerLoggedIn);
 		NeoForge.EVENT_BUS.addListener(this::playerLoggedOut);
+		NeoForge.EVENT_BUS.addListener(this::playerChangedDimension);
+		NeoForge.EVENT_BUS.addListener(this::playerRespawn);
 		NeoForge.EVENT_BUS.addListener(this::commands);
 		NeoForge.EVENT_BUS.addListener(this::incomingDamage);
 		NeoForge.EVENT_BUS.addListener(this::livingDeath);
@@ -69,6 +71,14 @@ public final class NeoForgeBootstrap {
 
 	private void playerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
 		NeoForgeEventBridge.playerDisconnect(event.getEntity());
+	}
+
+	private void playerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+		NeoForgeEventBridge.playerResync(event.getEntity());
+	}
+
+	private void playerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+		NeoForgeEventBridge.playerResync(event.getEntity());
 	}
 
 	private void commands(RegisterCommandsEvent event) {

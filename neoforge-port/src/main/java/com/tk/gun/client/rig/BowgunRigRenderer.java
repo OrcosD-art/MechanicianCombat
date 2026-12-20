@@ -857,6 +857,19 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 	private static final Set<String> VIEW_FOLLOW_BONES = Set.of("chest", "body");
 	private static final Map<String, Long> lastViewLogTick = new HashMap<>();
 
+	public static void clearSessionCaches() {
+		LOCATOR_POSITIONS.clear();
+		AIM_POSITIONS.clear();
+		ARM_LEFT_POSITIONS.clear();
+		E1_POSITIONS.clear();
+		EFFECTS_POSITIONS.clear();
+		EFFECT_1_POSITIONS.clear();
+		EFFECT_2_POSITIONS.clear();
+		lastViewLogTick.clear();
+		lastLoggedFired = -1;
+		lastLoggedState = null;
+	}
+
 	private static double r(double v) {
 		return Math.round(v * 100.0) / 100.0;
 	}

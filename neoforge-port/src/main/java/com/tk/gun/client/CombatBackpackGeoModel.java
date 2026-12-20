@@ -3,7 +3,6 @@ package com.tk.gun.client;
 import com.tk.gun.client.rig.GeoModelIsolation;
 import com.tk.gun.item.CombatBackpackItem;
 import com.tk.gun.item.ProfessionBackpackVisual;
-import com.tk.gun.item.SuitProfessionRegistry;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.util.Identifier;
 import software.bernie.geckolib.cache.object.BakedGeoModel;
@@ -22,12 +21,6 @@ public final class CombatBackpackGeoModel extends GeoModel<CombatBackpackItem> {
 
 	public CombatBackpackGeoModel(ProfessionBackpackVisual.AssetSpec assetSpec) {
 		this.assetSpec = Objects.requireNonNull(assetSpec, "assetSpec");
-	}
-
-	public CombatBackpackGeoModel(boolean banner) {
-		this(banner
-				? SuitProfessionRegistry.WARDEN_BANNER_BACKPACK_ASSET
-				: SuitProfessionRegistry.GUNNER_BACKPACK_ASSET);
 	}
 
 	public ProfessionBackpackVisual.AssetSpec assetSpec() {

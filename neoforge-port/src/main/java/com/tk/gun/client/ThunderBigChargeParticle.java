@@ -18,23 +18,41 @@ public final class ThunderBigChargeParticle
 	private static final int FRAME_COUNT = 9;
 	private static final int FRAMES_PER_SECOND = 12;
 	private static final int LIFETIME = 20;
+	private static volatile SpriteProvider activeProvider;
 
 	private final SpriteProvider provider;
 	private final Sprite[] frames;
 
 	private ThunderBigChargeParticle(ClientWorld world, double x,
-			double y, double z, SpriteProvider provider, Sprite[] frames) {
+			double y, double z, SpriteProvider provider, Sprite[] frames,
+			float scale, float alpha) {
 		super(world, x, y, z);
 		this.provider = provider;
 		this.frames = frames;
 		this.maxAge = LIFETIME;
-		this.scale = 16.0F;
+		this.scale = scale;
+		this.setAlpha(alpha);
 		this.velocityX = 0.0D;
 		this.velocityY = 0.0D;
 		this.velocityZ = 0.0D;
 		this.gravityStrength = 0.0F;
 		this.collidesWithWorld = false;
 		updateSprite();
+	}
+
+	public static boolean spawnCustom(ClientWorld world,
+			net.minecraft.util.math.Vec3d pos, float scale, float alpha) {
+		SpriteProvider provider = activeProvider;
+		net.minecraft.client.MinecraftClient client =
+				net.minecraft.client.MinecraftClient.getInstance();
+		if (world == null || pos == null || provider == null
+				|| client.particleManager == null) {
+			return false;
+		}
+		client.particleManager.addParticle(new ThunderBigChargeParticle(
+				world, pos.x, pos.y, pos.z, provider,
+				loadFrames(provider), scale, alpha));
+		return true;
 	}
 
 	private void updateSprite() {
@@ -69,13 +87,17 @@ public final class ThunderBigChargeParticle
 
 	public record Factory(SpriteProvider provider)
 			implements ParticleFactory<SimpleParticleType> {
+		public Factory {
+			activeProvider = provider;
+		}
+
 		@Override
 		public ThunderBigChargeParticle createParticle(
 				SimpleParticleType type, ClientWorld world,
 				double x, double y, double z,
 				double vx, double vy, double vz) {
 			return new ThunderBigChargeParticle(world, x, y, z,
-					this.provider, loadFrames(this.provider));
+					this.provider, loadFrames(this.provider), 16.0F, 1.0F);
 		}
 	}
 

@@ -2,6 +2,7 @@ package com.tk.gun.mixin;
 
 import com.tk.gun.TkGun;
 import com.tk.gun.client.ArmorDressingClientState;
+import com.tk.gun.client.FallbackShoulderCamera;
 import com.tk.gun.client.HelmetClientState;
 import com.tk.gun.client.HunterSpearHeldRenderer;
 import com.tk.gun.client.JumpBackpackClientState;
@@ -49,7 +50,8 @@ public abstract class PlayerEntityRendererRigMixin {
 			at = @At("HEAD"), cancellable = true)
 	private void mechaniciancombat$renderRig(AbstractClientPlayerEntity player, float yaw, float tickDelta,
 								 MatrixStack matrices, VertexConsumerProvider consumers, int light, CallbackInfo ci) {
-		if (ArmorDressingClientState.hidesPlayerRenderer(player.getId())) {
+		if (ArmorDressingClientState.hidesPlayerRenderer(player.getId())
+				|| FallbackShoulderCamera.shouldHideLocalPlayer(player, tickDelta)) {
 			ci.cancel();
 			return;
 		}

@@ -206,6 +206,10 @@ public final class SoulAnchorEntity extends PersistentProjectileEntity
 	}
 
 	private void pullHookedEntity(Entity owner, Entity hooked) {
+		if (!getWorld().isClient) {
+			com.tk.gun.SoulChainAbility.markPullActive(
+					hooked, getWorld().getTime());
+		}
 		// Vanilla fishing bobbers add one tenth of the owner-to-hook vector to
 		// the hooked entity's existing velocity.
 		Vec3d pull = owner.getPos().subtract(getPos()).multiply(0.1D);
@@ -218,6 +222,11 @@ public final class SoulAnchorEntity extends PersistentProjectileEntity
 		if (getWorld().isClient
 				|| anchorState() == State.RETRACTING) {
 			return;
+		}
+		Entity hooked = hookedEntity();
+		if (hooked != null && hooked.isAlive()) {
+			com.tk.gun.SoulChainAbility.markPullActive(
+					hooked, getWorld().getTime());
 		}
 		setOwner(owner);
 		setNoClip(true);
@@ -284,7 +293,7 @@ public final class SoulAnchorEntity extends PersistentProjectileEntity
 
 	@Override
 	protected double getGravity() {
-		// Vanilla fishing bobbers apply 0.03 blocks/tick downward gravity.
-		return 0.06D;
+		// Straight crosshair-converged trajectory (A1): zero gravity drop in flight.
+		return 0.0D;
 	}
 }
