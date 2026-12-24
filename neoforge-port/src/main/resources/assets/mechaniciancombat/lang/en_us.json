@@ -285,6 +285,7 @@
     "tooltip.mechaniciancombat.controls.focus":  "Focus / Crouch Fire",
     "tooltip.mechaniciancombat.controls.reload":  "Reload",
     "tooltip.mechaniciancombat.controls.skill_jump":  "Jump Skill",
+    "tooltip.mechaniciancombat.controls.melee_veritas":  "Fire / Melee Attack",
     "tooltip.mechaniciancombat.controls.anchor":  "Armor Active Skill",
     "tooltip.mechaniciancombat.controls.dodge":  "Dodge / Sprint",
     "tooltip.mechaniciancombat.controls.backpack":  "Armor Active Skill",

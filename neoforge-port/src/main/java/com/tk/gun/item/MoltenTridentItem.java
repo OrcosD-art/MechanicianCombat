@@ -53,11 +53,13 @@ public class MoltenTridentItem extends TridentItem {
 		if (player.isInCreativeMode()) {
 			trident.pickupType = PersistentProjectileEntity.PickupPermission.CREATIVE_ONLY;
 		}
-		world.spawnEntity(trident);
+		if (!world.spawnEntity(trident)) {
+			return;
+		}
 		world.playSoundFromEntity(null, trident, SoundEvents.ITEM_TRIDENT_THROW.value(),
 				SoundCategory.PLAYERS, 1.0F, 1.0F);
 		if (!player.isInCreativeMode()) {
-			player.getInventory().removeOne(stack);
+			stack.decrement(1);
 		}
 	}
 

@@ -46,6 +46,9 @@ public final class SoulAnchorSkillService {
 	private static final double CHAIN_SLIDING_DISTANCE = 12.0D;
 	private static final double CHAIN_SLIDING_ARRIVAL_DISTANCE = 0.5D;
 	private static final int CLIENT_HOLD_TIMEOUT_TICKS = 1200;
+	private static final int READY_INITIAL_TIMEOUT_TICKS = 60;
+	private static final int READY_KEEPALIVE_TIMEOUT_TICKS = 40;
+	private static final int READY_RESYNC_INTERVAL_TICKS = 600;
 	private static final double TARGET_RANGE = 32.0D;
 	private static final double MAX_ANCHOR_FLIGHT_DISTANCE = 36.0D;
 	private static final double MAX_CAMERA_OFFSET_SQ = 16.0D * 16.0D;
@@ -75,6 +78,7 @@ public final class SoulAnchorSkillService {
 		boolean readyFromRun;
 		long stageStart;
 		long stageEnd;
+		long lastReadySyncAt;
 		int anchorId = -1;
 		long anchorLandedAt;
 		boolean hookedWasMarked;
@@ -163,6 +167,13 @@ public final class SoulAnchorSkillService {
 		if (skill == null || skill.stage != Stage.READY) {
 			return;
 		}
+		long now = player.getWorld().getTime();
+		skill.stageEnd = now + READY_KEEPALIVE_TIMEOUT_TICKS;
+		if (now - skill.lastReadySyncAt >= READY_RESYNC_INTERVAL_TICKS) {
+			skill.lastReadySyncAt = now;
+			syncPhase(player, skill, SoulAnchorSkillPayload.READY,
+					CLIENT_HOLD_TIMEOUT_TICKS);
+		}
 		applyCamera(skill, payload);
 		selectTarget(player, skill);
 	}
@@ -228,7 +239,8 @@ public final class SoulAnchorSkillService {
 				&& (sprintingAtPress || player.isSprinting());
 		skill.stage = Stage.READY;
 		skill.stageStart = player.getWorld().getTime();
-		skill.stageEnd = skill.stageStart;
+		skill.stageEnd = skill.stageStart + READY_INITIAL_TIMEOUT_TICKS;
+		skill.lastReadySyncAt = skill.stageStart;
 		TkGunServer.PState gunState = TkGunServer.state(player);
 		skill.returnToRunAfterSlide = usesGunMotion(skill)
 				&& (sprintingAtPress || player.isSprinting()
@@ -257,6 +269,10 @@ public final class SoulAnchorSkillService {
 		}
 		long now = player.getWorld().getTime();
 		if (skill.stage == Stage.READY) {
+			if (now >= skill.stageEnd) {
+				finish(player);
+				return;
+			}
 			suppressReadySprint(player);
 			selectTarget(player, skill);
 			return;

@@ -366,14 +366,18 @@ public final class CombatBackpackClientState {
 						== BackpackUpgradeData.LauncherType.PORTABLE
 						&& entry.phase
 							== CombatBackpackStatusPayload.PHASE_MARKED
-						&& previousPhase
-							!= CombatBackpackStatusPayload.PHASE_MARKED)
+						&& (previousPhase
+								!= CombatBackpackStatusPayload.PHASE_MARKED
+							|| entry.turretActivationAt < 0
+							|| entry.turretCdLatched))
 					|| (entry.launcherType
 						== BackpackUpgradeData.LauncherType.AUTO
 						&& entry.phase
 							== CombatBackpackStatusPayload.PHASE_AUTO_ACTIVE
-						&& previousPhase
-							!= CombatBackpackStatusPayload.PHASE_AUTO_ACTIVE));
+						&& (previousPhase
+								!= CombatBackpackStatusPayload.PHASE_AUTO_ACTIVE
+							|| entry.turretActivationAt < 0
+							|| entry.turretCdLatched)));
 		if (entry.launcherType != previousType) {
 			entry.turretActivationAt = -1;
 			entry.turretCdLatched = false;

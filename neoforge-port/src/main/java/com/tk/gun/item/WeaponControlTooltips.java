@@ -17,6 +17,7 @@ final class WeaponControlTooltips {
 		boolean kineticSword = definition.id().equals(TkGun.id("kinetic_sword"));
 		boolean thunderHammer =
 				definition.id().equals(TkGun.id("thunder_hammer"));
+		boolean veritas = definition.id().equals(TkGun.id("veritas_et_justitia"));
 		if (kineticSword) {
 			add(tooltip, "key.attack",
 					"tooltip.mechaniciancombat.controls.attack_melee");
@@ -29,7 +30,8 @@ final class WeaponControlTooltips {
 					"tooltip.mechaniciancombat.controls.hammer_ex");
 		} else {
 			add(tooltip, "key.attack",
-					"tooltip.mechaniciancombat.controls.fire");
+					veritas ? "tooltip.mechaniciancombat.controls.melee_veritas"
+							: "tooltip.mechaniciancombat.controls.fire");
 			if (!definition.meleeOnly()) {
 				add(tooltip, "key.use",
 						"tooltip.mechaniciancombat.controls.aim");

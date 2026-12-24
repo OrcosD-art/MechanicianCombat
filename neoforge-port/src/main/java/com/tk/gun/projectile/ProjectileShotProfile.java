@@ -68,4 +68,9 @@ public record ProjectileShotProfile(String ammoPath, Kind kind,
 	public boolean is(Kind expected) {
 		return kind == expected;
 	}
+
+	public ProjectileShotProfile withDamage(float newDamage) {
+		return new ProjectileShotProfile(ammoPath, kind, visualStyle, speed,
+				range, newDamage, knockback, guidanceRadius, entityHitRadius);
+	}
 }

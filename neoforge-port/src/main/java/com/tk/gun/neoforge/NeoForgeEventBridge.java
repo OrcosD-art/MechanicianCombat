@@ -6,6 +6,8 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -163,5 +165,38 @@ public final class NeoForgeEventBridge {
 				ServerLivingEntityEvents.AFTER_DAMAGE.listeners()) {
 			listener.afterDamage(entity, source, baseDamage, damageTaken, blocked);
 		}
+	}
+
+	static boolean beforeBlockBreak(net.minecraft.world.WorldAccess level,
+			PlayerEntity player, net.minecraft.util.math.BlockPos pos,
+			net.minecraft.block.BlockState state) {
+		if (!(level instanceof net.minecraft.world.World world) || player == null) {
+			return true;
+		}
+		net.minecraft.block.entity.BlockEntity blockEntity = world.getBlockEntity(pos);
+		for (PlayerBlockBreakEvents.Before listener :
+				PlayerBlockBreakEvents.BEFORE.listeners()) {
+			if (!listener.beforeBlockBreak(world, player, pos, state, blockEntity)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	static boolean allowAttackEntity(PlayerEntity player,
+			net.minecraft.entity.Entity target) {
+		if (player == null || target == null || player.getWorld() == null) {
+			return true;
+		}
+		for (AttackEntityCallback listener :
+				AttackEntityCallback.EVENT.listeners()) {
+			net.minecraft.util.ActionResult result = listener.interact(
+					player, player.getWorld(), net.minecraft.util.Hand.MAIN_HAND,
+					target, null);
+			if (result == net.minecraft.util.ActionResult.FAIL) {
+				return false;
+			}
+		}
+		return true;
 	}
 }

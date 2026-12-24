@@ -29,10 +29,8 @@ import net.minecraft.util.math.Vec3d;
 public final class GunStateMachine {
 	/** 翻滚之后的"加速冲刺"持续 tick（用户 2026-10-16："持续个 3 秒呗…相当于获得一个加速爆发冲刺"）。 */
 	public static final int DASH_TICKS = 60;
-	/** Veritas keeps its dash reward 30% longer than other guns. */
-	public static final double VERITAS_DASH_DURATION_MULTIPLIER = 1.30D;
-	/** A completed slide adds this much speed-only buff after the current dash ends. */
-	public static final int SLIDE_SPEED_BOOST_EXTENSION_TICKS = 40;
+	/** Veritas keeps its normal dash reward twice as long as Fortress Destroyer (6.0s vs 3.0s). */
+	public static final double VERITAS_DASH_DURATION_MULTIPLIER = 2.0D;
 	/**
 	 * 冲刺时的移速加成（乘算：**+50% 总移速**）。
 	 *
@@ -111,6 +109,7 @@ public final class GunStateMachine {
 	 */
 	public static boolean movementLocked(TkGun.State state) {
 		return state == TkGun.State.OVERHEAT
+				|| state == TkGun.State.OVER
 				|| TkGun.State.isAiming(state)
 				|| state.isMortar();
 	}
@@ -119,7 +118,9 @@ public final class GunStateMachine {
 		if (st == null) {
 			return false;
 		}
-		if (st.state == TkGun.State.OVERHEAT || st.state.isMortar()) {
+		if (st.state == TkGun.State.OVERHEAT
+				|| st.state == TkGun.State.OVER
+				|| st.state.isMortar()) {
 			return true;
 		}
 		if (st.state == TkGun.State.AIM_SLIDE && now < st.slideFastFocusUntil) {
@@ -132,12 +133,11 @@ public final class GunStateMachine {
 		return st.deployed || TkGun.State.isAiming(st.state);
 	}
 
-	/** Only the ATK_3 active swing owns the player. Hold and hold-over stages allow movement. */
+	/** Both ATK_EX-ready / ATK_3-EX-ready windups and ATK_EX_hold charge lock horizontal movement. */
 	public static void tickAtk3MovementLock(ServerPlayerEntity player, TkGunServer.PState st) {
-		if (st.state != TkGun.State.MELEE || st.meleeCombo != 3
+		if (st.state != TkGun.State.MELEE || !TkGun.isMeleeExReadyStep(st.meleeCombo)
 				|| st.meleeDashAttack || st.meleeReturning
-				|| st.meleeAtk3MainEnded || st.meleeHoldOver
-				|| st.meleeInputHeld) {
+				|| st.meleeHoldOver) {
 			return;
 		}
 		player.setSprinting(false);
@@ -150,7 +150,7 @@ public final class GunStateMachine {
 		}
 	}
 
-	// 缓慢效果只绑定退出专注和过热；专注期间的移动输入由 FocusMovementLockMixin 清零。
+	// 缓慢效果仅绑定过热；专注与退出专注（Focus_over）的移动输入均由 FocusMovementLockMixin + tickImmovable 锁定。
 
 	/** 闪避键现在是不是被锁了（连锁闪避之后的冷却）。 */
 	public static boolean dodgeLocked(TkGunServer.PState st, long now) {
@@ -215,23 +215,15 @@ public final class GunStateMachine {
 				|| st.state == TkGun.State.AIM_SLIDE
 				|| st.state == TkGun.State.AIM_ROLL
 				|| now < st.dashUntil
-				|| now < st.speedBoostUntil
 				|| st.armorDodgeBoostActive
 				|| st.kineticSwordDodgeBoost;
 	}
 
 	/** 翻滚后的"加速冲刺"：`dashUntil` 之前给移速加成，过了就摘掉；闪避冲刺期间同步免疫击退。 */
 	public static boolean tickDash(PlayerEntity player, TkGunServer.PState st, long now) {
-		// dashUntil still owns dodge timing. speedBoostUntil only extends the
-		// movement modifier after a completed slide and must not revive roll,
-		// aim-lock, fast-focus, or dodge-window semantics.
-		boolean want = now < st.dashUntil || now < st.speedBoostUntil
+		boolean want = now < st.dashUntil
 				|| st.armorDodgeBoostActive || st.kineticSwordDodgeBoost;
-		// Broadcast only the authoritative dodge window. Keeping dashSyncActive
-		// tied to speedBoostUntil would make clients retain aim locks after the
-		// actual dash expired.
-		boolean dashActive = now < st.dashUntil
-				|| st.armorDodgeBoostActive || st.kineticSwordDodgeBoost;
+		boolean dashActive = want;
 		boolean knockbackImmune = isDodgeOrDashKnockbackImmune(st, now);
 		boolean syncChanged = dashActive != st.dashSyncActive;
 		st.dashSyncActive = dashActive;
@@ -254,19 +246,6 @@ public final class GunStateMachine {
 		return TkGunServer.isVeritasMainHand(player)
 				? (int) Math.round(DASH_TICKS * VERITAS_DASH_DURATION_MULTIPLIER)
 				: DASH_TICKS;
-	}
-
-	/** Applies the one-time two-second speed extension for a completed slide. */
-	public static void extendSpeedBoostAfterSlide(ServerPlayerEntity player,
-												 TkGunServer.PState st, long now) {
-		if (st.slideBoostApplied) {
-			return;
-		}
-		st.slideBoostApplied = true;
-		long currentEnd = Math.max(now, Math.max(st.dashUntil, st.speedBoostUntil));
-		st.speedBoostUntil = currentEnd + SLIDE_SPEED_BOOST_EXTENSION_TICKS;
-		TkGun.LOGGER.info("[mechaniciancombat] 滑铲完成 -> 加速效果延长 {} tick（仅移速，原截止 {}）玩家={}",
-				SLIDE_SPEED_BOOST_EXTENSION_TICKS, currentEnd, player.getName().getString());
 	}
 
 	/** 下线/收回枪时清干净（不然加速与免击退会留在身上）。 */

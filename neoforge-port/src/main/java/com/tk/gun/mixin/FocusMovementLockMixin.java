@@ -49,15 +49,19 @@ public abstract class FocusMovementLockMixin {
 		boolean dashMeleeHold = entry != null && entry.active()
 				&& entry.dashMeleeActive;
 		boolean atk3Lock = entry != null && entry.state == TkGun.State.MELEE
-				&& entry.shotIndex == 3 && !entry.meleeReturning
-				&& !entry.meleeHoldOver
-				&& entry.elapsed < TkGun.MELEE_ATK3_MAIN_END_TICK;
+				&& TkGun.isMeleeExReadyStep(entry.shotIndex)
+				&& !entry.meleeReturning
+				&& !entry.meleeHoldOver;
 		boolean kineticSwordLock = entry != null
 				&& entry.state == TkGun.State.MELEE
 				&& !entry.meleeReturning
 				&& TkGun.isMeleeWeapon(client.player);
 		boolean holdOverLock = entry != null && entry.state == TkGun.State.MELEE
 				&& entry.meleeHoldOver && !entry.meleeReturning;
+		boolean veritasSpLock = entry != null && entry.state == TkGun.State.MELEE
+				&& ((!entry.meleeReturning && TkGun.isVeritasSpStep(entry.shotIndex))
+						|| (entry.meleeReturning
+								&& entry.shotIndex == TkGun.MELEE_SP_TO_IDLE_SHOT_INDEX));
 		boolean skillJumpLock = entry != null
 				&& entry.state == TkGun.State.SKILL_JUMP
 				&& !TkGun.isBasicCombatWeapon(client.player);
@@ -74,8 +78,8 @@ public abstract class FocusMovementLockMixin {
 		boolean movementLock = focusLock || warBannerLock || soulAnchorGunLock
 				|| soulAnchorDragLock || dashMeleeHold || atk3Lock
 				|| kineticSwordLock
-				|| holdOverLock || skillJumpLock || fallAttackLock
-				|| mortarLock || slideLock;
+				|| holdOverLock || veritasSpLock || skillJumpLock
+				|| fallAttackLock || mortarLock || slideLock;
 		KeyboardInput self = (KeyboardInput) (Object) this;
 		if (!movementLock) {
 			if (basicCombatAirControl) {
@@ -110,7 +114,7 @@ public abstract class FocusMovementLockMixin {
 			// stationary focus/mortar stances, while preserving AIM_SLIDE forward glide.
 			boolean allowSlideGlide = entry != null
 					&& entry.state == TkGun.State.AIM_SLIDE;
-			if ((focusLock || mortarLock) && !allowSlideGlide
+			if ((focusLock || mortarLock || atk3Lock) && !allowSlideGlide
 					&& client.player.isOnGround()) {
 				var velocity = client.player.getVelocity();
 				double horizSq = velocity.x * velocity.x + velocity.z * velocity.z;

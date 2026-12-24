@@ -137,15 +137,48 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 		}
 	}
 
+	private static final java.util.Set<FortressDropPodEntity> ACTIVE_SERVER_PODS =
+			java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+	public static java.util.List<FortressDropPodEntity> loadedPodsForOwner(UUID ownerUuid) {
+		if (ownerUuid == null || ACTIVE_SERVER_PODS.isEmpty()) {
+			return java.util.List.of();
+		}
+		java.util.List<FortressDropPodEntity> result = new java.util.ArrayList<>();
+		java.util.Iterator<FortressDropPodEntity> iterator = ACTIVE_SERVER_PODS.iterator();
+		while (iterator.hasNext()) {
+			FortressDropPodEntity pod = iterator.next();
+			if (pod == null || pod.isRemoved() || pod.getWorld() == null
+					|| pod.getWorld().isClient()) {
+				iterator.remove();
+				continue;
+			}
+			if (pod.isOwnedBy(ownerUuid)) {
+				result.add(pod);
+			}
+		}
+		return result;
+	}
+
+	public static void clearServerRegistry() {
+		ACTIVE_SERVER_PODS.clear();
+	}
+
 	public FortressDropPodEntity(EntityType<? extends FortressDropPodEntity> type,
 								 World world) {
 		super(type, world);
 		setNoGravity(true);
 		setInvulnerable(true);
+		if (world != null && !world.isClient()) {
+			ACTIVE_SERVER_PODS.add(this);
+		}
 	}
 
 	public void setOwnerUuid(UUID ownerUuid) {
 		this.ownerUuid = ownerUuid;
+		if (getWorld() != null && !getWorld().isClient() && !isRemoved()) {
+			ACTIVE_SERVER_PODS.add(this);
+		}
 	}
 
 	public UUID getOwnerUuid() {
@@ -237,6 +270,7 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 		if (getWorld().isClient()) {
 			return;
 		}
+		ACTIVE_SERVER_PODS.add(this);
 		tickLandingPushes();
 		if (isGunTaken()) {
 			fadeElapsed++;
@@ -551,6 +585,15 @@ public final class FortressDropPodEntity extends Entity implements GeoEntity {
 				? nbt.getInt("GunVariant")
 				: com.tk.gun.item.FortressCapsuleBindingData.gunVariant(storedGun);
 		dataTracker.set(GUN_VARIANT, variant);
+		if (getWorld() != null && !getWorld().isClient() && !isRemoved()) {
+			ACTIVE_SERVER_PODS.add(this);
+		}
+	}
+
+	@Override
+	public void onRemoved() {
+		ACTIVE_SERVER_PODS.remove(this);
+		super.onRemoved();
 	}
 
 	@Override

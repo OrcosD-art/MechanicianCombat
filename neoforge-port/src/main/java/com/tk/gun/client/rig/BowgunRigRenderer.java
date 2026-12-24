@@ -241,9 +241,8 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 				animatable.currentUpperAnimation(),
 				animatable.currentAnimation());
 		if ("body".equals(name)
-				&& "ATK_3_hold".equals(animatable.currentUpperAnimation())) {
-			// ATK_3_hold has no body channel. Keep its inherited horizontal yaw,
-			// but remove the run animation's 27.5-degree parent-bone pitch.
+				&& "ATK_EX_hold".equals(animatable.currentUpperAnimation())) {
+			// Keep horizontal yaw while clearing inherited run body pitch.
 			bone.setRotX(0.0F);
 		}
 		if (currentFrame && ROOT_BONE.equals(name)) {
@@ -274,6 +273,47 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 				bone.setScaleX(1.0F);
 				bone.setScaleY(1.0F);
 				bone.setScaleZ(1.0F);
+			}
+		}
+		if (poseEntity instanceof net.minecraft.entity.player.PlayerEntity veritasPlayer
+				&& TkGun.holdingGun(veritasPlayer)
+				&& TkGun.definition(veritasPlayer).id()
+						.equals(TkGun.id("veritas_et_justitia"))) {
+			boolean veritasMelee = upperState != null
+					&& (upperState.state == TkGun.State.MELEE
+							|| com.tk.gun.client.GunClientState
+									.meleeGraceActive(poseEntity.getId()));
+			boolean veritasMeleeReturning = upperState != null
+					&& upperState.state == TkGun.State.MELEE
+					&& upperState.meleeReturning;
+			boolean veritasSpGunMode = upperState != null
+					&& upperState.state == TkGun.State.MELEE
+					&& !upperState.meleeReturning
+					&& TkGun.isVeritasSpStep(upperState.shotIndex);
+			if (!veritasMelee || veritasSpGunMode) {
+				if ("stock_CB".equals(name)) {
+					hide(bone);
+				} else if ("stock".equals(name)) {
+					bone.setScaleX(1.0F);
+					bone.setScaleY(1.0F);
+					bone.setScaleZ(1.0F);
+				}
+			} else if (!veritasMeleeReturning) {
+				if ("stock".equals(name)) {
+					hide(bone);
+				} else if ("stock_CB".equals(name)) {
+					bone.setScaleX(1.0F);
+					bone.setScaleY(1.0F);
+					bone.setScaleZ(1.0F);
+				}
+			}
+			boolean veritasFocusSteadied = upperState != null
+					&& upperState.focus
+					&& !upperState.state.isAimDeploy()
+					&& upperState.state != TkGun.State.OVER;
+			if (veritasFocusSteadied
+					&& ("blade_1".equals(name) || "blade_2".equals(name))) {
+				hide(bone);
 			}
 		}
 		boolean bodyLocked = upper && poseEntity != null

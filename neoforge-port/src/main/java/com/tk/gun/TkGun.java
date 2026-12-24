@@ -21,7 +21,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r1631-2026-12-20";
+	public static final String BUILD = "r1657-2026-12-24";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -231,24 +231,52 @@ public final class TkGun {
 	/** Updated ATK_2 damage marker at 0.375 s. */
 	public static final int MELEE_ATK2_HIT_TICK =
 			(int) Math.ceil(0.375D * 20.0D);
-	/** Updated ATK_1 clip is 0.875 s; one extra tick renders its final key. */
+	/** Authored ATK_run-1 follow-up from dash attack is 0.5 s (damage at 0.0417 s). */
+	public static final int MELEE_ATK_RUN_1_TICKS =
+			(int) Math.ceil(0.5D * 20.0D) + 1;
+	public static final int MELEE_ATK_RUN_1_HIT_TICK =
+			(int) Math.ceil(0.04167D * 20.0D);
+	/** Updated ATK_1 clip is 0.75 s; one extra tick renders its final key. */
 	public static final int MELEE_ATK1_TICKS =
-			(int) Math.ceil(0.875D * 20.0D) + 1;
+			(int) Math.ceil(0.75D * 20.0D) + 1;
 	/** Updated ATK_2 clip is 0.75 s; one extra tick renders its final key. */
 	public static final int MELEE_ATK2_TICKS =
 			(int) Math.ceil(0.75D * 20.0D) + 1;
-	/** ATK_3 main hit ends at 0.75 s; held input branches into ATK_3_hold. */
+	/** Updated ATK_3 light finisher clip is 1.0 s; one extra tick renders its final key. */
+	public static final int MELEE_ATK3_TICKS =
+			(int) Math.ceil(1.0D * 20.0D) + 1;
+	/** Authored ATK_3-2 loop clip is 0.875 s (damage at 0.4583 s). */
+	public static final int MELEE_ATK3_2_TICKS =
+			(int) Math.ceil(0.875D * 20.0D) + 1;
+	public static final int MELEE_ATK3_2_HIT_TICK =
+			(int) Math.ceil(0.45833D * 20.0D);
+	/** ATK_EX-ready reaches the EX hold/strike pose at 0.75 s (tick 15). */
 	public static final int MELEE_ATK3_MAIN_END_TICK =
 			(int) Math.ceil(0.75D * 20.0D);
-	public static final int MELEE_ATK3_HOLD_RELEASE_TICKS = 10;
+	/** ATK_3-EX-ready reaches the EX hold pose at 0.875 s (tick 18), damage at 0.625 s (tick 13). */
+	public static final int MELEE_ATK3_EX_MAIN_END_TICK =
+			(int) Math.ceil(0.875D * 20.0D);
+	public static final int MELEE_ATK3_EX_HIT_TICK =
+			(int) Math.ceil(0.625D * 20.0D);
+	/** ATK_EX_hold full-charge marker ("full" timeline / skill_spark) at 0.5 s (10 ticks). */
+	public static final int MELEE_EX_HOLD_FULL_TICKS =
+			(int) Math.ceil(0.5D * 20.0D);
+	/** Authored ATK_EX_hold loop window is 1.0 s (20 ticks). */
 	public static final int MELEE_ATK3_HOLD_MAX_TICKS =
-			(int) Math.ceil(0.75D * 20.0D);
-	/** One additional rendered tick keeps the authored 0.75 s final pose. */
+			(int) Math.ceil(1.0D * 20.0D);
+	/** Sub-0.5 s EX charge release branches into a 4-block swept-hit ATK_3 lunge. */
+	public static final double MELEE_ATK3_LUNGE_DISTANCE = 4.0D;
+	public static final int MELEE_ATK3_LUNGE_MOVE_TICKS = 10;
+	public static final int MELEE_ATK3_LUNGE_HIT_START_TICK = 2;
+	public static final int MELEE_ATK3_LUNGE_HIT_END_TICK = 12;
+	/** One additional rendered tick keeps the authored final pose. */
 	public static final int MELEE_ATK3_HOLD_RENDER_TICKS =
 			MELEE_ATK3_HOLD_MAX_TICKS + 1;
-	/** Authored ATK_hold_over is 1.25 s; one extra tick renders its final key. */
+	/** Authored ATK_EX-Strike is 1.5 s; one extra tick renders its final key. */
 	public static final int MELEE_HOLD_OVER_TICKS =
-			(int) Math.ceil(1.25D * 20.0D) + 1;
+			(int) Math.ceil(1.5D * 20.0D) + 1;
+	/** Standing Space hold duration (ticks) to enter ATK_EX-ready directly from IDLE. */
+	public static final int VERITAS_STANDING_HOLD_TICKS = 4;
 	/** Timelines authored inside ATK_hold_over. */
 	public static final int[] MELEE_HOLD_OVER_HIT_TICKS = {3, 10, 18};
 	/** Forward motion completes exactly on the third authored hit frame. */
@@ -594,16 +622,89 @@ public final class TkGun {
 	/** A click must stay down for at least 0.25 s to branch into ATK_3. */
 	public static final int MELEE_LONG_PRESS_TICKS = 5;
 	/**
-	 * The second dash hit lands at 0.75 s. The hard-stop inherits the actual
-	 * forward speed and fades it linearly from 0.75 s to 1.0 s.
+	 * Authored reworked ATK_run is 0.625 s (13 ticks): 9 ticks of controlled
+	 * forward slide + 4 ticks of hard-stop fade. Damage sweeps deduplicated
+	 * across ticks 5..9, aligned with the 0.25 s damage timeline and slash VFX.
 	 */
-	public static final int MELEE_DASH_MOVE_TICKS = 15;
-	public static final int MELEE_DASH_STUN_TICKS = 5;
-	/** 0.25 s authored clip plus one tick so its final keyframe is rendered. */
-	public static final int MELEE_RETURN_TICKS = 6;
-	/** 0.375 s authored hold-over recovery plus one final-pose tick. */
-	public static final int MELEE_HOLDOVER_RETURN_TICKS =
-			(int) Math.ceil(0.375D * 20.0D) + 1;
+	public static final int MELEE_DASH_MOVE_TICKS = 9;
+	public static final int MELEE_DASH_STUN_TICKS = 4;
+	public static final int MELEE_DASH_HIT_START_TICK = 5;
+	public static final int MELEE_DASH_HIT_END_TICK = 9;
+	/** Reworked Veritas roll (0.5 s) swept blade-slash hit window (0.20 s..0.50 s). */
+	public static final int VERITAS_ROLL_HIT_START_TICK = 4;
+	public static final int VERITAS_ROLL_HIT_END_TICK = 10;
+	/** Veritas ATK_run <-> roll loop cancel/queue timings and coyote ground grace. */
+	public static final int VERITAS_DASH_DODGE_CANCEL_TICK = MELEE_DASH_MOVE_TICKS;
+	public static final int VERITAS_ROLL_DASH_QUEUE_TICK = 5;
+	public static final int VERITAS_LOOP_COYOTE_TICKS = 3;
+	/** 0.25 s SP-Load_to_idle active clip plus one tick so its final keyframe is rendered. */
+	public static final int MELEE_SP_LOAD_TO_IDLE_TICKS =
+			(int) Math.ceil(0.25D * 20.0D) + 1;
+	/** 0.5 s SP-Load recovery (ATK_1_SP-Load / ATK_2_SP-Load) plus one final-pose tick. */
+	public static final int MELEE_SP_LOAD_SHORT_TICKS =
+			(int) Math.ceil(0.5D * 20.0D) + 1;
+	/** 0.625 s SP-Load recovery (ATK_run / ATK_3 / ATK_EX-Strike) plus one final-pose tick. */
+	public static final int MELEE_SP_LOAD_LONG_TICKS =
+			(int) Math.ceil(0.625D * 20.0D) + 1;
+	public static final int MELEE_RETURN_TICKS = MELEE_SP_LOAD_TO_IDLE_TICKS;
+	public static final int MELEE_DASH_RETURN_TICKS = MELEE_SP_LOAD_LONG_TICKS;
+	public static final int MELEE_HOLDOVER_RETURN_TICKS = MELEE_SP_LOAD_LONG_TICKS;
+	/** Dedicated melee return shotIndex for ATK_run_SP-Load. */
+	public static final int MELEE_DASH_RETURN_SHOT_INDEX = 8;
+	/** Dedicated melee return shotIndex for SP-Load_to_idle stage 2 recovery. */
+	public static final int MELEE_SP_LOAD_TO_IDLE_SHOT_INDEX = 9;
+	/** Dedicated melee return shotIndex for ATK_SP_to_idle recovery after ATK_SP2. */
+	public static final int MELEE_SP_TO_IDLE_SHOT_INDEX = 10;
+	/** Dedicated melee return shotIndex for roll_SP-Load when Veritas roll acceleration stops. */
+	public static final int MELEE_ROLL_SP_LOAD_SHOT_INDEX = 11;
+	/** Consecutive standstill ticks required to end Veritas roll dash early into roll_SP-Load. */
+	public static final int VERITAS_ROLL_DASH_STOP_TICKS = 3;
+	/** 0.625 s ATK_SP_to_idle recovery plus one final-pose tick. */
+	public static final int MELEE_SP_TO_IDLE_TICKS =
+			(int) Math.ceil(0.625D * 20.0D) + 1;
+	/** Veritas SP muzzle-blast melee steps (8..12). */
+	public static final int MELEE_STEP_ATK_SP = 8;
+	public static final int MELEE_STEP_ATK_SP2 = 9;
+	public static final int MELEE_STEP_ATK_SP2_RECOVER = 10;
+	public static final int MELEE_STEP_ATK_SP2_CHAIN = 11;
+	public static final int MELEE_STEP_ATK_SP_CHAIN = 12;
+	public static final int MELEE_STEP_MAX = 12;
+	public static final int MELEE_ATK_SP_TICKS =
+			(int) Math.ceil(1.25D * 20.0D) + 1;
+	public static final int MELEE_ATK_SP2_TICKS =
+			(int) Math.ceil(0.75D * 20.0D) + 1;
+	public static final int MELEE_ATK_SP2_RECOVER_TICKS =
+			(int) Math.ceil(0.41667D * 20.0D) + 1;
+	public static final int MELEE_ATK_SP2_CHAIN_TICKS =
+			(int) Math.ceil(0.625D * 20.0D) + 1;
+	public static final int MELEE_ATK_SP_CHAIN_TICKS =
+			(int) Math.ceil(1.125D * 20.0D) + 1;
+	/** Authored "fire" timeline marker at 0.2083 s (tick 5) on ATK_SP / ATK_SP2. */
+	public static final int MELEE_ATK_SP_FIRE_TICK =
+			(int) Math.ceil(0.20833D * 20.0D);
+	/** Chain "fire" timeline marker at 0.0833 s (tick 2) on ATK_SP2_chain / ATK_SP_chain. */
+	public static final int MELEE_ATK_SP_CHAIN_FIRE_TICK =
+			(int) Math.ceil(0.08333D * 20.0D);
+	/** Divergence keyframe at 0.3333 s (tick 7) where ATK_SP splits from ATK_SP2. */
+	public static final int MELEE_ATK_SP_BRANCH_TICK =
+			(int) Math.ceil(0.33333D * 20.0D);
+	/** Spherical 4x4 muzzle blast (diameter 4 blocks = radius 2.0 blocks). */
+	public static final double VERITAS_SP_BLAST_RADIUS = 2.0D;
+	/** Maximum number of SP shots fired in one Veritas SP chain sequence. */
+	public static final int VERITAS_SP_MAX_SHOTS = 3;
+	/** Backward recoil per Veritas SP shot (1.0 block smoothly over 4 ticks). */
+	public static final double VERITAS_SP_RECOIL_DISTANCE = 1.0D;
+	public static final int VERITAS_SP_RECOIL_TICKS = 4;
+	/** Veritas SP projectile-mode ammo overrides. */
+	public static final float VERITAS_SP_PLASMA_DAMAGE_MULTIPLIER = 4.0F;
+	public static final int VERITAS_SP_BOLT_SCATTER_COUNT = 4;
+	public static final float VERITAS_SP_BOLT_DAMAGE_MULTIPLIER = 2.0F;
+	public static final int VERITAS_SP_ROSE_QUARTZ_SCATTER_COUNT = 6;
+	public static final float VERITAS_SP_ROSE_QUARTZ_DAMAGE_MULTIPLIER = 4.0F;
+	/** Forward-kinematic muzzle locator offset at ATK_SP 0.2083 s fire pose (blocks). */
+	public static final double VERITAS_SP_MUZZLE_FORWARD = 3.1833D;
+	public static final double VERITAS_SP_MUZZLE_RIGHT = 0.2806D;
+	public static final double VERITAS_SP_MUZZLE_UP = 0.9722D;
 	public static final int MELEE_DASH_TOTAL_TICKS =
 			MELEE_DASH_MOVE_TICKS + MELEE_DASH_STUN_TICKS;
 	public static final double MELEE_DASH_DISTANCE = 4.6D;
@@ -819,19 +920,82 @@ public final class TkGun {
 	public static final int SKILL_FALL_SLOWNESS_TICKS = 40;
 	public static final int SKILL_FALL_QUICK_FOCUS_TICKS = 15;
 
+	public static boolean isMeleeExReadyStep(int step) {
+		return step == 4 || step == 6;
+	}
+
+	public static boolean isVeritasSpStep(int step) {
+		return step >= MELEE_STEP_ATK_SP && step <= MELEE_STEP_ATK_SP_CHAIN;
+	}
+
+	public static boolean isVeritasSpReadyEndStep(int step) {
+		return step == MELEE_STEP_ATK_SP2
+				|| step == MELEE_STEP_ATK_SP2_RECOVER
+				|| step == MELEE_STEP_ATK_SP2_CHAIN;
+	}
+
+	public static boolean isVeritasSpIdleEndStep(int step) {
+		return step == MELEE_STEP_ATK_SP
+				|| step == MELEE_STEP_ATK_SP_CHAIN;
+	}
+
+	public static int meleeExMainEndTick(int step) {
+		return step == 6 ? MELEE_ATK3_EX_MAIN_END_TICK : MELEE_ATK3_MAIN_END_TICK;
+	}
+
 	public static String meleeAnimation(int step) {
-		return "ATK_" + Math.max(1, Math.min(4, step));
+		return switch (Math.max(1, Math.min(MELEE_STEP_MAX, step))) {
+			case 1 -> "ATK_1";
+			case 2 -> "ATK_2";
+			case 3 -> "ATK_3";
+			case 4 -> "ATK_EX-ready";
+			case 5 -> "ATK_3-2";
+			case 6 -> "ATK_3-EX-ready";
+			case 7 -> "ATK_run-1";
+			case MELEE_STEP_ATK_SP -> "ATK_SP";
+			case MELEE_STEP_ATK_SP2 -> "ATK_SP2";
+			case MELEE_STEP_ATK_SP2_RECOVER -> "ATK_SP2_recover";
+			case MELEE_STEP_ATK_SP2_CHAIN -> "ATK_SP2_chain";
+			default -> "ATK_SP_chain";
+		};
 	}
 
 	public static String meleeReturnAnimation(int step) {
-		return "ATK_" + Math.max(1, Math.min(4, step)) + "_to_idle";
+		return switch (Math.max(1, Math.min(MELEE_ROLL_SP_LOAD_SHOT_INDEX, step))) {
+			case 1, 7 -> "ATK_1_SP-Load";
+			case 2, 5 -> "ATK_2_SP-Load";
+			case 3 -> "ATK_3_SP-Load";
+			case MELEE_DASH_RETURN_SHOT_INDEX -> "ATK_run_SP-Load";
+			case MELEE_SP_LOAD_TO_IDLE_SHOT_INDEX -> "SP-Load_to_idle";
+			case MELEE_SP_TO_IDLE_SHOT_INDEX -> "ATK_SP_to_idle";
+			case MELEE_ROLL_SP_LOAD_SHOT_INDEX -> "roll_SP-Load";
+			default -> "ATK_EX-Strike_SP-Load";
+		};
+	}
+
+	public static int meleeReturnTicks(int step) {
+		return switch (Math.max(1, Math.min(MELEE_ROLL_SP_LOAD_SHOT_INDEX, step))) {
+			case 1, 2, 5, 7 -> MELEE_SP_LOAD_SHORT_TICKS;
+			case MELEE_SP_LOAD_TO_IDLE_SHOT_INDEX -> MELEE_SP_LOAD_TO_IDLE_TICKS;
+			case MELEE_SP_TO_IDLE_SHOT_INDEX -> MELEE_SP_TO_IDLE_TICKS;
+			default -> MELEE_SP_LOAD_LONG_TICKS;
+		};
 	}
 
 	public static int meleeTicks(int step) {
 		return switch (step) {
 			case 1 -> MELEE_ATK1_TICKS;
 			case 2 -> MELEE_ATK2_TICKS;
-			case 3 -> MELEE_ATK3_MAIN_END_TICK + MELEE_ATK3_HOLD_RENDER_TICKS;
+			case 3 -> MELEE_ATK3_TICKS;
+			case 4 -> MELEE_ATK3_MAIN_END_TICK + MELEE_ATK3_HOLD_RENDER_TICKS;
+			case 5 -> MELEE_ATK3_2_TICKS;
+			case 6 -> MELEE_ATK3_EX_MAIN_END_TICK + MELEE_ATK3_HOLD_RENDER_TICKS;
+			case 7 -> MELEE_ATK_RUN_1_TICKS;
+			case MELEE_STEP_ATK_SP -> MELEE_ATK_SP_TICKS;
+			case MELEE_STEP_ATK_SP2 -> MELEE_ATK_SP2_TICKS;
+			case MELEE_STEP_ATK_SP2_RECOVER -> MELEE_ATK_SP2_RECOVER_TICKS;
+			case MELEE_STEP_ATK_SP2_CHAIN -> MELEE_ATK_SP2_CHAIN_TICKS;
+			case MELEE_STEP_ATK_SP_CHAIN -> MELEE_ATK_SP_CHAIN_TICKS;
 			default -> 20;
 		};
 	}
@@ -840,6 +1004,12 @@ public final class TkGun {
 		return switch (step) {
 			case 1 -> MELEE_ATK1_HIT_TICK;
 			case 2 -> MELEE_ATK2_HIT_TICK;
+			case 5 -> MELEE_ATK3_2_HIT_TICK;
+			case 6 -> MELEE_ATK3_EX_HIT_TICK;
+			case 7 -> MELEE_ATK_RUN_1_HIT_TICK;
+			case MELEE_STEP_ATK_SP, MELEE_STEP_ATK_SP2 -> MELEE_ATK_SP_FIRE_TICK;
+			case MELEE_STEP_ATK_SP2_RECOVER -> -1;
+			case MELEE_STEP_ATK_SP2_CHAIN, MELEE_STEP_ATK_SP_CHAIN -> MELEE_ATK_SP_CHAIN_FIRE_TICK;
 			default -> MELEE_HIT_TICK;
 		};
 	}
@@ -1369,6 +1539,8 @@ public final class TkGun {
 					new KeyframeSound(SND_HUNTER_MECH4, 1.0F, 1.0F)),
 			Map.entry("_2.mp3",
 					new KeyframeSound(SND_ARMOR_DRESSING_BOLT, 1.0F, 1.0F)),
+			Map.entry("_3.mp3",
+					new KeyframeSound(SND_HUNTER_BOLT3, 1.0F, 1.0F)),
 			Map.entry("charge.mp3",
 					new KeyframeSound(SND_ARMOR_DRESSING_CHARGE, 1.0F, 1.0F)),
 			Map.entry("imp1", new KeyframeSound(SND_IMPACT, 1.0F, 1.0F)),

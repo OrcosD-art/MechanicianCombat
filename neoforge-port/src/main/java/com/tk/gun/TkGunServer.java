@@ -319,6 +319,7 @@ public class TkGunServer implements ModInitializer {
 		long heraldGolemCooldownUntil;
 		long heraldFortressCooldownUntil;
 		String heraldPendingSummonId = "";
+		net.minecraft.registry.RegistryKey<net.minecraft.world.World> summonDimension;
 		double summonX;
 		double summonY;
 		double summonZ;
@@ -742,6 +743,8 @@ public class TkGunServer implements ModInitializer {
 		public boolean meleeQueued;
 		public boolean meleeInputHeld;
 		public long meleeInputPressedAt;
+		/** Server tick when Veritas Space was pressed in IDLE (distinguishes tap ATK_1 vs hold ATK_EX-ready). */
+		public long veritasStandingPressAt;
 		/** Fortress Destroyer Gun mortar mode state. */
 		public boolean heavyGunActive;
 		public boolean mortarShotFired;
@@ -752,6 +755,8 @@ public class TkGunServer implements ModInitializer {
 		public ItemStack mortarPendingAmmoStack = ItemStack.EMPTY;
 		public int mortarSoundMask;
 		public boolean meleeAtk3MainEnded;
+		/** Sub-0.5s EX charge release: ATK_3 carries a 4-block forward lunge with swept hit. */
+		public boolean meleeAtk3Lunge;
 		public boolean meleeAtk4Empowered;
 		public boolean meleeHoldOver;
 		public int meleeHoldOverHits;
@@ -761,9 +766,24 @@ public class TkGunServer implements ModInitializer {
 		public boolean meleeDashAttack;
 		public boolean meleeDashMoving;
 		public boolean meleeReturning;
+		/** Stage 1 of two-stage Veritas recovery (*_SP-Load) before SP-Load_to_idle. */
+		public boolean meleeSpLoadPhase;
+		/** Space key held state for Veritas SP muzzle-blast chaining. */
+		public boolean veritasSpJumpHeld;
+		/** Queued Space pre-input during *_SP-Load or ATK_SP/ATK_SP2. */
+		public boolean veritasSpQueued;
+		/** Number of SP shots fired in the current Veritas SP sequence (max 3). */
+		public int veritasSpShotsFired;
+		/** Active 1-block backward recoil slide driven by each SP shot. */
+		public boolean veritasSpRecoilActive;
+		public long veritasSpRecoilStartedAt;
+		public double veritasSpRecoilFromX;
+		public double veritasSpRecoilFromZ;
+		public double veritasSpRecoilDirX;
+		public double veritasSpRecoilDirZ;
 		/** Authoritative yaw anchor for the shared 6 degrees/tick melee limit. */
 		public float meleeTurnYaw;
-		/** This recovery follows a dash attack and must start from ATK_2_end. */
+		/** This recovery follows a dash attack (plays ATK_run_to_idle). */
 		public boolean meleeDashReturn;
 		/** Dash recovery should hand off to run instead of the idle upper pose. */
 		public boolean meleeReturnToRun;
@@ -780,6 +800,17 @@ public class TkGunServer implements ModInitializer {
 		public double meleeDashStunFromZ;
 		/** One hard-stop collision per entity, even when the swept box contains it for several ticks. */
 		public final Set<UUID> meleeDashStunHits = new HashSet<>();
+		/** Veritas roll <-> ATK_run loop pre-input buffers and coyote ground tick. */
+		public boolean veritasRollDashQueued;
+		/** Active roll-originated acceleration window eligible for roll_SP-Load on stop/expiry. */
+		public boolean veritasRollDashActive;
+		/** Consecutive standstill ticks during Veritas roll acceleration. */
+		public int veritasRollDashStillTicks;
+		public boolean veritasDashDodgeQueued;
+		public double veritasDashDodgeDirX;
+		public double veritasDashDodgeDirZ;
+		public boolean veritasDashDodgeBackward;
+		public long veritasLastGroundedAt;
 		/** Kinetic Sword authored attack state separate from Veritas close combat. */
 		public boolean kineticSwordAttack;
 		public boolean kineticSwordReturn;
@@ -852,6 +883,47 @@ public class TkGunServer implements ModInitializer {
 		public boolean betterCombatAttackDisabled;
 		/** Last gun family; switching to a different registered definition resets focus-only state. */
 		public Identifier gunDefinitionId;
+	}
+
+	private static final class EntityGravityLock {
+		final boolean originalNoGravity;
+		final Set<Object> holders = java.util.Collections.newSetFromMap(
+				new java.util.IdentityHashMap<>());
+
+		EntityGravityLock(boolean originalNoGravity) {
+			this.originalNoGravity = originalNoGravity;
+		}
+	}
+
+	private static final Map<UUID, EntityGravityLock> TARGET_GRAVITY_LOCKS =
+			new HashMap<>();
+
+	private static void acquireTargetGravityLock(Entity target, Object holder) {
+		if (target == null || holder == null) {
+			return;
+		}
+		EntityGravityLock lock = TARGET_GRAVITY_LOCKS.computeIfAbsent(
+				target.getUuid(),
+				id -> new EntityGravityLock(target.hasNoGravity()));
+		lock.holders.add(holder);
+		target.setNoGravity(true);
+	}
+
+	private static void releaseTargetGravityLock(Entity target, Object holder) {
+		if (target == null || holder == null) {
+			return;
+		}
+		EntityGravityLock lock = TARGET_GRAVITY_LOCKS.get(target.getUuid());
+		if (lock == null) {
+			return;
+		}
+		lock.holders.remove(holder);
+		if (lock.holders.isEmpty()) {
+			TARGET_GRAVITY_LOCKS.remove(target.getUuid());
+			if (!target.isRemoved()) {
+				target.setNoGravity(lock.originalNoGravity);
+			}
+		}
 	}
 
 	private static final class ThunderHammerLaunch {
@@ -2191,9 +2263,30 @@ public class TkGunServer implements ModInitializer {
 						}
 						cancelFallSlideToIdle(p, st, false, false);
 					}
-					boolean dashMeleeRecovery = st.state == TkGun.State.MELEE
-							&& st.meleeReturning && st.meleeDashReturn;
-					if (GunStateMachine.blocksDodge(st.state, dashMeleeRecovery,
+					boolean veritasMeleeRecovery = isVeritasMainHand(p)
+							&& st.state == TkGun.State.MELEE
+							&& (st.meleeReturning
+									|| TkGun.isVeritasSpStep(st.meleeCombo));
+					if (isVeritasMainHand(p)
+							&& st.state == TkGun.State.MELEE
+							&& (st.meleeDashAttack || veritasMeleeRecovery)) {
+						if (st.meleeDashAttack
+								&& rollNow - st.stateStarted
+										< TkGun.VERITAS_DASH_DODGE_CANCEL_TICK) {
+							st.veritasDashDodgeQueued = true;
+							st.veritasDashDodgeDirX = payload.directionX();
+							st.veritasDashDodgeDirZ = payload.directionZ();
+							st.veritasDashDodgeBackward = payload.backward();
+							TkGun.LOGGER.info("[mechaniciancombat] Veritas ATK_run dodge pre-input queued player={}",
+									p.getName().getString());
+							return;
+						}
+						executeVeritasDashCancelRoll(p, st, rollNow,
+								payload.directionX(), payload.directionZ(),
+								payload.backward());
+						return;
+					}
+					if (GunStateMachine.blocksDodge(st.state, veritasMeleeRecovery,
 							rollNow - st.stateStarted)) {
 						TkGun.LOGGER.info("[mechaniciancombat] 当前状态 {} 不允许翻滚/滑铲，忽略 Alt 玩家={}",
 								st.state, p.getName().getString());
@@ -2243,7 +2336,7 @@ public class TkGunServer implements ModInitializer {
 							|| TkGun.holdingGun(p);
 					if (useModNativeRoll
 							&& rollNow < st.fallbackRollReadyAt
-							&& !dashMeleeRecovery
+							&& !veritasMeleeRecovery
 							&& !conditionDrivenDodge) {
 						TkGun.LOGGER.info("[mechaniciancombat] 内置翻滚冷却中，拒绝闪避（剩余 {} tick）玩家={}",
 								st.fallbackRollReadyAt - rollNow, p.getName().getString());
@@ -2332,7 +2425,8 @@ public class TkGunServer implements ModInitializer {
 										"anchor_slam01", "imp1", "1",
 										"claymore_swing", "slash",
 										"skill_spark", "magic_wind_1.mp3",
-										"great_sword_slash", "smash_ground2" -> true;
+										"great_sword_slash", "smash_ground2",
+										"_3.mp3" -> true;
 								default -> false;
 							}) {
 						return;
@@ -4564,10 +4658,6 @@ public class TkGunServer implements ModInitializer {
 			BackpackCharge state, long now) {
 		ItemStack equippedBackpack =
 				com.tk.gun.item.BackpackPlatform.stack(player);
-		boolean canSummonGolem =
-				com.tk.gun.item.BackpackUpgradeData.canSummonGolems(equippedBackpack);
-		boolean canSummonFortress =
-				canTriggerFortressAirdrop(player, equippedBackpack, false);
 		boolean entityLockUnlocked = com.tk.gun.item.ArmorUpgradeData
 				.hasHeraldEntityLock(player);
 		if (state.summonMarkHoldUntil > 0 && now >= state.summonMarkHoldUntil) {
@@ -4575,10 +4665,33 @@ public class TkGunServer implements ModInitializer {
 			clearBackpackTarget(state, now);
 			syncBackpackStatus(player, state, now);
 		}
-		if (state.summonCastUntil > 0 && !canSummonGolem && !canSummonFortress) {
-			state.summonCastUntil = 0;
-			state.summonReadyUntil = now + 1;
-			return;
+		if (state.summonCastUntil > 0) {
+			net.minecraft.registry.RegistryKey<net.minecraft.world.World> currentDim =
+					player.getServerWorld().getRegistryKey();
+			if (state.summonDimension != null
+					&& !state.summonDimension.equals(currentDim)) {
+				cancelPendingSummonCast(player, state, now);
+				return;
+			}
+			String pending = state.heraldPendingSummonId != null
+					? state.heraldPendingSummonId : "";
+			boolean pendingFortress = com.tk.gun.item.ArmorUpgradeData
+					.HERALD_SUMMON_FORTRESS.equals(pending);
+			boolean pendingGolem = com.tk.gun.item.ArmorUpgradeData
+					.HERALD_SUMMON_GOLEM.equals(pending);
+			if (!pendingFortress && !pendingGolem) {
+				cancelPendingSummonCast(player, state, now);
+				return;
+			}
+			boolean pendingAvailable = pendingFortress
+					? com.tk.gun.item.BackpackUpgradeData
+							.canSummonFortressDropPod(equippedBackpack)
+					: com.tk.gun.item.BackpackUpgradeData
+							.canSummonGolems(equippedBackpack);
+			if (!pendingAvailable) {
+				cancelPendingSummonCast(player, state, now);
+				return;
+			}
 		}
 		int phase = summonAntennaPhase(state, now);
 		if (phase == com.tk.gun.net.CombatBackpackStatusPayload.PHASE_SUMMON_READY
@@ -4602,15 +4715,30 @@ public class TkGunServer implements ModInitializer {
 		}
 		if (state.summonCastUntil > 0 && now >= state.summonCastUntil) {
 			String pending = state.heraldPendingSummonId != null
-					&& !state.heraldPendingSummonId.isEmpty()
-					? state.heraldPendingSummonId
-					: com.tk.gun.item.ArmorUpgradeData
-							.heraldSelectedSummon(player);
+					? state.heraldPendingSummonId : "";
+			net.minecraft.registry.RegistryKey<net.minecraft.world.World> castDim =
+					state.summonDimension;
 			state.heraldPendingSummonId = "";
-			boolean castFortress = com.tk.gun.item.ArmorUpgradeData
-					.HERALD_SUMMON_FORTRESS.equals(pending)
-					&& canSummonFortress;
-			if (castFortress) {
+			state.summonDimension = null;
+			if (castDim != null
+					&& !castDim.equals(player.getServerWorld().getRegistryKey())) {
+				state.summonReadyUntil = 0;
+				state.summonCastUntil = 0;
+				clearBackpackTarget(state, now);
+				syncHeraldState(player);
+				return;
+			}
+			if (com.tk.gun.item.ArmorUpgradeData.HERALD_SUMMON_FORTRESS
+					.equals(pending)) {
+				if (now < state.heraldFortressCooldownUntil
+						|| !canTriggerFortressAirdrop(
+								player, equippedBackpack, true)) {
+					state.summonReadyUntil = 0;
+					state.summonCastUntil = 0;
+					clearBackpackTarget(state, now);
+					syncHeraldState(player);
+					return;
+				}
 				LivingEntity locked = activeSummonPreviewTarget(player, state);
 				if (locked != null) {
 					state.summonX = locked.getX();
@@ -4639,7 +4767,17 @@ public class TkGunServer implements ModInitializer {
 				syncHeraldState(player);
 				return;
 			}
-			if (canSummonGolem) {
+			if (com.tk.gun.item.ArmorUpgradeData.HERALD_SUMMON_GOLEM
+					.equals(pending)) {
+				if (now < state.heraldGolemCooldownUntil
+						|| !com.tk.gun.item.BackpackUpgradeData
+								.canSummonGolems(equippedBackpack)) {
+					state.summonReadyUntil = 0;
+					state.summonCastUntil = 0;
+					clearBackpackTarget(state, now);
+					syncHeraldState(player);
+					return;
+				}
 				LivingEntity locked = activeSummonPreviewTarget(player, state);
 				if (locked != null) {
 					state.summonX = locked.getX();
@@ -4677,8 +4815,24 @@ public class TkGunServer implements ModInitializer {
 				state.cooldownUntil = now + com.tk.gun.item.ArmorUpgradeData
 						.HERALD_ANTENNA_BRIEF_COOLDOWN_TICKS;
 				syncHeraldState(player);
+				return;
 			}
+			state.summonReadyUntil = 0;
+			state.summonCastUntil = 0;
+			clearBackpackTarget(state, now);
+			syncHeraldState(player);
 		}
+	}
+
+	private static void cancelPendingSummonCast(ServerPlayerEntity player,
+			BackpackCharge state, long now) {
+		state.summonCastUntil = 0;
+		state.summonReadyUntil = 0;
+		state.heraldPendingSummonId = "";
+		state.summonDimension = null;
+		state.summonMarkHoldUntil = 0;
+		clearBackpackTarget(state, now);
+		syncHeraldState(player);
 	}
 
 	private static boolean isHoldingBoundFortressGun(ServerPlayerEntity player,
@@ -4794,18 +4948,12 @@ public class TkGunServer implements ModInitializer {
 				return true;
 			}
 		}
-		MinecraftServer server = player.getServer();
-		Iterable<ServerWorld> worlds = server != null
-				? server.getWorlds() : List.of(player.getServerWorld());
-		for (ServerWorld candidateWorld : worlds) {
-			for (Entity entity : candidateWorld.iterateEntities()) {
-				if (entity instanceof com.tk.gun.entity.FortressDropPodEntity existing
-						&& !existing.isRemoved()
-						&& existing.isOwnedBy(player.getUuid())
-						&& !existing.isGunTaken()
-						&& boundUuid.equals(existing.storedGunUuid())) {
-					return true;
-				}
+		for (com.tk.gun.entity.FortressDropPodEntity existing :
+				com.tk.gun.entity.FortressDropPodEntity.loadedPodsForOwner(
+						player.getUuid())) {
+			if (!existing.isGunTaken()
+					&& boundUuid.equals(existing.storedGunUuid())) {
+				return true;
 			}
 		}
 		return false;
@@ -4873,19 +5021,9 @@ public class TkGunServer implements ModInitializer {
 				&& !payloadGun.isEmpty()
 				&& player.getOffHandStack().isEmpty();
 		boolean teleported = !payloadGun.isEmpty();
-		MinecraftServer server = player.getServer();
-		Iterable<ServerWorld> worlds = server != null
-				? server.getWorlds() : List.of(world);
-		List<com.tk.gun.entity.FortressDropPodEntity> existingPods = new ArrayList<>();
-		for (ServerWorld candidateWorld : worlds) {
-			for (Entity entity : candidateWorld.iterateEntities()) {
-				if (entity instanceof com.tk.gun.entity.FortressDropPodEntity existing
-						&& !existing.isRemoved()
-						&& existing.isOwnedBy(player.getUuid())) {
-					existingPods.add(existing);
-				}
-			}
-		}
+		List<com.tk.gun.entity.FortressDropPodEntity> existingPods =
+				com.tk.gun.entity.FortressDropPodEntity.loadedPodsForOwner(
+						player.getUuid());
 		for (com.tk.gun.entity.FortressDropPodEntity existing : existingPods) {
 			if (!existing.isGunTaken()) {
 				boolean matches = boundUuid == null
@@ -4906,7 +5044,9 @@ public class TkGunServer implements ModInitializer {
 			if (!oldPod.isGunTaken()) {
 				ItemStack leftover = oldPod.extractStoredGunForRedeploy();
 				if (!leftover.isEmpty()) {
-					if (player.getInventory().insertStack(leftover)) {
+					int emptySlot = player.getInventory().getEmptySlot();
+					if (emptySlot >= 0) {
+						player.getInventory().setStack(emptySlot, leftover);
 						player.getInventory().markDirty();
 						player.currentScreenHandler.sendContentUpdates();
 						player.sendMessage(net.minecraft.text.Text.translatable(
@@ -5131,17 +5271,11 @@ public class TkGunServer implements ModInitializer {
 				return true;
 			}
 		}
-		MinecraftServer server = player.getServer();
-		Iterable<ServerWorld> worlds = server != null
-				? server.getWorlds() : List.of(player.getServerWorld());
-		for (ServerWorld candidateWorld : worlds) {
-			for (Entity entity : candidateWorld.iterateEntities()) {
-				if (entity instanceof com.tk.gun.entity.FortressDropPodEntity existing
-						&& !existing.isRemoved()
-						&& existing.isOwnedBy(player.getUuid())
-						&& !existing.isGunTaken()) {
-					return true;
-				}
+		for (com.tk.gun.entity.FortressDropPodEntity existing :
+				com.tk.gun.entity.FortressDropPodEntity.loadedPodsForOwner(
+						player.getUuid())) {
+			if (!existing.isGunTaken()) {
+				return true;
 			}
 		}
 		return false;
@@ -5357,6 +5491,7 @@ public class TkGunServer implements ModInitializer {
 					: resolveDropPodGroundPosition(
 							player.getServerWorld(), end.x, end.y, end.z);
 		}
+		state.summonDimension = player.getServerWorld().getRegistryKey();
 		state.summonX = destination.x;
 		state.summonY = destination.y;
 		state.summonZ = destination.z;
@@ -5397,6 +5532,7 @@ public class TkGunServer implements ModInitializer {
 		state.heraldGolemCooldownUntil = 0;
 		state.heraldFortressCooldownUntil = 0;
 		state.heraldPendingSummonId = "";
+		state.summonDimension = null;
 		state.autoActive = false;
 		state.autoHoldAim = false;
 		state.nextAutoAttackAt = 0;
@@ -5806,6 +5942,9 @@ public class TkGunServer implements ModInitializer {
 			long now = player.getWorld().getTime();
 			BackpackCharge state = backpackState(player, now);
 			int previousPhase = backpackPhase(player, state, now);
+			int previousMissilePhase = missilePhase(state, now);
+			int previousTargetEntityId = state.targetEntityId;
+			int previousMissileTargetCount = state.missileMarkedTargets.size();
 			int previousCharges = state.charges;
 			int previousJumpEnergy = state.jumpEnergyPixels;
 			boolean previousJumpLocked = state.jumpEnergyLocked;
@@ -5827,11 +5966,27 @@ public class TkGunServer implements ModInitializer {
 				state.charges = 0;
 				state.nextChargeAt = 0;
 			}
-			if (previousPhase != backpackPhase(player, state, now)
+			int currentPhase = backpackPhase(player, state, now);
+			int currentMissilePhase = missilePhase(state, now);
+			boolean changed = previousPhase != currentPhase
+					|| previousMissilePhase != currentMissilePhase
+					|| previousTargetEntityId != state.targetEntityId
+					|| previousMissileTargetCount != state.missileMarkedTargets.size()
 					|| previousCharges != state.charges
 					|| previousJumpEnergy != state.jumpEnergyPixels
-					|| previousJumpLocked != state.jumpEnergyLocked
-					|| state.lastSyncAt < 0 || now - state.lastSyncAt >= 5) {
+					|| previousJumpLocked != state.jumpEnergyLocked;
+			boolean activeCountdown = now < state.cooldownUntil
+					|| now < state.missileCooldownUntil
+					|| now < state.summonCastUntil
+					|| now < state.summonReadyUntil
+					|| now < state.jumpReadyUntil
+					|| now < state.jumpCloseUntil
+					|| state.specialThrustActive
+					|| state.missileAiming
+					|| state.missileFiring;
+			long syncInterval = activeCountdown ? 10L : 40L;
+			if (changed || state.lastSyncAt < 0
+					|| now - state.lastSyncAt >= syncInterval) {
 				syncBackpackStatus(player, state, now);
 			}
 		}
@@ -7827,6 +7982,17 @@ public class TkGunServer implements ModInitializer {
 			st.meleeTurnYaw = player.getYaw();
 			return;
 		}
+		if (meleeTurn && (st.meleeHoldOver
+				|| (st.meleeAtk3Lunge
+						&& player.getWorld().getTime() - st.stateStarted
+								< TkGun.MELEE_ATK3_LUNGE_MOVE_TICKS))) {
+			float lockYaw = st.meleeAtk3Lunge ? st.meleeDashAimYaw : st.meleeTurnYaw;
+			player.setYaw(lockYaw);
+			player.setBodyYaw(lockYaw);
+			player.setHeadYaw(lockYaw);
+			st.meleeTurnYaw = lockYaw;
+			return;
+		}
 		float maxDeg = mortarTurn
 				? TkGun.MORTAR_TURN_DEG_PER_TICK
 				: fallAttackTurn
@@ -7894,14 +8060,28 @@ public class TkGunServer implements ModInitializer {
 		st.meleeInputHeld = pressed;
 		st.meleeInputPressedAt = pressed ? now : 0L;
 		if (!pressed) {
-			if (st.state == TkGun.State.MELEE && st.meleeCombo == 3
+			if (st.veritasStandingPressAt > 0L) {
+				st.veritasStandingPressAt = 0L;
+				if (isVeritasMainHand(player) && player.isOnGround()
+						&& st.state == TkGun.State.IDLE && !st.deployed
+						&& !player.isUsingItem()
+						&& GunStateMachine.canFire(st.state)
+						&& SoulAnchorSkillService.allowsMeleeStart(player)) {
+					int next = st.lastMeleeAt > 0 && now - st.lastMeleeAt <= 60
+							? nextMeleeTap(st.meleeCombo) : 1;
+					beginMelee(player, st, now, next, false);
+				}
+				return;
+			}
+			if (st.state == TkGun.State.MELEE && TkGun.isMeleeExReadyStep(st.meleeCombo)
+					&& !st.meleeHoldOver && !st.meleeReturning
 					&& st.meleeAtk3MainEnded) {
-				long holdElapsed = now - st.stateStarted
-						- TkGun.MELEE_ATK3_MAIN_END_TICK;
-				if (holdElapsed >= TkGun.MELEE_ATK3_HOLD_RELEASE_TICKS) {
+				long holdElapsed = now - (st.stateStarted
+						+ TkGun.meleeExMainEndTick(st.meleeCombo));
+				if (holdElapsed >= TkGun.MELEE_EX_HOLD_FULL_TICKS) {
 					beginMeleeHoldOver(player, st, now);
 				} else {
-					beginMelee(player, st, now, 4, false);
+					beginVeritasChargeAtk3(player, st, now);
 				}
 			}
 			return;
@@ -7910,20 +8090,39 @@ public class TkGunServer implements ModInitializer {
 			handleKineticSwordInput(player, st, now);
 			return;
 		}
-		if (!isVeritasMainHand(player) || !player.isOnGround()) {
+		if (!isVeritasMainHand(player) || !isVeritasGrounded(player, st, now)) {
 			st.meleeInputHeld = false;
 			st.meleeInputPressedAt = 0L;
+			st.veritasStandingPressAt = 0L;
+			return;
+		}
+		if (st.state == TkGun.State.ROLL) {
+			if (now - st.stateStarted >= TkGun.VERITAS_ROLL_DASH_QUEUE_TICK
+					&& !st.deployed && !player.isUsingItem()) {
+				st.veritasRollDashQueued = true;
+				TkGun.LOGGER.info("[mechaniciancombat] Veritas ROLL -> queued ATK_run player={}",
+						player.getName().getString());
+			}
 			return;
 		}
 		if (st.state == TkGun.State.MELEE) {
+			st.veritasStandingPressAt = 0L;
 			if (st.meleeDashAttack) {
+				if (now >= st.stateStarted + TkGun.MELEE_DASH_HIT_START_TICK) {
+					st.meleeQueued = true;
+				}
+				return;
+			}
+			if (st.meleeHoldOver || TkGun.isMeleeExReadyStep(st.meleeCombo)) {
 				return;
 			}
 			if (st.meleeReturning) {
 				st.meleeQueued = true;
 				return;
 			}
-			if (st.meleeCombo != 3
+			if ((st.meleeCombo == 1 || st.meleeCombo == 2
+					|| st.meleeCombo == 3 || st.meleeCombo == 5
+					|| st.meleeCombo == 7)
 					&& now >= st.stateStarted + TkGun.meleeHitTick(st.meleeCombo)) {
 				st.meleeQueued = true;
 			}
@@ -7933,16 +8132,17 @@ public class TkGunServer implements ModInitializer {
 				|| !GunStateMachine.canFire(st.state)) {
 			st.meleeInputHeld = false;
 			st.meleeInputPressedAt = 0L;
+			st.veritasStandingPressAt = 0L;
 			return;
 		}
-		if ((now < st.dashUntil || now < st.speedBoostUntil)
+		if (now < st.dashUntil
 				&& movingForward) {
+			st.veritasStandingPressAt = 0L;
 			beginDashMelee(player, st, now);
 			return;
 		}
-		int next = st.lastMeleeAt > 0 && now - st.lastMeleeAt <= 60
-				? nextMeleeTap(st.meleeCombo) : 1;
-		beginMelee(player, st, now, next, false);
+		// Defer tap ATK_1 vs standing long-press ATK_EX-ready by up to 4 ticks.
+		st.veritasStandingPressAt = now;
 	}
 
 	private static void handleThunderHammerInput(ServerPlayerEntity player,
@@ -8040,6 +8240,7 @@ public class TkGunServer implements ModInitializer {
 		st.meleeQueued = false;
 		st.meleeReturning = false;
 		st.meleeDashAttack = false;
+		st.meleeAtk3Lunge = false;
 		st.meleeHoldOver = false;
 		st.kineticSwordAttack = false;
 		st.kineticSwordReturn = false;
@@ -8630,16 +8831,16 @@ public class TkGunServer implements ModInitializer {
 			intended = hit.getPos().subtract(direction.multiply(0.6D));
 		}
 		Vec3d end = new Vec3d(intended.x, start.y, intended.z);
-		boolean previousNoGravity = target.hasNoGravity();
 		float mainDamage = TkGun.thunderHammerExMainDamage(
 				st.thunderHammerExStage)
 				+ (st.thunderHammerExFullChargeRelease
 						? TkGun.THUNDER_HAMMER_EX_FULL_CHARGE_DAMAGE_BONUS
 						: 0.0F);
-		st.thunderHammerExLaunches.add(new ThunderHammerLaunch(
+		ThunderHammerLaunch launch = new ThunderHammerLaunch(
 				target, st.thunderHammerExStage, mainDamage, start, end,
-				previousNoGravity));
-		target.setNoGravity(true);
+				target.hasNoGravity());
+		st.thunderHammerExLaunches.add(launch);
+		acquireTargetGravityLock(target, launch);
 		target.setVelocity(0.0D, 0.0D, 0.0D);
 		target.velocityModified = true;
 		sendToNearbyViewers(player, target.getPos(),
@@ -8792,7 +8993,7 @@ public class TkGunServer implements ModInitializer {
 
 	private static void restoreThunderHammerLaunchGravity(
 			ThunderHammerLaunch launch) {
-		launch.entity.setNoGravity(launch.previousNoGravity);
+		releaseTargetGravityLock(launch.entity, launch);
 	}
 
 	private static void clearThunderHammerLaunches(PState st) {
@@ -9106,6 +9307,7 @@ public class TkGunServer implements ModInitializer {
 		st.meleeHitDone = false;
 		st.meleeQueued = false;
 		st.meleeAtk3MainEnded = false;
+		st.meleeAtk3Lunge = false;
 		st.meleeAtk4Empowered = false;
 		st.meleeHoldOver = false;
 		st.meleeDashAttack = false;
@@ -9194,6 +9396,7 @@ public class TkGunServer implements ModInitializer {
 		st.meleeHitDone = false;
 		st.meleeQueued = false;
 		st.meleeAtk3MainEnded = false;
+		st.meleeAtk3Lunge = false;
 		st.meleeAtk4Empowered = false;
 		st.meleeHoldOver = false;
 		st.meleeDashAttack = false;
@@ -9368,6 +9571,7 @@ public class TkGunServer implements ModInitializer {
 		st.meleeHitDone = false;
 		st.meleeQueued = false;
 		st.meleeAtk3MainEnded = false;
+		st.meleeAtk3Lunge = false;
 		st.meleeAtk4Empowered = false;
 		st.meleeHoldOver = false;
 		st.meleeDashAttack = false;
@@ -10287,12 +10491,12 @@ public class TkGunServer implements ModInitializer {
 					KINETIC_SWORD_EX_PULL_RING_RADIUS,
 					KINETIC_SWORD_EX_PULL_INNER_HALF_SIZE
 							+ entity.getWidth() * 0.5D);
-			boolean previousNoGravity = entity.hasNoGravity();
-			entity.setNoGravity(true);
-			entity.fallDistance = 0.0F;
-			st.kineticSwordExPulls.add(new KineticSwordExPull(
+			KineticSwordExPull pull = new KineticSwordExPull(
 					entity, angle, radius,
-					previousNoGravity));
+					entity.hasNoGravity());
+			acquireTargetGravityLock(entity, pull);
+			entity.fallDistance = 0.0F;
+			st.kineticSwordExPulls.add(pull);
 		}
 		TkGun.LOGGER.info(
 				"[mechaniciancombat] kinetic sword EX6 pull started "
@@ -10314,9 +10518,7 @@ public class TkGunServer implements ModInitializer {
 			if (entity.isRemoved() || !entity.isAlive()
 					|| entity.getWorld() != player.getServerWorld()
 					|| !entity.getUuid().equals(pull.entityId)) {
-				if (!entity.isRemoved()) {
-					entity.setNoGravity(pull.previousNoGravity);
-				}
+				releaseTargetGravityLock(entity, pull);
 				iterator.remove();
 				continue;
 			}
@@ -10340,7 +10542,7 @@ public class TkGunServer implements ModInitializer {
 			entity.fallDistance = 0.0F;
 			if (pull.elapsed >= KINETIC_SWORD_EX_PULL_TICKS) {
 				entity.setPosition(target);
-				entity.setNoGravity(pull.previousNoGravity);
+				releaseTargetGravityLock(entity, pull);
 				iterator.remove();
 			}
 		}
@@ -10348,9 +10550,7 @@ public class TkGunServer implements ModInitializer {
 
 	private static void clearKineticSwordExPulls(PState st) {
 		for (KineticSwordExPull pull : st.kineticSwordExPulls) {
-			if (!pull.entity.isRemoved()) {
-				pull.entity.setNoGravity(pull.previousNoGravity);
-			}
+			releaseTargetGravityLock(pull.entity, pull);
 		}
 		st.kineticSwordExPulls.clear();
 	}
@@ -10431,9 +10631,10 @@ public class TkGunServer implements ModInitializer {
 
 	private static int nextMeleeTap(int current) {
 		return switch (current) {
-			case 1 -> 2;
-			case 2 -> 4;
-			case 3 -> 4;
+			case 1, 7 -> 2;
+			case 2 -> 3;
+			case 3 -> 5;
+			case 5 -> 3;
 			default -> 1;
 		};
 	}
@@ -10481,13 +10682,15 @@ public class TkGunServer implements ModInitializer {
 		if (player.getServer() == null) {
 			return;
 		}
-		st.meleeCombo = Math.max(1, Math.min(4, step));
+		st.meleeCombo = Math.max(1, Math.min(7, step));
 		st.shotIndex = st.meleeCombo;
 		st.shotSeq++;
 		st.meleeHitDone = false;
 		st.meleeQueued = false;
 		st.meleeAtk3MainEnded = false;
-		st.meleeAtk4Empowered = st.meleeCombo == 4 && empowered;
+		st.meleeAtk3Lunge = false;
+		boolean exReady = TkGun.isMeleeExReadyStep(st.meleeCombo);
+		st.meleeAtk4Empowered = exReady && empowered;
 		st.meleeHoldOver = false;
 		st.meleePlayedSoundCues.clear();
 		st.meleeHoldOverHits = 0;
@@ -10502,12 +10705,18 @@ public class TkGunServer implements ModInitializer {
 		st.kineticSwordSpecial = 0;
 		st.kineticSwordSpecialQueued = 0;
 		st.meleeReturning = false;
+		st.meleeSpLoadPhase = false;
+		st.veritasSpQueued = false;
+		st.veritasSpShotsFired = 0;
+		st.veritasSpRecoilActive = false;
+		st.veritasRollDashActive = false;
+		st.veritasRollDashStillTicks = 0;
 		st.meleeDashReturn = false;
 		st.meleeReturnToRun = false;
 		st.meleeDashResumeSprint = false;
 		st.lastMeleeAt = now;
 		st.deployed = false;
-		if (st.meleeCombo == 3) {
+		if (exReady) {
 			player.setSprinting(false);
 			player.forwardSpeed = 0.0F;
 			player.sidewaysSpeed = 0.0F;
@@ -10529,11 +10738,13 @@ public class TkGunServer implements ModInitializer {
 		st.meleeHitDone = false;
 		st.meleeQueued = false;
 		st.meleeAtk3MainEnded = true;
+		st.meleeAtk3Lunge = false;
 		st.meleeAtk4Empowered = true;
 		st.meleeHoldOver = true;
 		st.meleePlayedSoundCues.clear();
 		st.meleeHoldOverHits = 0;
 		double yaw = Math.toRadians(player.getYaw());
+		st.meleeTurnYaw = player.getYaw();
 		st.meleeHoldOverDirX = -Math.sin(yaw);
 		st.meleeHoldOverDirZ = Math.cos(yaw);
 		st.meleeDashAttack = false;
@@ -10545,6 +10756,10 @@ public class TkGunServer implements ModInitializer {
 		st.kineticSwordSpecial = 0;
 		st.kineticSwordSpecialQueued = 0;
 		st.meleeReturning = false;
+		st.meleeSpLoadPhase = false;
+		st.veritasSpQueued = false;
+		st.veritasSpShotsFired = 0;
+		st.veritasSpRecoilActive = false;
 		st.meleeDashReturn = false;
 		st.meleeReturnToRun = false;
 		st.meleeDashResumeSprint = false;
@@ -10567,10 +10782,184 @@ public class TkGunServer implements ModInitializer {
 		}
 		boolean holdOverReturn = st.meleeHoldOver;
 		st.meleeReturning = true;
+		st.meleeSpLoadPhase = true;
+		st.veritasSpQueued = st.veritasSpJumpHeld;
+		st.veritasSpShotsFired = 0;
+		st.veritasSpRecoilActive = false;
 		st.meleeDashReturn = dashReturn;
 		st.meleeReturnToRun = dashReturn && returnToRun;
 		st.meleeHoldOver = false;
+		st.meleeAtk3Lunge = false;
 		st.meleeHoldOverHits = 0;
+		st.meleeDashAttack = false;
+		st.meleeDashMoving = false;
+		st.meleeDashStunHits.clear();
+		st.meleePlayedSoundCues.clear();
+		st.kineticSwordAttack = false;
+		st.kineticSwordReturn = false;
+		st.kineticSwordQueued = false;
+		st.kineticSwordSpecial = 0;
+		st.kineticSwordSpecialQueued = 0;
+		st.meleeHitDone = true;
+		st.meleeQueued = false;
+		st.shotIndex = dashReturn ? TkGun.MELEE_DASH_RETURN_SHOT_INDEX
+				: Math.max(1, Math.min(7, step));
+		st.shotSeq++;
+		int returnTicks = dashReturn ? TkGun.MELEE_DASH_RETURN_TICKS
+				: (holdOverReturn ? TkGun.MELEE_HOLDOVER_RETURN_TICKS
+						: TkGun.meleeReturnTicks(step));
+		setState(player.getServer(), player, TkGun.State.MELEE, returnTicks);
+		String animName = TkGun.meleeReturnAnimation(st.shotIndex);
+		playMeleeAnimationSounds(player, st, animName, 0.0D);
+		TkGun.LOGGER.info("[mechaniciancombat] melee recovery -> {} ({} ticks) player={}",
+				animName, returnTicks, player.getName().getString());
+	}
+
+	private static void beginMeleeSpLoadToIdle(ServerPlayerEntity player, PState st) {
+		if (player.getServer() == null) {
+			return;
+		}
+		st.meleeReturning = true;
+		st.meleeSpLoadPhase = false;
+		st.meleeDashReturn = false;
+		st.meleeReturnToRun = false;
+		st.meleeHitDone = true;
+		st.meleeQueued = false;
+		st.veritasSpQueued = false;
+		st.meleePlayedSoundCues.clear();
+		st.shotIndex = TkGun.MELEE_SP_LOAD_TO_IDLE_SHOT_INDEX;
+		st.shotSeq++;
+		setState(player.getServer(), player, TkGun.State.MELEE,
+				TkGun.MELEE_SP_LOAD_TO_IDLE_TICKS);
+		TkGun.LOGGER.info("[mechaniciancombat] SP-Load -> SP-Load_to_idle ({} ticks) player={}",
+				TkGun.MELEE_SP_LOAD_TO_IDLE_TICKS, player.getName().getString());
+	}
+
+	private static void beginVeritasRollSpLoad(ServerPlayerEntity player, PState st, long now) {
+		if (player.getServer() == null) {
+			return;
+		}
+		st.meleeCombo = 0;
+		st.meleeReturning = true;
+		st.meleeSpLoadPhase = true;
+		st.veritasSpQueued = st.veritasSpJumpHeld;
+		st.veritasSpShotsFired = 0;
+		st.veritasSpRecoilActive = false;
+		st.veritasRollDashActive = false;
+		st.veritasRollDashStillTicks = 0;
+		st.meleeDashReturn = false;
+		st.meleeReturnToRun = false;
+		st.meleeHoldOver = false;
+		st.meleeAtk3Lunge = false;
+		st.meleeHoldOverHits = 0;
+		st.meleeDashAttack = false;
+		st.meleeDashMoving = false;
+		st.meleeDashStunHits.clear();
+		st.meleePlayedSoundCues.clear();
+		st.kineticSwordAttack = false;
+		st.kineticSwordReturn = false;
+		st.kineticSwordQueued = false;
+		st.kineticSwordSpecial = 0;
+		st.kineticSwordSpecialQueued = 0;
+		st.meleeHitDone = true;
+		st.meleeQueued = false;
+		st.shotIndex = TkGun.MELEE_ROLL_SP_LOAD_SHOT_INDEX;
+		st.shotSeq++;
+		st.lastMeleeAt = now;
+		int ticks = TkGun.meleeReturnTicks(TkGun.MELEE_ROLL_SP_LOAD_SHOT_INDEX);
+		setState(player.getServer(), player, TkGun.State.MELEE, ticks);
+		playMeleeAnimationSounds(player, st, "roll_SP-Load", 0.0D);
+		TkGun.LOGGER.info("[mechaniciancombat] Veritas roll acceleration stop -> roll_SP-Load ({} ticks) player={}",
+				ticks, player.getName().getString());
+	}
+
+	private static void tickVeritasRollDashBoost(ServerPlayerEntity player, PState st, long now) {
+		if (!st.veritasRollDashActive) {
+			return;
+		}
+		if (!isVeritasMainHand(player) || st.deployed || player.isUsingItem()
+				|| player.isSpectator() || player.hasVehicle()
+				|| player.getAbilities().flying || player.isFallFlying()) {
+			st.veritasRollDashActive = false;
+			st.veritasRollDashStillTicks = 0;
+			return;
+		}
+		if (st.state == TkGun.State.ROLL || st.state == TkGun.State.ROLL_TO_RUN) {
+			st.veritasRollDashStillTicks = 0;
+			return;
+		}
+		if (st.state != TkGun.State.IDLE && st.state != TkGun.State.RUN
+				&& st.state != TkGun.State.ROLL_TO_IDLE) {
+			st.veritasRollDashActive = false;
+			st.veritasRollDashStillTicks = 0;
+			return;
+		}
+		if (now >= st.dashUntil) {
+			st.veritasRollDashActive = false;
+			st.veritasRollDashStillTicks = 0;
+			st.dashUntil = 0L;
+			st.lastDodgeKind = 0;
+			GunStateMachine.tickDash(player, st, now);
+			beginVeritasRollSpLoad(player, st, now);
+			return;
+		}
+		double movedHoriz = Math.hypot(player.getX() - st.lastX,
+				player.getZ() - st.lastZ);
+		boolean moving = st.kineticSwordMoveInput
+				|| wantsMove(player)
+				|| movedHoriz > 0.03D;
+		if (moving) {
+			st.veritasRollDashStillTicks = 0;
+			return;
+		}
+		st.veritasRollDashStillTicks++;
+		if (st.veritasRollDashStillTicks >= TkGun.VERITAS_ROLL_DASH_STOP_TICKS) {
+			st.veritasRollDashActive = false;
+			st.veritasRollDashStillTicks = 0;
+			st.dashUntil = 0L;
+			st.lastDodgeKind = 0;
+			GunStateMachine.tickDash(player, st, now);
+			beginVeritasRollSpLoad(player, st, now);
+		}
+	}
+
+	private static void beginMeleeSpToIdle(ServerPlayerEntity player, PState st) {
+		if (player.getServer() == null) {
+			return;
+		}
+		st.meleeReturning = true;
+		st.meleeSpLoadPhase = false;
+		st.meleeDashReturn = false;
+		st.meleeReturnToRun = false;
+		st.meleeHitDone = true;
+		st.meleeQueued = false;
+		st.veritasSpQueued = false;
+		st.meleePlayedSoundCues.clear();
+		st.shotIndex = TkGun.MELEE_SP_TO_IDLE_SHOT_INDEX;
+		st.shotSeq++;
+		setState(player.getServer(), player, TkGun.State.MELEE,
+				TkGun.MELEE_SP_TO_IDLE_TICKS);
+		TkGun.LOGGER.info("[mechaniciancombat] ATK_SP2 -> ATK_SP_to_idle ({} ticks) player={}",
+				TkGun.MELEE_SP_TO_IDLE_TICKS, player.getName().getString());
+	}
+
+	private static void beginVeritasSpShot(ServerPlayerEntity player, PState st,
+			long now, int step) {
+		if (player.getServer() == null) {
+			return;
+		}
+		st.meleeCombo = step;
+		st.shotIndex = step;
+		st.shotSeq++;
+		st.meleeHitDone = TkGun.meleeHitTick(step) < 0;
+		st.meleeQueued = false;
+		st.veritasSpQueued = false;
+		st.meleeAtk3MainEnded = false;
+		st.meleeAtk3Lunge = false;
+		st.meleeAtk4Empowered = false;
+		st.meleeHoldOver = false;
+		st.meleeHoldOverHits = 0;
+		st.meleePlayedSoundCues.clear();
 		st.meleeDashAttack = false;
 		st.meleeDashMoving = false;
 		st.meleeDashStunHits.clear();
@@ -10579,17 +10968,410 @@ public class TkGunServer implements ModInitializer {
 		st.kineticSwordQueued = false;
 		st.kineticSwordSpecial = 0;
 		st.kineticSwordSpecialQueued = 0;
-		st.meleeHitDone = true;
-		st.meleeQueued = false;
-		st.shotIndex = Math.max(1, Math.min(4, step));
-		st.shotSeq++;
-		setState(player.getServer(), player, TkGun.State.MELEE,
-				holdOverReturn ? TkGun.MELEE_HOLDOVER_RETURN_TICKS
-						: TkGun.MELEE_RETURN_TICKS);
-		if (dashReturn) {
-			TkGun.LOGGER.info("[mechaniciancombat] dash melee recovery -> ATK_run_to_idle player={}",
-					player.getName().getString());
+		st.meleeReturning = false;
+		st.meleeSpLoadPhase = false;
+		st.meleeDashReturn = false;
+		st.meleeReturnToRun = false;
+		st.meleeDashResumeSprint = false;
+		st.lastMeleeAt = now;
+		st.deployed = false;
+		player.setSprinting(false);
+		player.forwardSpeed = 0.0F;
+		player.sidewaysSpeed = 0.0F;
+		if (step == TkGun.MELEE_STEP_ATK_SP || step == TkGun.MELEE_STEP_ATK_SP2) {
+			st.veritasSpRecoilActive = false;
+			Vec3d velocity = player.getVelocity();
+			player.setVelocity(0.0D, velocity.y, 0.0D);
+			player.velocityModified = true;
 		}
+		int ticks = TkGun.meleeTicks(step);
+		setState(player.getServer(), player, TkGun.State.MELEE, ticks);
+		String anim = TkGun.meleeAnimation(step);
+		playMeleeAnimationSounds(player, st, anim, 0.0D);
+		TkGun.LOGGER.info("[mechaniciancombat] Veritas SP shot -> {} ({} ticks, shotCount={}/{}) player={}",
+				anim, ticks, st.veritasSpShotsFired, TkGun.VERITAS_SP_MAX_SHOTS,
+				player.getName().getString());
+	}
+
+	private static void startVeritasSpRecoil(ServerPlayerEntity player,
+			PState st, long now, Vec3d backward) {
+		Vec3d flat = new Vec3d(backward.x, 0.0D, backward.z);
+		if (flat.lengthSquared() < 1.0E-6D) {
+			return;
+		}
+		flat = flat.normalize();
+		st.veritasSpRecoilActive = true;
+		st.veritasSpRecoilStartedAt = now;
+		st.veritasSpRecoilFromX = player.getX();
+		st.veritasSpRecoilFromZ = player.getZ();
+		st.veritasSpRecoilDirX = flat.x;
+		st.veritasSpRecoilDirZ = flat.z;
+		int ticks = TkGun.VERITAS_SP_RECOIL_TICKS;
+		double initialSpeed = TkGun.VERITAS_SP_RECOIL_DISTANCE
+				* ticks / (ticks * (ticks + 1) * 0.5D);
+		Vec3d velocity = player.getVelocity();
+		player.setSprinting(false);
+		player.forwardSpeed = 0.0F;
+		player.sidewaysSpeed = 0.0F;
+		player.setVelocity(flat.x * initialSpeed, velocity.y,
+				flat.z * initialSpeed);
+		player.velocityModified = true;
+	}
+
+	private static void tickVeritasSpMotion(ServerPlayerEntity player,
+			PState st, long now) {
+		player.setSprinting(false);
+		player.forwardSpeed = 0.0F;
+		player.sidewaysSpeed = 0.0F;
+		if (st.veritasSpRecoilActive) {
+			long elapsed = now - st.veritasSpRecoilStartedAt;
+			int ticks = TkGun.VERITAS_SP_RECOIL_TICKS;
+			if (elapsed <= 0L) {
+				return;
+			}
+			if (elapsed < ticks) {
+				double dx = player.getX() - st.veritasSpRecoilFromX;
+				double dz = player.getZ() - st.veritasSpRecoilFromZ;
+				double travelled = dx * st.veritasSpRecoilDirX
+						+ dz * st.veritasSpRecoilDirZ;
+				double left = Math.max(0.0D,
+						TkGun.VERITAS_SP_RECOIL_DISTANCE - travelled);
+				double planned = TkGun.VERITAS_SP_RECOIL_DISTANCE
+						* (ticks - elapsed) / (ticks * (ticks + 1) * 0.5D);
+				double speed = Math.min(left, planned);
+				Vec3d velocity = player.getVelocity();
+				player.setVelocity(st.veritasSpRecoilDirX * speed, velocity.y,
+						st.veritasSpRecoilDirZ * speed);
+				player.velocityModified = true;
+				return;
+			}
+			st.veritasSpRecoilActive = false;
+			Vec3d velocity = player.getVelocity();
+			player.setVelocity(0.0D, velocity.y, 0.0D);
+			player.velocityModified = true;
+			return;
+		}
+		if (now < st.dashUntil
+				|| player.getVelocity().horizontalLength()
+						> GunStateMachine.ROLL_DETECT_SPEED) {
+			return;
+		}
+		Vec3d velocity = player.getVelocity();
+		if (Math.abs(velocity.x) > 1.0E-5D || Math.abs(velocity.z) > 1.0E-5D) {
+			player.setVelocity(0.0D, velocity.y, 0.0D);
+			player.velocityModified = true;
+		}
+	}
+
+	private static Vec3d resolveVeritasSpProjectileOrigin(
+			ServerWorld world, ServerPlayerEntity player,
+			Vec3d shoulderPos, Vec3d muzzlePos) {
+		Vec3d delta = muzzlePos.subtract(shoulderPos);
+		double fullLen = delta.length();
+		if (fullLen < 1.0E-4D) {
+			return muzzlePos;
+		}
+		Vec3d dir = delta.multiply(1.0D / fullLen);
+		double bestDist = fullLen;
+		net.minecraft.util.hit.BlockHitResult blockHit = world.raycast(
+				new RaycastContext(shoulderPos, muzzlePos,
+						RaycastContext.ShapeType.COLLIDER,
+						RaycastContext.FluidHandling.NONE, player));
+		if (blockHit.getType() != net.minecraft.util.hit.HitResult.Type.MISS) {
+			bestDist = Math.min(bestDist, Math.max(0.45D,
+					shoulderPos.distanceTo(blockHit.getPos()) - 0.15D));
+		}
+		Vec3d clampedEnd = shoulderPos.add(dir.multiply(bestDist));
+		net.minecraft.util.math.Box barrelBox =
+				new net.minecraft.util.math.Box(shoulderPos, clampedEnd)
+						.expand(0.6D);
+		for (Entity candidate : world.getOtherEntities(player, barrelBox,
+				e -> e.isAlive() && e.canHit() && !e.isSpectator()
+						&& CombatTargeting.isTargetable(e))) {
+			java.util.Optional<Vec3d> hit = candidate.getBoundingBox()
+					.expand(0.2D).raycast(shoulderPos, clampedEnd);
+			if (hit.isPresent()) {
+				bestDist = Math.min(bestDist, Math.max(0.45D,
+						shoulderPos.distanceTo(hit.get()) - 0.25D));
+			}
+		}
+		return shoulderPos.add(dir.multiply(bestDist));
+	}
+
+	private static boolean hasVeritasSpAmmo(ServerPlayerEntity player, PState st) {
+		ensureMagazineLoaded(player, st);
+		int hipCapacity = TkGun.magazineCapacity(player, false);
+		int remaining = Math.max(0, hipCapacity - st.mag);
+		if (remaining > 0 && st.magAmmo != null && !st.magAmmo.isEmpty()) {
+			return true;
+		}
+		String selectedId = com.tk.gun.item.GunAmmoData.selectedAmmoId(player);
+		if (selectedId == null || selectedId.isEmpty()) {
+			return false;
+		}
+		return player.isCreative()
+				|| com.tk.gun.item.GunAmmoData.countAmmo(player, selectedId) > 0;
+	}
+
+	private static boolean hasVeritasSpAmmoAfterCurrentShot(
+			ServerPlayerEntity player, PState st) {
+		ensureMagazineLoaded(player, st);
+		int hipCapacity = TkGun.magazineCapacity(player, false);
+		int remaining = Math.max(0, hipCapacity - st.mag);
+		if (remaining > 2 && st.magAmmo != null && !st.magAmmo.isEmpty()) {
+			return true;
+		}
+		String selectedId = com.tk.gun.item.GunAmmoData.selectedAmmoId(player);
+		if (selectedId == null || selectedId.isEmpty()) {
+			return false;
+		}
+		if (player.isCreative()) {
+			return true;
+		}
+		int invCount = com.tk.gun.item.GunAmmoData.countAmmo(player, selectedId);
+		if (remaining > 0) {
+			return invCount > 0;
+		}
+		return invCount > 2;
+	}
+
+	private static void performVeritasSpBlast(ServerPlayerEntity player, PState st) {
+		ensureMagazineLoaded(player, st);
+		int hipCapacity = TkGun.magazineCapacity(player, false);
+		int remaining = Math.max(0, hipCapacity - st.mag);
+		String ammoId;
+		int shotsFired;
+		if (remaining <= 0 || st.magAmmo == null || st.magAmmo.isEmpty()) {
+			String selectedId = com.tk.gun.item.GunAmmoData.selectedAmmoId(player);
+			ItemStack selectedStack =
+					com.tk.gun.item.GunAmmoData.selectedAmmo(player).copyWithCount(1);
+			if (selectedId == null || selectedId.isEmpty()) {
+				return;
+			}
+			int available = player.isCreative()
+					? hipCapacity
+					: com.tk.gun.item.GunAmmoData.countAmmo(player, selectedId);
+			if (available <= 0) {
+				return;
+			}
+			int fillCount = Math.min(hipCapacity, available);
+			if (!player.isCreative()
+					&& !com.tk.gun.item.GunAmmoData.consumeExpected(
+							player, selectedId, fillCount)) {
+				return;
+			}
+			st.magAmmo = selectedId;
+			st.magAmmoStack = selectedStack;
+			st.magExplosive =
+					com.tk.gun.item.GunAmmoData.selectedIsExplosive(player);
+			st.lastSavedAmmo = selectedId;
+			ammoId = selectedId;
+			shotsFired = Math.min(2, fillCount);
+			int afterFill = Math.max(0, fillCount - shotsFired);
+			st.mag = Math.max(0, Math.min(hipCapacity, hipCapacity - afterFill));
+			persistHipMagazine(player, st, true);
+		} else {
+			ammoId = st.magAmmo;
+			shotsFired = Math.min(2, remaining);
+			st.mag = Math.min(hipCapacity, st.mag + shotsFired);
+			persistHipMagazine(player, st, true);
+		}
+		st.veritasSpShotsFired++;
+		rebroadcast(player);
+
+		ServerWorld world = player.getServerWorld();
+		long now = world.getTime();
+		double yawRad = Math.toRadians(player.getYaw());
+		Vec3d forward = new Vec3d(-Math.sin(yawRad), 0.0D, Math.cos(yawRad));
+		Vec3d right = new Vec3d(-Math.cos(yawRad), 0.0D, -Math.sin(yawRad));
+		Vec3d shoulderPos = player.getPos()
+				.add(right.multiply(TkGun.VERITAS_SP_MUZZLE_RIGHT))
+				.add(0.0D, TkGun.VERITAS_SP_MUZZLE_UP, 0.0D);
+		Vec3d muzzlePos = shoulderPos
+				.add(forward.multiply(TkGun.VERITAS_SP_MUZZLE_FORWARD));
+
+		playShotSound(player, 0, ammoId, muzzlePos);
+		world.spawnParticles(TkGunParticles.MUZZLE_GLOW,
+				muzzlePos.x, muzzlePos.y, muzzlePos.z,
+				1, 0.0D, 0.0D, 0.0D, 0.0D);
+		MeleeImpactService.sendCameraShake(player,
+				MeleeImpactService.ATK_3_TICKS, true);
+		startVeritasSpRecoil(player, st, now, forward.multiply(-1.0D));
+
+		ProjectileShotProfile baseProfile = ProjectileShotProfile.create(
+				ammoId, rangedDamage(player), 1.0F);
+		float shotScale = shotsFired >= 2 ? 1.0F : 0.5F;
+		ItemStack ammoStack = st.magAmmoStack != null && !st.magAmmoStack.isEmpty()
+				? st.magAmmoStack.copyWithCount(1)
+				: com.tk.gun.item.GunAmmoData.stackForId(ammoId);
+
+		if (baseProfile.is(ProjectileShotProfile.Kind.GRAPESHOT)
+				|| baseProfile.is(ProjectileShotProfile.Kind.MOLTEN_TRIDENT)
+				|| baseProfile.is(ProjectileShotProfile.Kind.ROSE_QUARTZ)) {
+			Vec3d projOrigin = resolveVeritasSpProjectileOrigin(
+					world, player, shoulderPos, muzzlePos);
+			Vec3d aimDir = player.getRotationVec(1.0F).normalize();
+			Vec3d reference = Math.abs(aimDir.y) > 0.98D
+					? new Vec3d(1.0D, 0.0D, 0.0D)
+					: new Vec3d(0.0D, 1.0D, 0.0D);
+			Vec3d aimRight = aimDir.crossProduct(reference).normalize();
+			Vec3d aimUp = aimRight.crossProduct(aimDir).normalize();
+
+			if (baseProfile.is(ProjectileShotProfile.Kind.GRAPESHOT)) {
+				float plasmaMult = TkGun.VERITAS_SP_PLASMA_DAMAGE_MULTIPLIER
+						* shotScale;
+				ProjectileShotProfile plasmaProfile = baseProfile.withDamage(
+						baseProfile.damage() * plasmaMult);
+				spawnGrapeshot(world, player, projOrigin, aimDir, plasmaProfile,
+						TkGun.GRAPESHOT_RANGE, true);
+				TkGun.LOGGER.info("[mechaniciancombat] Veritas SP plasma wave: shot={}/{} consumed={} dmg={} origin=({}, {}, {}) player={}",
+						st.veritasSpShotsFired, TkGun.VERITAS_SP_MAX_SHOTS,
+						shotsFired, round3(plasmaProfile.damage()),
+						round3(projOrigin.x), round3(projOrigin.y),
+						round3(projOrigin.z), player.getName().getString());
+				return;
+			}
+			if (baseProfile.is(ProjectileShotProfile.Kind.MOLTEN_TRIDENT)) {
+				Vec3d sparkPos = muzzlePos.add(aimDir.multiply(0.45D));
+				world.spawnParticles(TkGunParticles.SKILL_SPARK,
+						sparkPos.x, sparkPos.y, sparkPos.z,
+						1, 0.0D, 0.0D, 0.0D, 0.0D);
+				float boltMult = TkGun.VERITAS_SP_BOLT_DAMAGE_MULTIPLIER
+						* shotScale;
+				double[] yawDegs = {-9.0D, -3.0D, 3.0D, 9.0D};
+				double[] pitchDegs = {-1.2D, 1.2D, -1.2D, 1.2D};
+				for (int i = 0; i < TkGun.VERITAS_SP_BOLT_SCATTER_COUNT; i++) {
+					double tanYaw = Math.tan(Math.toRadians(yawDegs[i]));
+					double tanPitch = Math.tan(Math.toRadians(pitchDegs[i]));
+					Vec3d spreadDir = aimDir
+							.add(aimRight.multiply(tanYaw))
+							.add(aimUp.multiply(tanPitch))
+							.normalize();
+					spawnMoltenTrident(world, player, projOrigin, spreadDir,
+							ammoStack, false, boltMult, true);
+				}
+				TkGun.LOGGER.info("[mechaniciancombat] Veritas SP molten bolt scatter: shot={}/{} consumed={} count={} mult={}x origin=({}, {}, {}) player={}",
+						st.veritasSpShotsFired, TkGun.VERITAS_SP_MAX_SHOTS,
+						shotsFired, TkGun.VERITAS_SP_BOLT_SCATTER_COUNT,
+						round3(boltMult), round3(projOrigin.x),
+						round3(projOrigin.y), round3(projOrigin.z),
+						player.getName().getString());
+				return;
+			}
+			float roseMult = TkGun.VERITAS_SP_ROSE_QUARTZ_DAMAGE_MULTIPLIER
+					* shotScale;
+			ProjectileShotProfile roseProfile = baseProfile.withDamage(
+					baseProfile.damage() * roseMult);
+			double tanH = Math.tan(Math.toRadians(11.0D));
+			double tanV = Math.tan(Math.toRadians(6.0D));
+			int count = TkGun.VERITAS_SP_ROSE_QUARTZ_SCATTER_COUNT;
+			for (int i = 0; i < count; i++) {
+				double angle = Math.toRadians(30.0D + i * (360.0D / count));
+				Vec3d spreadDir = aimDir
+						.add(aimRight.multiply(Math.cos(angle) * tanH))
+						.add(aimUp.multiply(Math.sin(angle) * tanV))
+						.normalize();
+				spawnRoseQuartz(world, player, projOrigin, spreadDir,
+						roseProfile, true);
+			}
+			TkGun.LOGGER.info("[mechaniciancombat] Veritas SP rose quartz scatter: shot={}/{} consumed={} count={} dmg={} origin=({}, {}, {}) player={}",
+					st.veritasSpShotsFired, TkGun.VERITAS_SP_MAX_SHOTS,
+					shotsFired, count, round3(roseProfile.damage()),
+					round3(projOrigin.x), round3(projOrigin.y),
+					round3(projOrigin.z), player.getName().getString());
+			return;
+		}
+
+		float mult = 4.0F * shotScale;
+		float blastDamage = baseProfile.damage() * mult;
+
+		switch (baseProfile.kind()) {
+			case EXPLOSIVE -> {
+				broadcastProjectileImpactFx(world, player, muzzlePos,
+						com.tk.gun.net.ProjectileImpactFxPayload.Kind
+								.EXPLOSIVE_BOLT_IMPACT);
+				world.spawnParticles(ParticleTypes.FLAME,
+						muzzlePos.x, muzzlePos.y, muzzlePos.z,
+						16, 0.25D, 0.25D, 0.25D, 0.08D);
+				world.spawnParticles(ParticleTypes.SMALL_FLAME,
+						muzzlePos.x, muzzlePos.y, muzzlePos.z,
+						12, 0.25D, 0.25D, 0.25D, 0.06D);
+				world.spawnParticles(ParticleTypes.CRIT,
+						muzzlePos.x, muzzlePos.y, muzzlePos.z,
+						16, 0.25D, 0.25D, 0.25D, 0.25D);
+				world.spawnParticles(ParticleTypes.SMOKE,
+						muzzlePos.x, muzzlePos.y, muzzlePos.z,
+						10, 0.22D, 0.22D, 0.22D, 0.05D);
+				world.playSound(null, BlockPos.ofFloored(muzzlePos),
+						SoundEvent.of(TkGun.SND_EXPLOSION1),
+						SoundCategory.PLAYERS, 1.0F, 1.0F);
+			}
+			case CUTTING -> {
+				broadcastProjectileImpactFx(world, player, muzzlePos,
+						com.tk.gun.net.ProjectileImpactFxPayload.Kind
+								.CUTTING_EXPLO);
+				world.playSound(null, BlockPos.ofFloored(muzzlePos),
+						SoundEvent.of(TkGun.SND_CUTTING1),
+						SoundCategory.PLAYERS, 1.0F, 1.0F);
+			}
+			case SCULK -> {
+				broadcastProjectileImpactFx(world, player, muzzlePos,
+						com.tk.gun.net.ProjectileImpactFxPayload.Kind
+								.SONIC_BOOM);
+				world.playSound(null, BlockPos.ofFloored(muzzlePos),
+						SoundEvent.of(TkGun.SND_SONIC_BOOM),
+						SoundCategory.PLAYERS, 1.0F, 1.0F);
+			}
+			default -> {
+				broadcastProjectileImpactFx(world, player, muzzlePos,
+						com.tk.gun.net.ProjectileImpactFxPayload.Kind
+								.ENERGY_XPLO);
+				world.spawnParticles(ParticleTypes.FLAME,
+						muzzlePos.x, muzzlePos.y, muzzlePos.z,
+						14, 0.2D, 0.2D, 0.2D, 0.08D);
+				world.spawnParticles(ParticleTypes.CRIT,
+						muzzlePos.x, muzzlePos.y, muzzlePos.z,
+						14, 0.2D, 0.2D, 0.2D, 0.22D);
+				world.playSound(null, BlockPos.ofFloored(muzzlePos),
+						SoundEvent.of(TkGun.SND_EXPLOSION1),
+						SoundCategory.PLAYERS, 1.0F, 1.0F);
+			}
+		}
+
+		double radius = TkGun.VERITAS_SP_BLAST_RADIUS;
+		net.minecraft.util.math.Box search = new net.minecraft.util.math.Box(
+				muzzlePos.add(-radius, -radius, -radius),
+				muzzlePos.add(radius, radius, radius));
+		net.minecraft.entity.damage.DamageSource dmgSource =
+				baseProfile.is(ProjectileShotProfile.Kind.SCULK)
+						? sonicDamageSource(player)
+						: gunDamageSource(player);
+		List<Entity> hitTargets = new ArrayList<>();
+		for (Entity entity : world.getOtherEntities(player, search,
+				candidate -> candidate.isAlive() && candidate.canHit()
+						&& !candidate.isSpectator()
+						&& CombatTargeting.isTargetable(candidate))) {
+			if (!sphereOverlapsBox(muzzlePos, radius, entity.getBoundingBox())) {
+				continue;
+			}
+			if (entity instanceof LivingEntity living) {
+				living.timeUntilRegen = 0;
+			}
+			if (entity.damage(dmgSource, blastDamage)) {
+				hitTargets.add(entity);
+			}
+		}
+		if (!hitTargets.isEmpty()) {
+			MeleeImpactService.apply(player, hitTargets, forward,
+					MeleeImpactService.ATK_3_TICKS, true, false);
+			sendHitConfirmation(player, true,
+					SoundEvents.ITEM_TRIDENT_HIT.getId(), 1.0F, 2.0F);
+		}
+		TkGun.LOGGER.info("[mechaniciancombat] Veritas SP muzzle blast: shot={}/{} ammo={} consumed={} dmg={} targets={} pos=({}, {}, {}) player={}",
+				st.veritasSpShotsFired, TkGun.VERITAS_SP_MAX_SHOTS,
+				ammoId, shotsFired, round3(blastDamage), hitTargets.size(),
+				round3(muzzlePos.x), round3(muzzlePos.y), round3(muzzlePos.z),
+				player.getName().getString());
 	}
 
 	private static void beginDashMelee(ServerPlayerEntity player, PState st, long now) {
@@ -10604,6 +11386,7 @@ public class TkGunServer implements ModInitializer {
 		st.meleeHitDone = false;
 		st.meleeQueued = false;
 		st.meleeAtk3MainEnded = false;
+		st.meleeAtk3Lunge = false;
 		st.meleeAtk4Empowered = false;
 		st.meleePlayedSoundCues.clear();
 		st.meleeDashAttack = true;
@@ -10616,6 +11399,18 @@ public class TkGunServer implements ModInitializer {
 		st.meleeDashStunSpeed = 0.0D;
 		st.meleeDashStunHits.clear();
 		st.meleeReturning = false;
+		st.meleeSpLoadPhase = false;
+		st.veritasSpShotsFired = 0;
+		st.veritasSpRecoilActive = false;
+		st.veritasRollDashQueued = false;
+		st.veritasRollDashActive = false;
+		st.veritasRollDashStillTicks = 0;
+		st.veritasDashDodgeQueued = false;
+		st.lastDodgeKind = 0;
+		st.lastDodgeAt = 0L;
+		st.dodgeLockUntil = 0L;
+		st.dodgeBlockUntil = 0L;
+		st.fallbackRollReadyAt = 0L;
 		st.meleeDashResumeSprint = player.isSprinting();
 		st.meleeDashDirX = -Math.sin(yaw);
 		st.meleeDashDirZ = Math.cos(yaw);
@@ -10637,7 +11432,6 @@ public class TkGunServer implements ModInitializer {
 				TkGun.MELEE_DASH_TOTAL_TICKS);
 		st.meleeDashMoving = true;
 		playMeleeAnimationSounds(player, st, "ATK_run", 0.0D);
-		performDashMeleeHorizontalPlaneHit(player, st);
 		double initialSpeed = 2.0D * TkGun.MELEE_DASH_DISTANCE
 				/ TkGun.MELEE_DASH_MOVE_TICKS;
 		Vec3d velocity = player.getVelocity();
@@ -10645,14 +11439,98 @@ public class TkGunServer implements ModInitializer {
 				st.meleeDashDirZ * initialSpeed);
 		player.velocityModified = true;
 		TkGun.LOGGER.info("[mechaniciancombat] dash attack triggered: acceleration cleared, "
-						+ "{} tick controlled slide, first hit done player={}",
-				TkGun.MELEE_DASH_MOVE_TICKS, player.getName().getString());
+						+ "{} tick slide + {} tick stop, swept hit ticks {}..{} player={}",
+				TkGun.MELEE_DASH_MOVE_TICKS, TkGun.MELEE_DASH_STUN_TICKS,
+				TkGun.MELEE_DASH_HIT_START_TICK, TkGun.MELEE_DASH_HIT_END_TICK,
+				player.getName().getString());
+	}
+
+	private static void beginVeritasChargeAtk3(ServerPlayerEntity player, PState st, long now) {
+		beginMelee(player, st, now, 3, false);
+		st.meleeAtk3Lunge = true;
+		st.meleeDashAimYaw = player.getYaw();
+		st.meleeTurnYaw = st.meleeDashAimYaw;
+		double yaw = Math.toRadians(st.meleeDashAimYaw);
+		st.meleeDashDirX = -Math.sin(yaw);
+		st.meleeDashDirZ = Math.cos(yaw);
+		st.meleeDashFromX = player.getX();
+		st.meleeDashFromZ = player.getZ();
+		st.meleeDashStunFromX = player.getX();
+		st.meleeDashStunFromZ = player.getZ();
+		st.meleeDashStunHits.clear();
+		player.setSprinting(false);
+		player.forwardSpeed = 0.0F;
+		player.sidewaysSpeed = 0.0F;
+		player.upwardSpeed = 0.0F;
+		playMeleeAnimationSounds(player, st, "ATK_3", 0.0D);
+		double initialSpeed = 2.0D * TkGun.MELEE_ATK3_LUNGE_DISTANCE
+				/ TkGun.MELEE_ATK3_LUNGE_MOVE_TICKS;
+		Vec3d velocity = player.getVelocity();
+		player.setVelocity(st.meleeDashDirX * initialSpeed, velocity.y,
+				st.meleeDashDirZ * initialSpeed);
+		player.velocityModified = true;
+		TkGun.LOGGER.info("[mechaniciancombat] Veritas EX sub-0.5s release -> 4-block swept ATK_3 lunge player={}",
+				player.getName().getString());
+	}
+
+	private static void tickVeritasAtk3Lunge(ServerPlayerEntity player, PState st, long now) {
+		long elapsed = now - st.stateStarted;
+		if (elapsed < TkGun.MELEE_ATK3_LUNGE_MOVE_TICKS) {
+			player.setYaw(st.meleeDashAimYaw);
+			player.setBodyYaw(st.meleeDashAimYaw);
+			player.setHeadYaw(st.meleeDashAimYaw);
+			double dx = player.getX() - st.meleeDashFromX;
+			double dz = player.getZ() - st.meleeDashFromZ;
+			double travelled = dx * st.meleeDashDirX + dz * st.meleeDashDirZ;
+			double left = Math.max(0.0D, TkGun.MELEE_ATK3_LUNGE_DISTANCE - travelled);
+			double progress = elapsed / (double) TkGun.MELEE_ATK3_LUNGE_MOVE_TICKS;
+			double speed = Math.min(left,
+					2.0D * TkGun.MELEE_ATK3_LUNGE_DISTANCE
+							/ TkGun.MELEE_ATK3_LUNGE_MOVE_TICKS * (1.0D - progress));
+			Vec3d velocity = player.getVelocity();
+			player.setVelocity(st.meleeDashDirX * speed, velocity.y, st.meleeDashDirZ * speed);
+			player.velocityModified = true;
+			player.setSprinting(false);
+			player.forwardSpeed = 0.0F;
+			player.sidewaysSpeed = 0.0F;
+			player.upwardSpeed = 0.0F;
+		} else if (elapsed == TkGun.MELEE_ATK3_LUNGE_MOVE_TICKS) {
+			Vec3d velocity = player.getVelocity();
+			player.setVelocity(0.0D, velocity.y, 0.0D);
+			player.velocityModified = true;
+			player.forwardSpeed = 0.0F;
+			player.sidewaysSpeed = 0.0F;
+			player.upwardSpeed = 0.0F;
+			double dx = player.getX() - st.meleeDashFromX;
+			double dz = player.getZ() - st.meleeDashFromZ;
+			TkGun.LOGGER.info("[mechaniciancombat] Veritas charge ATK_3 lunge stop: forward={} blocks, target={} player={}",
+					round3(dx * st.meleeDashDirX + dz * st.meleeDashDirZ),
+					TkGun.MELEE_ATK3_LUNGE_DISTANCE, player.getName().getString());
+		}
+		if (elapsed >= TkGun.MELEE_ATK3_LUNGE_HIT_START_TICK
+				&& elapsed <= TkGun.MELEE_ATK3_LUNGE_HIT_END_TICK) {
+			performDashMeleeStunHit(player, st);
+		} else {
+			st.meleeDashStunFromX = player.getX();
+			st.meleeDashStunFromZ = player.getZ();
+		}
 	}
 
 	private static void tickMelee(ServerPlayerEntity player, PState st, long now) {
 		switch (com.tk.gun.state.MeleeSubMode.resolve(st)) {
-			case NONE, THUNDER_HAMMER_EX_RETURN, THUNDER_HAMMER_RETURN,
-					VERITAS_RETURN -> {
+			case NONE, THUNDER_HAMMER_EX_RETURN, THUNDER_HAMMER_RETURN -> {
+				return;
+			}
+			case VERITAS_RETURN -> {
+				if (st.meleeSpLoadPhase && st.veritasSpJumpHeld) {
+					st.veritasSpQueued = true;
+				}
+				if (st.shotIndex == TkGun.MELEE_SP_TO_IDLE_SHOT_INDEX) {
+					tickVeritasSpMotion(player, st, now);
+				}
+				playMeleeAnimationSounds(player, st,
+						TkGun.meleeReturnAnimation(st.shotIndex),
+						Math.max(0L, now - st.stateStarted) / 20.0D);
 				return;
 			}
 			case KINETIC_SWORD_RETURN -> {
@@ -10692,32 +11570,67 @@ public class TkGunServer implements ModInitializer {
 			}
 		}
 		playMeleeAttackSounds(player, st, now - st.stateStarted);
+		if (TkGun.isVeritasSpStep(st.meleeCombo)) {
+			tickVeritasSpMotion(player, st, now);
+			int hitTick = TkGun.meleeHitTick(st.meleeCombo);
+			if (!st.meleeHitDone && hitTick >= 0
+					&& now >= st.stateStarted + hitTick) {
+				st.meleeHitDone = true;
+				performVeritasSpBlast(player, st);
+			}
+			if (st.meleeCombo == TkGun.MELEE_STEP_ATK_SP
+					&& now >= st.stateStarted + TkGun.MELEE_ATK_SP_BRANCH_TICK
+					&& st.veritasSpShotsFired < TkGun.VERITAS_SP_MAX_SHOTS
+					&& (st.veritasSpQueued || st.veritasSpJumpHeld)
+					&& hasVeritasSpAmmo(player, st)) {
+				boolean keepQueued = st.veritasSpQueued;
+				beginVeritasSpShot(player, st, now,
+						TkGun.MELEE_STEP_ATK_SP2_RECOVER);
+				st.veritasSpQueued = keepQueued;
+			}
+			return;
+		}
+		if (st.meleeCombo == 3 && st.meleeAtk3Lunge) {
+			tickVeritasAtk3Lunge(player, st, now);
+		}
 		if (!st.meleeHitDone
 				&& now >= st.stateStarted + TkGun.meleeHitTick(st.meleeCombo)) {
 			st.meleeHitDone = true;
-			if (st.meleeCombo == 3) {
+			if (st.meleeCombo == 3 || TkGun.isMeleeExReadyStep(st.meleeCombo)) {
 				MeleeImpactService.sendCameraShake(player,
-						MeleeImpactService.ticksForStep(3), false);
+						MeleeImpactService.ticksForStep(st.meleeCombo), false);
 			}
-			performMeleeHit(player, st, st.meleeCombo);
+			if (st.meleeCombo == 3 && st.meleeAtk3Lunge) {
+				Vec3d knockbackForward = horizontalForward(st.meleeDashAimYaw);
+				player.getServerWorld().spawnParticles(
+						net.minecraft.particle.ParticleTypes.SWEEP_ATTACK,
+						player.getX() + knockbackForward.x * 1.5D,
+						player.getY() + 1.0D,
+						player.getZ() + knockbackForward.z * 1.5D,
+						3, 0.35D, 0.25D, 0.35D, 0.0D);
+			} else {
+				performMeleeHit(player, st, st.meleeCombo);
+			}
 		}
-		if (st.meleeCombo != 3) {
+		if (!TkGun.isMeleeExReadyStep(st.meleeCombo)) {
 			return;
 		}
+		int mainEndTick = TkGun.meleeExMainEndTick(st.meleeCombo);
 		if (!st.meleeAtk3MainEnded
-				&& now >= st.stateStarted + TkGun.MELEE_ATK3_MAIN_END_TICK) {
+				&& now >= st.stateStarted + mainEndTick) {
 			st.meleeAtk3MainEnded = true;
-			if (!isMeleeLongPress(st, now)) {
-				beginMelee(player, st, now, 4, false);
+			if (!st.meleeInputHeld) {
+				beginVeritasChargeAtk3(player, st, now);
 				return;
 			}
-			TkGun.LOGGER.info("[mechaniciancombat] ATK_3 main end -> hold last frame for ATK_4 charge player={}",
+			TkGun.LOGGER.info("[mechaniciancombat] {} end -> ATK_EX_hold player={}",
+					TkGun.meleeAnimation(st.meleeCombo),
 					player.getName().getString());
 		}
 		if (st.meleeAtk3MainEnded
-				&& now >= st.stateStarted + TkGun.MELEE_ATK3_MAIN_END_TICK
+				&& now >= st.stateStarted + mainEndTick
 						+ TkGun.MELEE_ATK3_HOLD_MAX_TICKS) {
-			TkGun.LOGGER.info("[mechaniciancombat] ATK_3 0.75 s charge complete -> ATK_hold_over player={}",
+			TkGun.LOGGER.info("[mechaniciancombat] ATK_EX_hold max charge -> ATK_EX-Strike player={}",
 					player.getName().getString());
 			beginMeleeHoldOver(player, st, now);
 		}
@@ -10731,12 +11644,14 @@ public class TkGunServer implements ModInitializer {
 
 	private static void playMeleeAttackSounds(ServerPlayerEntity player,
 											  PState st, long elapsed) {
-		String animation = "ATK_" + st.meleeCombo;
+		String animation = TkGun.meleeAnimation(st.meleeCombo);
 		long animationElapsed = elapsed;
-		if (st.meleeCombo == 3
-				&& elapsed >= TkGun.MELEE_ATK3_MAIN_END_TICK) {
-			animation = "ATK_3_hold";
-			animationElapsed -= TkGun.MELEE_ATK3_MAIN_END_TICK;
+		if (TkGun.isMeleeExReadyStep(st.meleeCombo)) {
+			int mainEndTick = TkGun.meleeExMainEndTick(st.meleeCombo);
+			if (elapsed >= mainEndTick) {
+				animation = "ATK_EX_hold";
+				animationElapsed -= mainEndTick;
+			}
 		}
 		playMeleeAnimationSounds(player, st, animation,
 				animationElapsed / 20.0D);
@@ -10856,9 +11771,16 @@ public class TkGunServer implements ModInitializer {
 			player.forwardSpeed = 0.0F;
 			player.sidewaysSpeed = 0.0F;
 			player.upwardSpeed = 0.0F;
-			if (!st.meleeHitDone) {
+			if (elapsed <= TkGun.MELEE_DASH_HIT_END_TICK) {
 				st.meleeHitDone = true;
-				performDashMeleeHorizontalPlaneHit(player, st);
+				performDashMeleeStunHit(player, st);
+			}
+			if (st.veritasDashDodgeQueued
+					&& elapsed >= TkGun.VERITAS_DASH_DODGE_CANCEL_TICK) {
+				executeVeritasDashCancelRoll(player, st, now,
+						st.veritasDashDodgeDirX, st.veritasDashDodgeDirZ,
+						st.veritasDashDodgeBackward);
+				return;
 			}
 			int stunElapsed = (int) (elapsed - TkGun.MELEE_DASH_MOVE_TICKS);
 			Vec3d velocity = player.getVelocity();
@@ -10876,8 +11798,15 @@ public class TkGunServer implements ModInitializer {
 			player.setVelocity(st.meleeDashDirX * inertia, velocity.y,
 					st.meleeDashDirZ * inertia);
 			player.velocityModified = true;
-			performDashMeleeStunHit(player, st);
 			return;
+		}
+		if (elapsed >= TkGun.MELEE_DASH_HIT_START_TICK
+				&& elapsed <= TkGun.MELEE_DASH_HIT_END_TICK) {
+			st.meleeHitDone = true;
+			performDashMeleeStunHit(player, st);
+		} else {
+			st.meleeDashStunFromX = player.getX();
+			st.meleeDashStunFromZ = player.getZ();
 		}
 		double dx = player.getX() - st.meleeDashFromX;
 		double dz = player.getZ() - st.meleeDashFromZ;
@@ -10893,14 +11822,12 @@ public class TkGunServer implements ModInitializer {
 		player.forwardSpeed = 0.0F;
 		player.sidewaysSpeed = 0.0F;
 		player.upwardSpeed = 0.0F;
-		st.meleeDashStunFromX = player.getX();
-		st.meleeDashStunFromZ = player.getZ();
 	}
 
 	private static void tickMeleeHoldOver(ServerPlayerEntity player, PState st, long now) {
 		long elapsed = now - st.stateStarted;
 		tickMeleeHoldOverMovement(player, st, elapsed);
-		playMeleeAnimationSounds(player, st, "ATK_hold_over", elapsed / 20.0D);
+		playMeleeAnimationSounds(player, st, "ATK_EX-Strike", elapsed / 20.0D);
 		while (st.meleeHoldOverHits < TkGun.MELEE_HOLD_OVER_HIT_TICKS.length
 				&& elapsed >= TkGun.MELEE_HOLD_OVER_HIT_TICKS[st.meleeHoldOverHits]) {
 			st.meleeHoldOverHits++;
@@ -10973,7 +11900,8 @@ public class TkGunServer implements ModInitializer {
 		return Math.max(0.05D, friction);
 	}
 
-	private static boolean finishDashMelee(ServerPlayerEntity player, PState st) {
+	private static boolean finishDashMelee(ServerPlayerEntity player, PState st,
+			boolean keepHeldInput) {
 		double dx = player.getX() - st.meleeDashFromX;
 		double dz = player.getZ() - st.meleeDashFromZ;
 		TkGun.LOGGER.info("[mechaniciancombat] dash melee end: forward={} blocks, target={} player={}",
@@ -10989,8 +11917,10 @@ public class TkGunServer implements ModInitializer {
 		// after hard-stop/recovery starts from ATK_1.
 		st.meleeCombo = 0;
 		st.lastMeleeAt = 0L;
-		st.meleeInputHeld = false;
-		st.meleeInputPressedAt = 0L;
+		if (!keepHeldInput) {
+			st.meleeInputHeld = false;
+			st.meleeInputPressedAt = 0L;
+		}
 		boolean resumeSprint = st.meleeDashResumeSprint;
 		st.meleeDashResumeSprint = false;
 		GunStateMachine.clearDash(player);
@@ -11002,7 +11932,7 @@ public class TkGunServer implements ModInitializer {
 	}
 
 	private static void performMeleeHit(ServerPlayerEntity player, PState st, int step) {
-		AttackAxes axes = attackAxes(player.getPitch(), player.getYaw());
+		AttackAxes axes = attackAxes(0.0F, player.getYaw());
 		Vec3d forward = axes.forward();
 		Vec3d right = axes.right();
 		Vec3d up = axes.up();
@@ -11016,11 +11946,11 @@ public class TkGunServer implements ModInitializer {
 				candidate -> candidate.isAlive() && candidate.canHit()
 						&& !candidate.isSpectator() && CombatTargeting.isTargetable(candidate))) {
 			boolean inBox = switch (step) {
-				case 2 -> orientedBoxOverlaps(entity.getBoundingBox(),
+				case 2, 5 -> orientedBoxOverlaps(entity.getBoundingBox(),
 						origin.add(forward.multiply(2.0D)), right, up, forward,
 						TkGun.MELEE_LATERAL_RADIUS, 1.5D, 2.0D);
-				case 3, 4 -> tiltedRadialOverlaps(entity.getBoundingBox(),
-						origin, right, up, forward, range, 2.5D);
+				case 3, 4, 6 -> sphereOverlapsBox(origin, range,
+						entity.getBoundingBox());
 				default -> orientedBoxOverlaps(entity.getBoundingBox(),
 						origin.add(forward.multiply(1.875D)), right, up,
 						forward, TkGun.MELEE_LATERAL_RADIUS, 1.8D, 2.125D);
@@ -11029,8 +11959,9 @@ public class TkGunServer implements ModInitializer {
 				continue;
 			}
 			float damage = TkGun.DIAMOND_AXE_DAMAGE
-					* (step == 4 && st.meleeAtk4Empowered ? 2.0F : 1.0F);
-			if (st.meleeHoldOver && entity instanceof LivingEntity living) {
+					* (TkGun.isMeleeExReadyStep(step) && st.meleeAtk4Empowered ? 2.0F : 1.0F);
+			if ((st.meleeHoldOver || step == 7)
+					&& entity instanceof LivingEntity living) {
 				living.timeUntilRegen = 0;
 			}
 			if (entity.damage(meleeDamageSource(player), damage)) {
@@ -11043,7 +11974,7 @@ public class TkGunServer implements ModInitializer {
 					knockbackForward,
 					MeleeImpactService.ticksForStep(step), critical, false);
 		}
-		if (step != 2) {
+		if (step != 2 && step != 5) {
 			player.getServerWorld().spawnParticles(
 					net.minecraft.particle.ParticleTypes.SWEEP_ATTACK,
 					player.getX() + knockbackForward.x * 1.5D,
@@ -11053,47 +11984,11 @@ public class TkGunServer implements ModInitializer {
 		}
 	}
 
-	private static void performDashMeleeHorizontalPlaneHit(
-			ServerPlayerEntity player, PState st) {
-		AttackAxes axes = attackAxes(player.getPitch(), st.meleeDashAimYaw);
-		Vec3d right = axes.right();
-		Vec3d forward = axes.forward();
-		Vec3d up = axes.up();
-		Vec3d knockbackForward = horizontalForward(st.meleeDashAimYaw);
-		List<Entity> hitTargets = new ArrayList<>();
-		double range = TkGun.MELEE_RANGE;
-		Vec3d origin = player.getPos().add(0.0D,
-				player.getStandingEyeHeight() * 0.15D, 0.0D);
-		Vec3d boxCenter = origin.add(forward.multiply(range * 0.5D));
-		double halfWidth = range;
-		double halfHeight = range / 6.0D;
-		double halfDepth = range * 0.5D;
-		net.minecraft.util.math.Box search = player.getBoundingBox()
-				.expand(range * 1.5D, range * 1.5D + 2.0D,
-						range * 1.5D);
-		for (Entity entity : player.getServerWorld().getOtherEntities(player, search,
-				candidate -> candidate.isAlive() && candidate.canHit()
-						&& !candidate.isSpectator() && CombatTargeting.isTargetable(candidate))) {
-			if (!orientedBoxOverlaps(entity.getBoundingBox(), boxCenter,
-					right, up, forward, halfWidth, halfHeight, halfDepth)) {
-				continue;
-			}
-			if (entity.damage(meleeDamageSource(player),
-					TkGun.DIAMOND_AXE_DAMAGE)) {
-				hitTargets.add(entity);
-			}
-		}
-		if (!hitTargets.isEmpty()) {
-			MeleeImpactService.apply(player, hitTargets,
-					knockbackForward, MeleeImpactService.DASH_TICKS,
-					false, false);
-		}
-	}
-
 	/**
-	 * Damages each target once while the inherited hard-stop momentum carries
-	 * the horizontal attack box through them. The box covers the union from
-	 * the previous sampled position through the current one.
+	 * Damages each target once while a pitch-independent swept sphere carries
+	 * along the player's horizontal movement segment from the previous sampled
+	 * position through the current one (used by ATK_run, Veritas roll, and
+	 * charge-released ATK_3 lunge).
 	 */
 	private static void performDashMeleeStunHit(
 			ServerPlayerEntity player, PState st) {
@@ -11103,31 +11998,22 @@ public class TkGunServer implements ModInitializer {
 		double toZ = player.getZ();
 		double pathLength = Math.hypot(toX - fromX, toZ - fromZ);
 
-		AttackAxes axes = attackAxes(player.getPitch(), st.meleeDashAimYaw);
-		Vec3d right = axes.right();
-		Vec3d forward = axes.forward();
-		Vec3d up = axes.up();
 		Vec3d knockbackForward = horizontalForward(st.meleeDashAimYaw);
 		double range = TkGun.MELEE_RANGE;
-		Vec3d segmentCenter = new Vec3d(
-				(fromX + toX) * 0.5D,
-				player.getY() + player.getStandingEyeHeight() * 0.15D,
-				(fromZ + toZ) * 0.5D);
-		Vec3d boxCenter = segmentCenter.add(forward.multiply(range * 0.5D));
-		double halfWidth = range;
-		double halfHeight = range / 6.0D;
-		double halfDepth = range * 0.5D + pathLength * 0.5D;
+		double centerY = player.getY() + 0.9D;
+		Vec3d from = new Vec3d(fromX, centerY, fromZ);
+		Vec3d to = new Vec3d(toX, centerY, toZ);
 		net.minecraft.util.math.Box search = player.getBoundingBox()
-				.expand(range * 1.5D + pathLength,
-						range * 1.5D + 2.0D,
-						range * 1.5D + pathLength);
+				.expand(range + pathLength + 1.0D,
+						range + 2.0D,
+						range + pathLength + 1.0D);
 		List<Entity> hitTargets = new ArrayList<>();
 		for (Entity entity : player.getServerWorld().getOtherEntities(player, search,
 				candidate -> candidate.isAlive() && candidate.canHit()
 						&& !candidate.isSpectator() && CombatTargeting.isTargetable(candidate))) {
 			if (st.meleeDashStunHits.contains(entity.getUuid())
-					|| !orientedBoxOverlaps(entity.getBoundingBox(), boxCenter,
-							right, up, forward, halfWidth, halfHeight, halfDepth)) {
+					|| !sweptSphereOverlapsBox(from, to, range,
+							entity.getBoundingBox())) {
 				continue;
 			}
 			st.meleeDashStunHits.add(entity.getUuid());
@@ -11148,19 +12034,26 @@ public class TkGunServer implements ModInitializer {
 		st.meleeDashStunFromZ = toZ;
 	}
 
-	private static boolean tiltedRadialOverlaps(
-			net.minecraft.util.math.Box bounds, Vec3d center,
-			Vec3d right, Vec3d up, Vec3d forward,
-			double radius, double halfHeight) {
-		Vec3d offset = bounds.getCenter().subtract(center);
-		double lateralX = offset.dotProduct(right);
-		double lateralZ = offset.dotProduct(forward);
-		double radial = Math.hypot(lateralX, lateralZ);
-		double targetRadius = (bounds.maxX - bounds.minX) * 0.5D;
-		double targetHalfHeight = (bounds.maxY - bounds.minY) * 0.5D;
-		return radial <= radius + targetRadius
-				&& Math.abs(offset.dotProduct(up))
-						<= halfHeight + targetHalfHeight;
+	private static boolean sweptSphereOverlapsBox(Vec3d start, Vec3d end,
+			double radius, net.minecraft.util.math.Box bounds) {
+		if (sphereOverlapsBox(end, radius, bounds)
+				|| sphereOverlapsBox(start, radius, bounds)) {
+			return true;
+		}
+		Vec3d delta = end.subtract(start);
+		double lenSq = delta.lengthSquared();
+		if (lenSq < 1.0E-8D) {
+			return false;
+		}
+		Vec3d mid = start.add(delta.multiply(0.5D));
+		if (sphereOverlapsBox(mid, radius, bounds)) {
+			return true;
+		}
+		double t = net.minecraft.util.math.MathHelper.clamp(
+				bounds.getCenter().subtract(start).dotProduct(delta) / lenSq,
+				0.0D, 1.0D);
+		Vec3d closest = start.add(delta.multiply(t));
+		return sphereOverlapsBox(closest, radius, bounds);
 	}
 
 	private static boolean orientedBoxOverlaps(net.minecraft.util.math.Box bounds,
@@ -12282,12 +13175,22 @@ public class TkGunServer implements ModInitializer {
 	private static void spawnMoltenTrident(ServerWorld world, ServerPlayerEntity player,
 										   Vec3d muzzle, Vec3d dir, ItemStack ammoStack,
 										   boolean mortarSub) {
+		spawnMoltenTrident(world, player, muzzle, dir, ammoStack,
+				mortarSub, 1.0F, false);
+	}
+
+	private static void spawnMoltenTrident(ServerWorld world, ServerPlayerEntity player,
+										   Vec3d muzzle, Vec3d dir, ItemStack ammoStack,
+										   boolean mortarSub, float damageMultiplier,
+										   boolean spScatter) {
 		ItemStack stack = ammoStack == null || ammoStack.isEmpty()
 				? new ItemStack(BOLT) : ammoStack.copyWithCount(1);
 		com.tk.gun.entity.MoltenTridentEntity trident =
 				new com.tk.gun.entity.MoltenTridentEntity(MOLTEN_TRIDENT_ENTITY, world, player, stack);
 		trident.setGunFired(true);
 		trident.setMortarSubProjectile(mortarSub);
+		trident.setClearInvuln(mortarSub || spScatter);
+		trident.setDamageMultiplier(damageMultiplier);
 		float yaw = (float) Math.toDegrees(Math.atan2(-dir.x, dir.z));
 		float pitch = (float) Math.toDegrees(Math.atan2(-dir.y,
 				Math.sqrt(dir.x * dir.x + dir.z * dir.z)));
@@ -12295,7 +13198,10 @@ public class TkGunServer implements ModInitializer {
 		trident.prevYaw = yaw;
 		trident.prevPitch = pitch;
 		trident.setVelocity(dir.multiply(5.0D));
-		if (player.isInCreativeMode()) {
+		if (spScatter) {
+			trident.pickupType =
+					net.minecraft.entity.projectile.PersistentProjectileEntity.PickupPermission.DISALLOWED;
+		} else if (player.isInCreativeMode()) {
 			trident.pickupType =
 					net.minecraft.entity.projectile.PersistentProjectileEntity.PickupPermission.CREATIVE_ONLY;
 		}
@@ -12610,6 +13516,17 @@ public class TkGunServer implements ModInitializer {
 		if (TkGun.holdingGun(player) && TkGun.isBasicCombatWeapon(player)) {
 			st.basicCombatJumpKeyHeld = held;
 		}
+		if (TkGun.holdingGun(player) && isVeritasMainHand(player)) {
+			st.veritasSpJumpHeld = held;
+			if (held && st.state == TkGun.State.MELEE
+					&& ((st.meleeReturning && st.meleeSpLoadPhase)
+							|| (st.veritasSpShotsFired < TkGun.VERITAS_SP_MAX_SHOTS
+									&& (st.meleeCombo == TkGun.MELEE_STEP_ATK_SP
+											|| TkGun.isVeritasSpReadyEndStep(st.meleeCombo))))) {
+				st.veritasSpQueued = true;
+			}
+			return;
+		}
 		if (held) {
 			if (holdingSilentStorm(player)) {
 				long now = player.getWorld().getTime();
@@ -12624,7 +13541,7 @@ public class TkGunServer implements ModInitializer {
 				boolean coyote = st.silentStormLastGroundedAt > 0L
 						&& now - st.silentStormLastGroundedAt
 								<= TkGun.SKILL_JUMP_COYOTE_TICKS;
-				boolean accelerated = now < st.dashUntil || now < st.speedBoostUntil
+				boolean accelerated = now < st.dashUntil
 						|| st.state == TkGun.State.SLIDE
 						|| st.state == TkGun.State.SLIDE_READY;
 				if (!((player.isOnGround() || coyote) && accelerated
@@ -13256,7 +14173,7 @@ public class TkGunServer implements ModInitializer {
 		}
 		boolean fromSlide = st.state == TkGun.State.SLIDE
 				|| st.state == TkGun.State.SLIDE_READY;
-		boolean accelerated = now < st.dashUntil || now < st.speedBoostUntil || fromSlide;
+		boolean accelerated = now < st.dashUntil || fromSlide;
 		if (!accelerated || !canSilentStormJumpFromState(st.state)) {
 			return;
 		}
@@ -13669,14 +14586,9 @@ public class TkGunServer implements ModInitializer {
 		st.rollFocusUntil = 0;          // 退出专注会消费掉所有快速蹲射意图
 		st.rollFocusRequested = false;
 		st.rollFocusAt = 0;
-		// **退出专注 = 挂"缓慢 10"**（用户 2026-10-17："将缓慢效果绑定退出专注状态以及过热两种状态"）。
-		// 时长 = 退出过门动画（`Focus_over`）那么长；翻滚会立刻清掉它（见 CombatRollHook）。
-		// "缓慢"等级 = 放大器 + 1（原版 HUD 显示规则）：放大器 9 → 显示"缓慢 10"。
-		// 隐藏粒子、保留图标，免得玩家以为中了别的东西。
-		player.addStatusEffect(new net.minecraft.entity.effect.StatusEffectInstance(
-				net.minecraft.entity.effect.StatusEffects.SLOWNESS,
-				TkGun.focusExitTicks(player), TkGun.SLOW_ON_EXIT_AMPLIFIER,
-				false, false, true));
+		// 退出专注（Focus_over）不再施加原版缓慢效果，改由双端移动输入锁（FocusMovementLockMixin
+		// + GunStateMachine.movementLocked/tickImmovable）定身，避免缓慢导致的 FOV 镜头拉近与微量位移；
+		// 翻滚（Alt）仍可随时打断 Focus_over。
 		MinecraftServer server = player.getServer();
 		if (server != null && TkGun.holdingGun(player) && st.state != TkGun.State.OVERHEAT) {
 			// 退出动画 = 作者的 `Focus_over`（用户 2026-10-16："再次输入则退出并使用 Focus_over 动画"）。
@@ -13852,6 +14764,11 @@ public class TkGunServer implements ModInitializer {
 			bc.missileFiring = false;
 			bc.missileTargets.clear();
 			bc.missileMarkedTargets.clear();
+			bc.summonCastUntil = 0L;
+			bc.summonReadyUntil = 0L;
+			bc.summonMarkHoldUntil = 0L;
+			bc.heraldPendingSummonId = "";
+			bc.summonDimension = null;
 			bc.lastSyncAt = -1L;
 			if (hadFlight) {
 				player.setNoGravity(false);
@@ -13861,6 +14778,8 @@ public class TkGunServer implements ModInitializer {
 				syncBackpackStatus(player, bc, player.getWorld().getTime());
 			}
 		}
+		SoulAnchorSkillService.finishForPlayer(player);
+		ArmorAbilities.clearBootState(player);
 		PState st = STATES.get(player.getUuid());
 		if (st != null && (st.skillJumpHovering || st.skillJumpThrusterFlight)) {
 			st.skillJumpHovering = false;
@@ -13872,11 +14791,14 @@ public class TkGunServer implements ModInitializer {
 
 	private static void cleanupAllServerStateOnStop() {
 		com.tk.gun.item.BackpackPlatform.clearServerState();
+		com.tk.gun.entity.FortressDropPodEntity.clearServerRegistry();
+		ArmorAbilities.clearAllServerState();
 		removeAllWarBannerLights();
 		for (PState st : STATES.values()) {
 			clearKineticSwordExPulls(st);
 			clearThunderHammerLaunches(st);
 		}
+		TARGET_GRAVITY_LOCKS.clear();
 		STATES.clear();
 		BACKPACK_STATES.clear();
 		BACKPACK_PROJECTILES.clear();
@@ -13893,6 +14815,7 @@ public class TkGunServer implements ModInitializer {
 	}
 
 	private static void cleanupPlayerStateOnDisconnect(ServerPlayerEntity player) {
+		ArmorAbilities.clearBootState(player);
 		LAST_HIT_CONFIRM.remove(player.getUuid());
 		PState st = STATES.remove(player.getUuid());
 		if (st != null) {
@@ -14218,7 +15141,7 @@ public class TkGunServer implements ModInitializer {
 			if (holdingSilentStorm(player)) {
 				if (player.isOnGround() && st.state != TkGun.State.SKILL_JUMP) {
 					st.silentStormLastGroundedAt = now;
-					boolean accelerated = now < st.dashUntil || now < st.speedBoostUntil
+					boolean accelerated = now < st.dashUntil
 							|| st.state == TkGun.State.SLIDE
 							|| st.state == TkGun.State.SLIDE_READY;
 					if (accelerated && canSilentStormJumpFromState(st.state)
@@ -14284,9 +15207,28 @@ public class TkGunServer implements ModInitializer {
 				player.setSprinting(true);
 			}
 			tickMortar(player, st, now);
+			tickVeritasRollDashBoost(player, st, now);
 			st.lastX = player.getX();
 			st.lastZ = player.getZ();
+			if (st.veritasStandingPressAt > 0L) {
+				if (!st.meleeInputHeld || st.state != TkGun.State.IDLE
+						|| st.deployed || player.isUsingItem()
+						|| !isVeritasMainHand(player) || !player.isOnGround()
+						|| !SoulAnchorSkillService.allowsMeleeStart(player)) {
+					st.veritasStandingPressAt = 0L;
+				} else if (now - st.veritasStandingPressAt
+						>= TkGun.VERITAS_STANDING_HOLD_TICKS) {
+					st.veritasStandingPressAt = 0L;
+					TkGun.LOGGER.info("[mechaniciancombat] standing Space hold -> ATK_EX-ready player={}",
+							player.getName().getString());
+					beginMelee(player, st, now, 4, false);
+				}
+			}
+			if (player.isOnGround()) {
+				st.veritasLastGroundedAt = now;
+			}
 			tickMelee(player, st, now);
+			tickVeritasRoll(player, st, now);
 			tickKineticSwordExPulls(player, st);
 			deflectKineticSwordSpecialProjectiles(player, st);
 			tickSkillJump(player, st, now);
@@ -14398,33 +15340,91 @@ public class TkGunServer implements ModInitializer {
 							broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
 						}
 						case VERITAS_DASH_ATTACK -> {
+							boolean chainRun1 = st.meleeQueued;
 							int returnStep = st.meleeCombo;
-							boolean returnToRun = finishDashMelee(player, st);
-							beginMeleeReturn(player, st, returnStep, true, returnToRun);
+							boolean returnToRun = finishDashMelee(player, st, chainRun1);
+							if (chainRun1) {
+								TkGun.LOGGER.info("[mechaniciancombat] ATK_run -> ATK_run-1 player={}",
+										player.getName().getString());
+								beginMelee(player, st, now, 7, false);
+							} else {
+								beginMeleeReturn(player, st, returnStep, true, returnToRun);
+							}
 						}
 						case VERITAS_RETURN -> {
+							boolean finishingSpLoad = st.meleeSpLoadPhase;
+							boolean wantSp = st.veritasSpQueued || st.veritasSpJumpHeld;
 							st.meleeReturning = false;
+							st.meleeSpLoadPhase = false;
 							st.meleeDashReturn = false;
 							st.meleeReturnToRun = false;
-							if (st.meleeQueued) {
+							st.veritasSpQueued = false;
+							if (finishingSpLoad && wantSp
+									&& hasVeritasSpAmmo(player, st)) {
+								st.veritasSpShotsFired = 0;
+								int spStep = (1 < TkGun.VERITAS_SP_MAX_SHOTS
+										&& st.veritasSpJumpHeld
+										&& hasVeritasSpAmmoAfterCurrentShot(player, st))
+										? TkGun.MELEE_STEP_ATK_SP2
+										: TkGun.MELEE_STEP_ATK_SP;
+								beginVeritasSpShot(player, st, now, spStep);
+							} else if (st.meleeQueued) {
 								beginMelee(player, st, now,
 										nextMeleeTap(st.meleeCombo), false);
+							} else if (finishingSpLoad) {
+								beginMeleeSpLoadToIdle(player, st);
 							} else {
 								st.meleeInputHeld = false;
 								st.meleeInputPressedAt = 0L;
+								st.veritasSpShotsFired = 0;
+								st.veritasSpRecoilActive = false;
 								broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
 							}
 						}
+						case VERITAS_HOLD_OVER -> {
+							beginMeleeReturn(player, st, 4, false, false);
+						}
 						default -> {
-							if (st.meleeCombo == 3) {
-								beginMelee(player, st, now, 4, st.meleeInputHeld);
-							} else if (st.meleeCombo == 1 && isMeleeLongPress(st, now)) {
-								TkGun.LOGGER.info("[mechaniciancombat] ATK_1 long press -> ATK_3 hold chain player={}",
+							if (TkGun.isVeritasSpReadyEndStep(st.meleeCombo)) {
+								if (st.veritasSpShotsFired < TkGun.VERITAS_SP_MAX_SHOTS
+										&& (st.veritasSpQueued || st.veritasSpJumpHeld)
+										&& hasVeritasSpAmmo(player, st)) {
+									st.veritasSpQueued = false;
+									boolean canChainMore = (st.veritasSpShotsFired + 1)
+											< TkGun.VERITAS_SP_MAX_SHOTS;
+									int nextSp = (canChainMore
+											&& st.veritasSpJumpHeld
+											&& hasVeritasSpAmmoAfterCurrentShot(player, st))
+											? TkGun.MELEE_STEP_ATK_SP2_CHAIN
+											: TkGun.MELEE_STEP_ATK_SP_CHAIN;
+									beginVeritasSpShot(player, st, now, nextSp);
+								} else {
+									beginMeleeSpToIdle(player, st);
+								}
+							} else if (TkGun.isVeritasSpIdleEndStep(st.meleeCombo)) {
+								st.meleeInputHeld = false;
+								st.meleeInputPressedAt = 0L;
+								st.veritasSpQueued = false;
+								st.veritasSpShotsFired = 0;
+								st.veritasSpRecoilActive = false;
+								broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
+							} else if (TkGun.isMeleeExReadyStep(st.meleeCombo)) {
+								beginMeleeHoldOver(player, st, now);
+							} else if ((st.meleeCombo == 1 || st.meleeCombo == 2
+									|| st.meleeCombo == 5 || st.meleeCombo == 7)
+									&& isMeleeLongPress(st, now)) {
+								TkGun.LOGGER.info("[mechaniciancombat] {} long press -> ATK_EX-ready player={}",
+										TkGun.meleeAnimation(st.meleeCombo),
 										player.getName().getString());
-								beginMelee(player, st, now, 3, false);
-							} else if (st.meleeCombo == 2 && isMeleeLongPress(st, now)) {
-								beginMelee(player, st, now, 3, false);
-							} else if (st.meleeQueued) {
+								beginMelee(player, st, now, 4, false);
+							} else if (st.meleeCombo == 3
+									&& isMeleeLongPress(st, now)) {
+								TkGun.LOGGER.info("[mechaniciancombat] ATK_3 long press -> ATK_3-EX-ready player={}",
+										player.getName().getString());
+								beginMelee(player, st, now, 6, false);
+							} else if (st.meleeQueued && (st.meleeCombo == 1
+									|| st.meleeCombo == 2 || st.meleeCombo == 3
+									|| st.meleeCombo == 5 || st.meleeCombo == 7)) {
 								beginMelee(player, st, now, nextMeleeTap(st.meleeCombo), false);
 							} else {
 								beginMeleeReturn(player, st, st.meleeCombo, false, false);
@@ -14447,13 +15447,24 @@ public class TkGunServer implements ModInitializer {
 					} else if (holding && isVeritasMainHand(player)) {
 						st.rollStartedFromFocus = false;
 						st.rollQuickFocusEligible = false;
-						if (resumedMovement && now < st.dashUntil) {
-							player.setSprinting(true);
+						if (st.veritasRollDashQueued
+								&& isVeritasGrounded(player, st, now)
+								&& !st.deployed && !player.isUsingItem()
+								&& SoulAnchorSkillService.allowsMeleeStart(player)) {
+							st.veritasRollDashQueued = false;
+							beginDashMelee(player, st, now);
+							TkGun.LOGGER.info("[mechaniciancombat] 枢德翻滚结束 -> 衔接 ATK_run 玩家={}",
+									player.getName().getString());
+						} else {
+							st.veritasRollDashQueued = false;
+							if (resumedMovement && now < st.dashUntil) {
+								player.setSprinting(true);
+							}
+							lockAimAfterDodge(st, now);
+							broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
+							TkGun.LOGGER.info("[mechaniciancombat] 枢德翻滚结束 -> 跳过 roll_to_idle 玩家={}",
+									player.getName().getString());
 						}
-						lockAimAfterDodge(st, now);
-						broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
-						TkGun.LOGGER.info("[mechaniciancombat] 枢德翻滚结束 -> 跳过 roll_to_idle 玩家={}",
-								player.getName().getString());
 					} else if (holding && resumedMovement) {
 						st.rollStartedFromFocus = false;
 						st.rollQuickFocusEligible = false;
@@ -14486,6 +15497,7 @@ public class TkGunServer implements ModInitializer {
 					lockAimAfterDodge(st, now);
 					broadcast(server, player, TkGun.State.IDLE, 0, st.heat);
 				} else if (ended == TkGun.State.SLIDE) {
+					clearVeritasSlideDash(player, st, now);
 					if (holding && player.isUsingItem()) {
 						lockAimAfterDodge(st, now);
 						startSlideReady(player);
@@ -14493,7 +15505,6 @@ public class TkGunServer implements ModInitializer {
 						boolean resumedMovement = st.kineticSwordMoveInput || wantsMove(player);
 						lockAimAfterDodge(st, now);
 						if (resumedMovement) {
-							GunStateMachine.extendSpeedBoostAfterSlide(player, st, now);
 							if (now < st.dashUntil) {
 								player.setSprinting(true);
 							}
@@ -16073,7 +17084,7 @@ public class TkGunServer implements ModInitializer {
 			// 滑完把**实测位移**打进日志：用户要 3~4 格，这条数字就是验收标准，别靠看
 			st.slideMeasuring = false;
 			finishBackpackSpecialThrust(player, now);
-			GunStateMachine.extendSpeedBoostAfterSlide(player, st, now);
+			clearVeritasSlideDash(player, st, now);
 			// 滑铲结束后再锁 1 秒；从起铲时刻算会让最后一段滑行吃掉冷却。
 			st.dodgeBlockUntil = Math.max(st.dodgeBlockUntil, now + 20);
 			double dx = player.getX() - st.slideFromX;
@@ -16095,6 +17106,26 @@ public class TkGunServer implements ModInitializer {
 			} else if (st.state == TkGun.State.SLIDE && st.stateUntil > now) {
 				st.stateUntil = now;
 			}
+		}
+	}
+
+	private static void clearVeritasSlideDash(ServerPlayerEntity player,
+			PState st, long now) {
+		if (!isVeritasMainHand(player)) {
+			return;
+		}
+		boolean hadDash = st.dashUntil > now || st.speedBoostUntil > now
+				|| st.dashSyncActive;
+		st.dashUntil = 0L;
+		st.speedBoostUntil = 0L;
+		st.lastDodgeKind = 0;
+		st.veritasRollDashActive = false;
+		st.veritasRollDashStillTicks = 0;
+		if (hadDash) {
+			GunStateMachine.tickDash(player, st, now);
+			rebroadcast(player);
+			TkGun.LOGGER.info("[mechaniciancombat] 枢德滑铲结束 -> 终止加速奖励 玩家={}",
+					player.getName().getString());
 		}
 	}
 
@@ -16132,6 +17163,8 @@ public class TkGunServer implements ModInitializer {
 		st.slideFromZ = player.getZ();
 		st.slideMeasuring = true;
 		st.slideBoostApplied = false;
+		st.veritasRollDashActive = false;
+		st.veritasRollDashStillTicks = 0;
 		st.slideDistanceMultiplier = 1.0D;
 		int thrusterDuration = TkGun.SLIDE_TICKS
 				* TkGun.SLIDE_THRUSTER_DURATION_MULTIPLIER;
@@ -16301,6 +17334,8 @@ public class TkGunServer implements ModInitializer {
 		st.slideCooldownUntil = now + TkGun.SLIDE_COOLDOWN;
 		st.slideMeasuring = true;
 		st.slideBoostApplied = false;
+		st.veritasRollDashActive = false;
+		st.veritasRollDashStillTicks = 0;
 		setState(player.getServer(), player, TkGun.State.SLIDE, st.slideDurationTicks);
 		consumeSlideFocus(player, st, now);
 		playSound(player, TkGun.SND_VENT, 0.5F, 1.6F);   // 铲地摩擦（和原滑铲同一套音）
@@ -16575,7 +17610,92 @@ public class TkGunServer implements ModInitializer {
 			}
 			st.rollStartedFromFocus = st.rollQuickFocusEligible;
 			setState(server, player, TkGun.State.ROLL, stateTicks);
+			if (enteringRoll && isVeritasMainHand(player)) {
+				st.veritasRollDashActive = st.dashUntil > now;
+				st.veritasRollDashStillTicks = 0;
+				st.meleeDashStunHits.clear();
+				st.meleeDashStunFromX = player.getX();
+				st.meleeDashStunFromZ = player.getZ();
+				st.meleeDashAimYaw = player.getYaw();
+				st.meleePlayedSoundCues.clear();
+				playMeleeAnimationSounds(player, st, "roll", 0.0D);
+			}
 			st.rollRequestBackward = false;
+		}
+	}
+
+	private static boolean isVeritasGrounded(ServerPlayerEntity player, PState st, long now) {
+		return player.isOnGround()
+				|| (st.veritasLastGroundedAt > 0L
+						&& now - st.veritasLastGroundedAt <= TkGun.VERITAS_LOOP_COYOTE_TICKS);
+	}
+
+	private static void executeVeritasDashCancelRoll(ServerPlayerEntity player, PState st,
+			long now, double dirX, double dirZ, boolean backward) {
+		st.veritasDashDodgeQueued = false;
+		st.veritasRollDashQueued = false;
+		st.veritasStandingPressAt = 0L;
+		st.meleeDashAttack = false;
+		st.meleeDashMoving = false;
+		st.meleeReturning = false;
+		st.meleeSpLoadPhase = false;
+		st.veritasSpQueued = false;
+		st.meleeDashReturn = false;
+		st.meleeReturnToRun = false;
+		st.meleeDashResumeSprint = false;
+		st.meleeHoldOver = false;
+		st.meleeAtk3Lunge = false;
+		st.meleeCombo = 0;
+		st.lastMeleeAt = 0L;
+		st.meleeQueued = false;
+		st.meleeInputHeld = false;
+		st.meleeInputPressedAt = 0L;
+		st.meleeDashStunHits.clear();
+		// Unrestricted Veritas ATK_run <-> roll test loop: clear chain locks & cooldowns.
+		st.lastDodgeKind = 0;
+		st.lastDodgeAt = 0L;
+		st.dodgeLockUntil = 0L;
+		st.dodgeBlockUntil = 0L;
+		st.fallbackRollReadyAt = 0L;
+		st.state = TkGun.State.IDLE;
+		st.stateUntil = 0;
+		st.rollRequestX = dirX;
+		st.rollRequestZ = dirZ;
+		st.rollRequestBackward = backward;
+		GunStateMachine.onDodgeStarted(player, st, now, true);
+		st.rollInputAccepted = true;
+		st.rollStartedFromFocus = false;
+		st.rollQuickFocusEligible = false;
+		st.deployed = false;
+		st.focusShots = 0;
+		st.focusRamp = 0;
+		clearPendingShots(player, st, "Veritas ATK_run 循环翻滚");
+		startFallbackRoll(player, st, now);
+		TkGun.LOGGER.info("[mechaniciancombat] Veritas ATK_run -> 循环翻滚 玩家={}",
+				player.getName().getString());
+	}
+
+	private static void tickVeritasRoll(ServerPlayerEntity player, PState st, long now) {
+		if (st.state != TkGun.State.ROLL || !isVeritasMainHand(player)) {
+			return;
+		}
+		long elapsed = Math.max(0L, now - st.stateStarted);
+		playMeleeAnimationSounds(player, st, "roll", elapsed / 20.0D);
+		if (elapsed < TkGun.VERITAS_ROLL_HIT_START_TICK) {
+			st.meleeDashStunFromX = player.getX();
+			st.meleeDashStunFromZ = player.getZ();
+			st.meleeDashAimYaw = player.getYaw();
+			return;
+		}
+		if (elapsed <= TkGun.VERITAS_ROLL_HIT_END_TICK) {
+			double dx = player.getX() - st.meleeDashStunFromX;
+			double dz = player.getZ() - st.meleeDashStunFromZ;
+			if (Math.hypot(dx, dz) > 0.02D) {
+				st.meleeDashAimYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+			} else {
+				st.meleeDashAimYaw = player.getYaw();
+			}
+			performDashMeleeStunHit(player, st);
 		}
 	}
 
@@ -16593,11 +17713,23 @@ public class TkGunServer implements ModInitializer {
 		if (SoulAnchorSkillService.isActive(player)) {
 			return;
 		}
-		boolean dashMeleeRecovery = st.state == TkGun.State.MELEE
-				&& st.meleeReturning && st.meleeDashReturn;
-		if (GunStateMachine.blocksDodge(st.state, dashMeleeRecovery,
+		boolean veritasMeleeRecovery = isVeritasMainHand(player)
+				&& st.state == TkGun.State.MELEE
+				&& (st.meleeReturning
+						|| TkGun.isVeritasSpStep(st.meleeCombo));
+		if (GunStateMachine.blocksDodge(st.state, veritasMeleeRecovery,
 				now - st.stateStarted)) {
 			return;
+		}
+		if (veritasMeleeRecovery) {
+			st.meleeReturning = false;
+			st.meleeSpLoadPhase = false;
+			st.veritasSpQueued = false;
+			st.meleeDashReturn = false;
+			st.meleeReturnToRun = false;
+			st.meleeQueued = false;
+			st.meleeCombo = 0;
+			st.lastMeleeAt = 0L;
 		}
 		if (st.state.isMortar()) {
 			refundPendingMortarAmmo(player, st);
@@ -16709,9 +17841,13 @@ public class TkGunServer implements ModInitializer {
 		Vec3d glowPos = muzzle.add(dir.multiply(0.06D));
 		world.spawnParticles(TkGunParticles.MUZZLE_GLOW,
 				glowPos.x, glowPos.y, glowPos.z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
-		// 熔铁矢：从枪口定位器发射满蓄力三叉戟，走真实弹丸/附魔/回收。
+		// 熔铁矢：从枪口定位器发射满蓄力三叉戟，出膛后播放一周期旧 skill_spark 粒子。
 		if (profile.is(ProjectileShotProfile.Kind.MOLTEN_TRIDENT)) {
 			spawnMoltenTrident(world, player, muzzle, dir, ammoStack);
+			Vec3d sparkPos = muzzle.add(dir.multiply(0.45D));
+			world.spawnParticles(TkGunParticles.SKILL_SPARK,
+					sparkPos.x, sparkPos.y, sparkPos.z,
+					1, 0.0D, 0.0D, 0.0D, 0.0D);
 			return muzzle;
 		}
 		if (profile.is(ProjectileShotProfile.Kind.GRAPESHOT)) {

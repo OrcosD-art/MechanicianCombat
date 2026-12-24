@@ -64,14 +64,26 @@ public final class AmmoStorageScreenHandler extends ScreenHandler {
 
 	@Override
 	public ItemStack quickMove(PlayerEntity player, int slotIndex) {
+		if (slotIndex < 0 || slotIndex >= slots.size()) {
+			return ItemStack.EMPTY;
+		}
 		Slot slot = slots.get(slotIndex);
 		if (slotIndex < SIZE && !slot.hasStack()) {
 			return depositAmmo(player, slot);
 		}
+		if (!slot.hasStack()) {
+			return ItemStack.EMPTY;
+		}
 		ItemStack original = slot.getStack();
+		int beforeCount = original.getCount();
 		ItemStack copy = original.copy();
 		if (slotIndex < SIZE) {
-			player.getInventory().insertStack(original);
+			// Transfer strictly into the 36 player inventory slots in this menu;
+			// never use PlayerInventory#insertStack which drops overflow in creative
+			// or ignores failure and loops AbstractContainerMenu#quickMoveStack.
+			if (!insertItem(original, SIZE, SIZE + 36, true)) {
+				return ItemStack.EMPTY;
+			}
 		} else if (AmmoItems.isAmmo(original)
 				&& insertItem(original, 0, SIZE, true)) {
 			// 弹药优先进入环形仓库。
@@ -84,6 +96,9 @@ public final class AmmoStorageScreenHandler extends ScreenHandler {
 			} else if (!insertItem(original, SIZE, SIZE + 9, true)) {
 				return ItemStack.EMPTY;
 			}
+		}
+		if (original.getCount() >= beforeCount) {
+			return ItemStack.EMPTY;
 		}
 		if (original.isEmpty()) {
 			slot.setStack(ItemStack.EMPTY);

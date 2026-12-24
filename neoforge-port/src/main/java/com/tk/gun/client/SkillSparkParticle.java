@@ -16,11 +16,10 @@ import net.minecraft.util.math.Vec3d;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Generic skill spark fallback, five frames at the authored 18 FPS. */
+/** Single-cycle 5-frame skill spark flipbook (used for gun-fired Molten Iron Bolt muzzle exit). */
 public final class SkillSparkParticle extends SpriteBillboardParticle {
 	private static final int FRAME_COUNT = 5;
-	private static final int FRAMES_PER_SECOND = 18;
-	private static final int LIFETIME = 10;
+	private static final int LIFETIME = FRAME_COUNT;
 	private static volatile SpriteProvider activeProvider;
 	private static final Map<Integer, SkillSparkParticle> ACTIVE =
 			new ConcurrentHashMap<>();
@@ -35,7 +34,7 @@ public final class SkillSparkParticle extends SpriteBillboardParticle {
 		super(world, x, y, z);
 		this.provider = provider;
 		this.maxAge = LIFETIME;
-		this.scale = 3.0F;
+		this.scale = 1.5F;
 		this.velocityX = 0.0D;
 		this.velocityY = 0.0D;
 		this.velocityZ = 0.0D;
@@ -45,11 +44,8 @@ public final class SkillSparkParticle extends SpriteBillboardParticle {
 	}
 
 	private void updateSprite() {
-		// The source flipbook is authored at 18 FPS. Use the real age so the
-		// last frame is selected; getSprite(frame, FRAME_COUNT) would cap at
-		// frameCount - 2.
-		int frame = Math.min(FRAME_COUNT - 1,
-				this.age * FRAMES_PER_SECOND / 20);
+		// Play exactly one 5-frame cycle (0..4) across the 5-tick lifetime.
+		int frame = Math.min(FRAME_COUNT - 1, Math.max(0, this.age));
 		this.setSprite(this.provider.getSprite(frame, FRAME_COUNT - 1));
 	}
 

@@ -223,9 +223,10 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 			if (!replaced.isEmpty()) {
 				cursor.decrement(1);
 				if (cursor.isEmpty()) {
-					setCursorStack(ItemStack.EMPTY);
+					setCursorStack(replaced.copyWithCount(1));
+				} else {
+					returnStack(serverPlayer, replaced);
 				}
-				returnStack(serverPlayer, replaced);
 			}
 			syncEquipmentToClient(serverPlayer);
 			sendContentUpdates();
@@ -1270,7 +1271,11 @@ public final class EquipmentModificationScreenHandler extends ScreenHandler {
 			return;
 		}
 		ItemStack copy = stack.copyWithCount(1);
-		if (!player.getInventory().insertStack(copy)) {
+		int emptySlot = player.getInventory().getEmptySlot();
+		if (emptySlot >= 0) {
+			player.getInventory().setStack(emptySlot, copy);
+			player.getInventory().markDirty();
+		} else {
 			player.dropItem(copy, false);
 		}
 	}

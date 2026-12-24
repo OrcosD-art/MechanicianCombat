@@ -89,6 +89,10 @@ public final class ArmorAbilities {
 	private static boolean tickBootThrusterSafety(ServerPlayerEntity player) {
 		long now = player.getWorld().getTime();
 		java.util.UUID id = player.getUuid();
+		Long immuneUntil = BOOT_FALL_IMMUNE_UNTIL.get(id);
+		if (immuneUntil != null && now > immuneUntil) {
+			BOOT_FALL_IMMUNE_UNTIL.remove(id);
+		}
 		Long activeUntil = BOOT_RETRO_UNTIL.get(id);
 		boolean installed = hasBootThruster(player);
 		if (activeUntil != null) {
@@ -458,6 +462,12 @@ public final class ArmorAbilities {
 		}
 		BOOT_RETRO_UNTIL.remove(player.getUuid());
 		BOOT_FALL_IMMUNE_UNTIL.remove(player.getUuid());
+	}
+
+	/** Clears all transient server-side boot state on server stop. */
+	public static void clearAllServerState() {
+		BOOT_RETRO_UNTIL.clear();
+		BOOT_FALL_IMMUNE_UNTIL.clear();
 	}
 
 	/**

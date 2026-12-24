@@ -201,7 +201,7 @@ public final class GunClientState {
 			SkillSparkParticle.clearForEntity(payload.playerId());
 			KineticSwordSparkClientState.clearForEntity(payload.playerId());
 		}
-		if (newState == TkGun.State.MELEE) {
+		if (newState == TkGun.State.MELEE || newState == TkGun.State.ROLL) {
 			e.meleeGraceUntil = 0;
 		} else if (previousState == TkGun.State.MELEE) {
 			e.meleeGraceUntil = Math.max(e.meleeGraceUntil, ticks + 2);
@@ -230,6 +230,11 @@ public final class GunClientState {
 		e.skillJumpHovering = payload.skillJumpHovering();
 		e.fallAttackTailPose = payload.fallAttackTailPose();
 		e.dashMeleeActive = payload.dashMelee();
+		if (e.dashMeleeActive) {
+			e.localDodgeLockUntil = 0;
+			e.nativeRollReadyAt = 0;
+			e.nextDodgeSlide = false;
+		}
 		e.meleeReturning = payload.meleeReturning();
 		e.dashMeleeReturn = payload.dashMeleeReturn();
 		e.dashMeleeReturnRun = payload.dashMeleeReturnRun();
@@ -237,7 +242,10 @@ public final class GunClientState {
 		if (newState != TkGun.State.MELEE || payload.meleeReturning()) {
 			e.meleeAwaitUntil = 0;
 		}
-		e.shotIndex = Math.max(1, Math.min(e.maxShotIndex, payload.shotIndex()));
+		int shotUpperBound = newState == TkGun.State.MELEE
+				? Math.max(e.maxShotIndex, TkGun.MELEE_STEP_MAX)
+				: e.maxShotIndex;
+		e.shotIndex = Math.max(1, Math.min(shotUpperBound, payload.shotIndex()));
 		e.mag = Math.max(0,
 				Math.min(payload.focus() ? e.focusMagazineCapacity : e.hipMagazineCapacity, payload.mag()));
 		e.reloading = payload.reloading();
@@ -457,6 +465,13 @@ public final class GunClientState {
 	}
 
 	/** Whether an Alt press may start a real roll or the roll-to-slide follow-up. */
+	private static boolean veritasDashLoopDodgeAllowed(Entry e) {
+		return e != null && e.state == TkGun.State.MELEE
+				&& (dashMeleeRecovery(e)
+						|| (e.dashMeleeActive
+								&& e.elapsed >= TkGun.VERITAS_DASH_DODGE_CANCEL_TICK));
+	}
+
 	public static boolean canTriggerDodge(int entityId) {
 		Entry e = ENTRIES.get(entityId);
 		if (e == null) {
@@ -464,6 +479,9 @@ public final class GunClientState {
 		}
 		if (SoulAnchorSkillClientState.chainSlideLocksDodge(entityId)) {
 			return false;
+		}
+		if (veritasDashLoopDodgeAllowed(e)) {
+			return true;
 		}
 		if (GunStateMachine.blocksDodge(e.state, dashMeleeRecovery(e), e.elapsed)) {
 			return false;
@@ -484,22 +502,26 @@ public final class GunClientState {
 	/** 本地按下翻滚键时先锁一帧 ROLL；服务端状态包到达后会覆盖这份预测。 */
 	public static void beginLocalRoll(int entityId) {
 		Entry e = ENTRIES.computeIfAbsent(entityId, k -> new Entry());
+		boolean veritasDashCancel = veritasDashLoopDodgeAllowed(e);
 		// 专注状态/技能/动作期间等待服务端权威包，避免被拒绝时播放假翻滚。
-		if (GunStateMachine.blocksDodge(e.state, dashMeleeRecovery(e), e.elapsed)) {
+		if (!veritasDashCancel
+				&& GunStateMachine.blocksDodge(e.state, dashMeleeRecovery(e), e.elapsed)) {
 			return;
 		}
 		// Alt enters slide only while the roll movement bonus is still active.
-		boolean slideWindowOpen = e.nextDodgeSlide && !e.focus && ticks < e.dashUntil;
-		boolean dashRecovery = dashMeleeRecovery(e);
+		boolean slideWindowOpen = !veritasDashCancel
+				&& e.nextDodgeSlide && !e.focus && ticks < e.dashUntil;
+		boolean dashRecovery = dashMeleeRecovery(e) || veritasDashCancel;
 		if (slideWindowOpen) {
 			// Suppress camera-relative movement on the input frame before the
 			// authoritative SLIDE state packet arrives.
 			e.localSlidePendingUntil = ticks + 3;
 		}
-		if (slideWindowOpen || ticks < e.localDodgeLockUntil
+		if (slideWindowOpen || (!veritasDashCancel && ticks < e.localDodgeLockUntil)
 				|| (!dashRecovery && ticks < e.nativeRollReadyAt)) {
 			return;
 		}
+		e.meleeGraceUntil = 0;
 		e.nextDodgeSlide = false;
 		e.localFocusPendingUntil = 0;
 		e.dashing = false;
@@ -726,7 +748,7 @@ public final class GunClientState {
 					return TkGun.meleeReturnAnimation(e.shotIndex);
 				}
 				if (e.meleeHoldOver) {
-					return "ATK_hold_over";
+					return "ATK_EX-Strike";
 				}
 				return TkGun.meleeAnimation(e.shotIndex);
 			default:
@@ -911,6 +933,9 @@ public final class GunClientState {
 		return e != null && e.state == TkGun.State.IDLE && ticks < e.meleeGraceUntil
 				&& e.lastMeleeAnimation != null && !e.lastMeleeAnimation.isBlank()
 				&& !e.lastMeleeAnimation.endsWith("_to_idle")
+				&& !e.lastMeleeAnimation.endsWith("_to_idle_upper")
+				&& !"ATK_SP".equals(e.lastMeleeAnimation)
+				&& !"ATK_SP_chain".equals(e.lastMeleeAnimation)
 				&& !e.lastMeleeAnimation.endsWith("_to_run");
 	}
 
@@ -955,6 +980,7 @@ public final class GunClientState {
 			return false;
 		}
 		return e.focus || TkGun.State.isAiming(e.state)
+				|| (e.active() && e.state == TkGun.State.OVER)
 				|| ticks < e.localFocusPendingUntil;
 	}
 

@@ -136,11 +136,27 @@ public final class PlayerStateLifecycle {
 		st.meleeQueued = false;
 		st.meleeInputHeld = false;
 		st.meleeInputPressedAt = 0L;
+		st.veritasStandingPressAt = 0L;
+		st.veritasRollDashQueued = false;
+		st.veritasRollDashActive = false;
+		st.veritasRollDashStillTicks = 0;
+		st.veritasDashDodgeQueued = false;
 		st.meleeAtk3MainEnded = false;
+		st.meleeAtk3Lunge = false;
 		st.meleeAtk4Empowered = false;
 		st.meleeHoldOver = false;
 		st.meleeHoldOverHits = 0;
 		st.meleeReturning = false;
+		st.meleeSpLoadPhase = false;
+		st.veritasSpJumpHeld = false;
+		st.veritasSpQueued = false;
+		st.veritasSpShotsFired = 0;
+		st.veritasSpRecoilActive = false;
+		st.veritasSpRecoilStartedAt = 0L;
+		st.veritasSpRecoilFromX = 0.0D;
+		st.veritasSpRecoilFromZ = 0.0D;
+		st.veritasSpRecoilDirX = 0.0D;
+		st.veritasSpRecoilDirZ = 0.0D;
 		st.meleeDashAttack = false;
 		st.meleeDashMoving = false;
 		st.meleeDashReturn = false;
@@ -258,5 +274,7 @@ public final class PlayerStateLifecycle {
 		st.speedBoostUntil = 0L;
 		st.slideBoostApplied = false;
 		st.dashSyncActive = false;
+		st.veritasRollDashActive = false;
+		st.veritasRollDashStillTicks = 0;
 	}
 }

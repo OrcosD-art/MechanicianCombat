@@ -224,6 +224,31 @@ public final class ThunderHammerParticleEvents {
 		return age >= 0L && age <= STAGE34_HITSTOP_WINDOW_TICKS;
 	}
 
+	/**
+	 * Emits the Veritas ATK_EX-Strike final ground slam FX anchored directly at
+	 * the player's ground landing spot (same thunder_big + round_attack + smash
+	 * dust pillar combo as Thunder Hammer).
+	 */
+	public static void emitVeritasExGroundImpact(PlayerEntity player,
+			Vec3d rawPosition) {
+		if (player == null || !(player.getWorld() instanceof ClientWorld world)) {
+			return;
+		}
+		long now = world.getTime();
+		if (!claimGroundDust(player, now)) {
+			return;
+		}
+		Vec3d landingPos = player.getPos();
+		Vec3d impactPos = snapToGround(player, landingPos);
+		world.addParticle(
+				TkGunParticles.THUNDER_BIG,
+				impactPos.x, impactPos.y, impactPos.z,
+				0.0D, 0.0D, 0.0D);
+		RoundAttackClientState.spawnFixed(player, impactPos, "ATK_EX-Strike");
+		ParticleUtil.spawnSmashAttackParticles(world,
+				groundBlockPos(world, impactPos), 750);
+	}
+
 	private static void emitStage34GroundImpact(PlayerEntity player, long now,
 			Vec3d impactPos) {
 		STAGE34_IMPACT_REACHED.put(player.getId(), now);

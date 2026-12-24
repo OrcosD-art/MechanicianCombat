@@ -107,8 +107,8 @@ public final class MeleeImpactService {
 
 	public static int ticksForStep(int step) {
 		return switch (step) {
-			case 1 -> ATK_1_TICKS;
-			case 2 -> ATK_2_TICKS;
+			case 1, 7 -> ATK_1_TICKS;
+			case 2, 5 -> ATK_2_TICKS;
 			case 3 -> ATK_3_TICKS;
 			default -> ATK_4_TICKS;
 		};

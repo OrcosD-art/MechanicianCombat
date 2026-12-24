@@ -468,6 +468,7 @@ public final class ArmorDressingStationService {
 		// Installed modules are part of the undersuit loadout. Removing the
 		// physical suit must not silently dismantle them; only an explicit
 		// equipment-tree node click may uninstall and return a module.
+		int droppedCount = 0;
 		for (EquipmentSlot slot : new EquipmentSlot[] {
 				EquipmentSlot.CHEST, EquipmentSlot.LEGS,
 				EquipmentSlot.FEET}) {
@@ -487,7 +488,9 @@ public final class ArmorDressingStationService {
 			} finally {
 				ArmorEquipmentTransaction.end(player);
 			}
-			returnStack(player, removed);
+			if (!returnStack(player, removed)) {
+				droppedCount++;
+			}
 		}
 		ArmorEquipmentTransaction.begin(player);
 		ItemStack undersuit = player.getEquippedStack(EquipmentSlot.HEAD);
@@ -499,7 +502,9 @@ public final class ArmorDressingStationService {
 			} finally {
 				ArmorEquipmentTransaction.end(player);
 			}
-			returnStack(player, removed);
+			if (!returnStack(player, removed)) {
+				droppedCount++;
+			}
 		} else {
 			ArmorEquipmentTransaction.end(player);
 		}
@@ -508,6 +513,10 @@ public final class ArmorDressingStationService {
 		dismount(player);
 		BackpackPlatform.markStateDirty(player);
 		com.tk.gun.ArmorAbilities.sendSnapshot(player);
+		if (droppedCount > 0) {
+			player.sendMessage(net.minecraft.text.Text.literal(
+					"背包空间不足，已将 " + droppedCount + " 件装备掉落至地面"), true);
+		}
 		return true;
 	}
 
@@ -914,10 +923,23 @@ public final class ArmorDressingStationService {
 		return result;
 	}
 
-	private static void returnStack(ServerPlayerEntity player, ItemStack stack) {
-		if (!stack.isEmpty() && !player.getInventory().insertStack(stack)) {
-			player.dropItem(stack, false);
+	/**
+	 * Safely returns an item to an empty main-inventory slot (0..35) in both
+	 * survival and creative modes, dropping it at the player's feet if full.
+	 * Avoids PlayerInventory#insertStack, which silently zeroes overflow in creative.
+	 */
+	private static boolean returnStack(ServerPlayerEntity player, ItemStack stack) {
+		if (stack.isEmpty()) {
+			return true;
 		}
+		int emptySlot = player.getInventory().getEmptySlot();
+		if (emptySlot >= 0) {
+			player.getInventory().setStack(emptySlot, stack.copy());
+			player.getInventory().markDirty();
+			return true;
+		}
+		player.dropItem(stack.copy(), false);
+		return false;
 	}
 
 	private static int findSlot(ServerPlayerEntity player,

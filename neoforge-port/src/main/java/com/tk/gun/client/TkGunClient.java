@@ -50,6 +50,7 @@ public class TkGunClient implements ClientModInitializer {
 					GLFW.GLFW_MOUSE_BUTTON_MIDDLE, "category.mechaniciancombat"));
 	private static boolean attackWasDown = false;
 	private static boolean meleeAttackDown = false;
+	private static int lastVeritasGroundedTick = -100;
 	private static boolean backpackActionDown = false;
 	private static boolean missileBoxHeld = false;
 	private static int heraldKeyHoldTicks = 0;
@@ -69,6 +70,8 @@ public class TkGunClient implements ClientModInitializer {
 	/** Z（或改键后的那个键）上一 tick 是否按着 —— 自己做边沿检测，不依赖原版 KeyBinding。 */
 	private static boolean focusKeyDown = false;
 	private static boolean jumpKeyDown = false;
+	/** Last Space-held state synced to the server while holding Veritas et Justitia. */
+	private static boolean veritasJumpSentHeld = false;
 	private static int lastBasicCombatGroundedTick = -100;
 	private static int lastSilentStormGroundedTick = -100;
 	/** RTT grace window after sending Silent Storm GunJumpPayload so airborne Space triggers fall attack cleanly. */
@@ -863,6 +866,15 @@ public class TkGunClient implements ClientModInitializer {
 				|| GunClientState.focusish(client.player.getId())) {
 			return false;
 		}
+		boolean veritas = TkGun.definition(activeWeapon).id()
+				.equals(TkGun.id("veritas_et_justitia"));
+		if (veritas) {
+			boolean groundedOrCoyote = client.player.isOnGround()
+					|| ticks - lastVeritasGroundedTick <= TkGun.VERITAS_LOOP_COYOTE_TICKS;
+			if (!groundedOrCoyote || client.options.useKey.isPressed()) {
+				return false;
+			}
+		}
 		GunClientState.Entry state = GunClientState.get(client.player.getId());
 		SoulAnchorSkillClientState.Entry anchor =
 				SoulAnchorSkillClientState.get(client.player.getId());
@@ -1327,6 +1339,7 @@ public class TkGunClient implements ClientModInitializer {
 		heldGunLastTick = false;
 		heldWeaponDefinitionId = null;
 		jumpKeyDown = false;
+		veritasJumpSentHeld = false;
 		kineticSwordMoveInput = false;
 		kineticSwordBackwardInput = false;
 		kineticSwordSpecialPacketShotSeq = -1;
@@ -1349,6 +1362,7 @@ public class TkGunClient implements ClientModInitializer {
 		attackHeldTicks = 0;
 		attackWasDown = false;
 		meleeAttackDown = false;
+		lastVeritasGroundedTick = -100;
 		focusKeyDown = false;
 		reloadKeyDown = false;
 		reloadKeyHoldTicks = 0;
@@ -1455,6 +1469,11 @@ public class TkGunClient implements ClientModInitializer {
 		}
 		HudLayoutEditor.pollToggle(client);
 		if (client.currentScreen instanceof HudLayoutEditor) {
+			if (meleeAttackDown) {
+				ClientPlayNetworking.send(
+						new com.tk.gun.net.GunMeleePayload(false, false));
+				meleeAttackDown = false;
+			}
 			return;
 		}
 		ArmorDressingClientState.tick(client);
@@ -1464,7 +1483,11 @@ public class TkGunClient implements ClientModInitializer {
 			// actions even though FocusInputLockMixin cancelled vanilla input.
 			attackHeldTicks = 0;
 			attackWasDown = false;
-			meleeAttackDown = false;
+			if (meleeAttackDown) {
+				ClientPlayNetworking.send(
+						new com.tk.gun.net.GunMeleePayload(false, false));
+				meleeAttackDown = false;
+			}
 			backpackActionDown = false;
 			missileBoxHeld = false;
 			heraldKeyHoldTicks = 0;
@@ -1476,6 +1499,7 @@ public class TkGunClient implements ClientModInitializer {
 			reloadKeyHoldTicks = 0;
 			AmmoWheelClientState.cancelClose(client);
 			jumpKeyDown = false;
+			veritasJumpSentHeld = false;
 			silentStormJumpPendingUntil = -1;
 			focusKeyDown = false;
 			helmetToggleKeyDown = false;
@@ -1528,6 +1552,9 @@ public class TkGunClient implements ClientModInitializer {
 		heldWeaponDefinitionId = heldWeaponId;
 		boolean jumpDown = client.currentScreen == null
 				&& client.options.jumpKey.isPressed();
+		boolean veritas = holdingGunNow
+				&& TkGun.definition(client.player).id()
+						.equals(TkGun.id("veritas_et_justitia"));
 		boolean silentStorm = holdingGunNow
 				&& TkGun.definition(client.player).id()
 						.equals(TkGun.id("abyssal_ancient_cannon"));
@@ -1538,6 +1565,9 @@ public class TkGunClient implements ClientModInitializer {
 						.equals(TkGun.id("kinetic_sword"));
 		boolean basicCombatWeapon = holdingGunNow
 				&& TkGun.isBasicCombatWeapon(client.player);
+		if (veritas && client.player.isOnGround()) {
+			lastVeritasGroundedTick = ticks;
+		}
 		GunClientState.Entry jumpCurState = GunClientState.get(client.player.getId());
 		if (basicCombatWeapon && client.player.isOnGround()
 				&& (jumpCurState == null
@@ -1548,6 +1578,17 @@ public class TkGunClient implements ClientModInitializer {
 				&& (jumpCurState == null
 						|| jumpCurState.state != TkGun.State.SKILL_JUMP)) {
 			lastSilentStormGroundedTick = ticks;
+		}
+		if (veritas) {
+			if (jumpDown && !veritasJumpSentHeld) {
+				ClientPlayNetworking.send(new GunJumpPayload(true));
+				veritasJumpSentHeld = true;
+			} else if (!jumpDown && veritasJumpSentHeld) {
+				ClientPlayNetworking.send(new GunJumpPayload(false));
+				veritasJumpSentHeld = false;
+			}
+		} else {
+			veritasJumpSentHeld = false;
 		}
 		if (jumpDown && !jumpKeyDown
 				&& (silentStorm || fortress
@@ -1632,7 +1673,7 @@ public class TkGunClient implements ClientModInitializer {
 		} else if (!jumpDown && jumpKeyDown && basicCombatWeapon) {
 			ClientPlayNetworking.send(
 					new GunJumpPayload(false));
-			if (jumpCurState != null
+			if (basicCombatWeapon && jumpCurState != null
 					&& jumpCurState.state == TkGun.State.SKILL_JUMP
 					&& !GunClientState.isMeleeJumpThrusterActive(
 							client.player.getId())) {
@@ -1665,7 +1706,10 @@ public class TkGunClient implements ClientModInitializer {
 				&& (jumpCurState.state == TkGun.State.SLIDE
 						|| jumpCurState.state == TkGun.State.SLIDE_TO_IDLE
 						|| jumpCurState.state == TkGun.State.SLIDE_TO_RUN);
-		boolean kineticMoveInput = (basicCombatWeapon || slideRecoveryMoveTrack)
+		boolean veritasDashMoveTrack = veritas
+				&& GunClientState.dashing(client.player.getId());
+		boolean kineticMoveInput = (basicCombatWeapon
+				|| slideRecoveryMoveTrack || veritasDashMoveTrack)
 				&& hasMovementInput(client.player.getId());
 		// A decoupled sprint deliberately converts all camera-relative WASD
 		// input into body-forward steering. Report raw S as a boost-cancelling
@@ -2024,6 +2068,13 @@ public class TkGunClient implements ClientModInitializer {
 					client.player.setSprinting(false);
 					TkGun.LOGGER.info(
 							"[mechaniciancombat] 疾跑/闪避键按下 -> 切换关闭近战加速");
+				} else if (veritas && rollState != null
+						&& rollState.state == TkGun.State.MELEE
+						&& rollState.dashMeleeActive
+						&& rollState.elapsed < TkGun.VERITAS_DASH_DODGE_CANCEL_TICK) {
+					// Pre-input queued during ATK_run sweep; wait for server tick 9 cancel.
+					TkGun.LOGGER.info("[mechaniciancombat] Veritas ATK_run 扫掠中预输入翻滚 -> 等待第 {} tick 打断",
+							TkGun.VERITAS_DASH_DODGE_CANCEL_TICK);
 				} else {
 					SprintDirectionCorrection.alignForRoll(
 							client, rollPayload.directionX(),
@@ -2046,7 +2097,11 @@ public class TkGunClient implements ClientModInitializer {
 		//    因为之前是为了测试你到底能不能定位到 locator"）。枪口点/枪管方向照旧每帧从
 		//    `locator` 骨骼上量（TkGunClient.captureMuzzle），只是不再在那儿放白色亮点、也不再刷日志。
 		boolean down = client.options.attackKey.isPressed();
-		if (!down && attackWasDown && meleeAttackDown) {
+		if (meleeAttackDown && (!down
+				|| client.currentScreen != null
+				|| !TkGun.holdingGun(client.player)
+				|| (veritas && (client.player.isUsingItem()
+						|| GunClientState.focusish(client.player.getId()))))) {
 			ClientPlayNetworking.send(new com.tk.gun.net.GunMeleePayload(false, false));
 			meleeAttackDown = false;
 		}
@@ -2059,9 +2114,16 @@ public class TkGunClient implements ClientModInitializer {
 			boolean noScreen = client.currentScreen == null;
 			if (holding && noScreen) {
 				if (canUseStandingMelee(client)) {
-					boolean movingForward = client.options.forwardKey.isPressed()
+					GunClientState.Entry curMeleeState =
+							GunClientState.get(client.player.getId());
+					boolean inVeritasRoll = veritas && curMeleeState != null
+							&& curMeleeState.state == TkGun.State.ROLL;
+					boolean movingForward = (client.options.forwardKey.isPressed()
 							&& (TkGunClient.isMoving(client.player.getId())
-							|| Math.abs(client.player.forwardSpeed) > 0.01F);
+							|| Math.abs(client.player.forwardSpeed) > 0.01F))
+							|| (veritas && (inVeritasRoll
+									|| GunClientState.dashing(client.player.getId()))
+									&& TkGunClient.hasMovementInput(client.player.getId()));
 					ClientPlayNetworking.send(new com.tk.gun.net.GunMeleePayload(
 							true, movingForward));
 					meleeAttackDown = true;

@@ -13,6 +13,7 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LightningEntity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.data.DataTracker;
 import net.minecraft.entity.data.TrackedData;
 import net.minecraft.entity.data.TrackedDataHandlerRegistry;
@@ -52,6 +53,8 @@ public class MoltenTridentEntity extends TridentEntity {
 	private UUID turretOwnerUuid;
 	private long turretExpireAt;
 	private boolean mortarSubProjectile;
+	private boolean clearInvuln;
+	private float damageMultiplier = 1.0F;
 
 	public MoltenTridentEntity(EntityType<? extends MoltenTridentEntity> type, World world) {
 		super(type, world);
@@ -78,6 +81,14 @@ public class MoltenTridentEntity extends TridentEntity {
 
 	public void setMortarSubProjectile(boolean mortarSubProjectile) {
 		this.mortarSubProjectile = mortarSubProjectile;
+	}
+
+	public void setClearInvuln(boolean clearInvuln) {
+		this.clearInvuln = clearInvuln;
+	}
+
+	public void setDamageMultiplier(float damageMultiplier) {
+		this.damageMultiplier = Math.max(0.0F, damageMultiplier);
 	}
 
 	public void setTurretProjectile(ServerPlayerEntity owner) {
@@ -238,6 +249,12 @@ public class MoltenTridentEntity extends TridentEntity {
 					NbtHelper.fromUuid(turretOwnerUuid));
 		}
 		nbt.putLong("TkGunTurretExpireAt", turretExpireAt);
+		if (Math.abs(damageMultiplier - 1.0F) > 1.0E-4F) {
+			nbt.putFloat("TkGunDamageMult", damageMultiplier);
+		}
+		if (clearInvuln) {
+			nbt.putBoolean("TkGunClearInvuln", true);
+		}
 	}
 
 	@Override
@@ -247,6 +264,9 @@ public class MoltenTridentEntity extends TridentEntity {
 		turretOwnerUuid = nbt.contains("TkGunTurretOwner")
 				? NbtHelper.toUuid(nbt.get("TkGunTurretOwner")) : null;
 		turretExpireAt = nbt.getLong("TkGunTurretExpireAt");
+		damageMultiplier = nbt.contains("TkGunDamageMult")
+				? Math.max(0.0F, nbt.getFloat("TkGunDamageMult")) : 1.0F;
+		clearInvuln = nbt.getBoolean("TkGunClearInvuln");
 		setStopped(this.inGround);
 	}
 
@@ -293,14 +313,41 @@ public class MoltenTridentEntity extends TridentEntity {
 		if (!CombatTargeting.isTargetable(hitEntity)) {
 			return;
 		}
-		if (mortarSubProjectile && hitEntity instanceof LivingEntity living) {
+		if ((mortarSubProjectile || clearInvuln)
+				&& hitEntity instanceof LivingEntity living) {
 			living.timeUntilRegen = 0;
 		}
 		float totalHealthBefore = hitEntity instanceof LivingEntity living
 				? living.getHealth() + living.getAbsorptionAmount() : Float.NaN;
 		int hurtTimeBefore = hitEntity instanceof LivingEntity living
 				? living.hurtTime : -1;
-		super.onEntityHit(result);
+		if (Math.abs(damageMultiplier - 1.0F) > 1.0E-4F) {
+			float damage = 8.0F * damageMultiplier;
+			Entity owner = this.getOwner();
+			DamageSource damageSource = this.getDamageSources().trident(
+					this, owner == null ? this : owner);
+			if (this.getWorld() instanceof ServerWorld serverWorld) {
+				damage = EnchantmentHelper.getDamage(serverWorld,
+						this.getWeaponStack(), hitEntity, damageSource, damage);
+			}
+			((TridentEntityAccessor) (Object) this)
+					.mechaniciancombat$setDealtDamage(true);
+			if (hitEntity.damage(damageSource, damage)) {
+				if (hitEntity.getType() != EntityType.ENDERMAN) {
+					if (this.getWorld() instanceof ServerWorld serverWorld) {
+						EnchantmentHelper.onTargetDamaged(serverWorld,
+								hitEntity, damageSource, this.getWeaponStack());
+					}
+					if (hitEntity instanceof LivingEntity living) {
+						this.knockback(living, damageSource);
+						this.onHit(living);
+					}
+				}
+			}
+			this.playSound(SoundEvents.ITEM_TRIDENT_HIT, 1.0F, 1.0F);
+		} else {
+			super.onEntityHit(result);
+		}
 		if (hitEntity instanceof LivingEntity living
 				&& getWorld() instanceof ServerWorld world
 				&& (living.getHealth() + living.getAbsorptionAmount() < totalHealthBefore

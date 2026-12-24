@@ -117,8 +117,11 @@ public final class ThunderHammerExAimController {
 				&& !entry.thunderHammerExReturning) {
 			return Phase.TURNING;
 		}
-		if (entry.thunderHammerExAttack
-				&& !entry.thunderHammerExReturning) {
+		if ((entry.thunderHammerExAttack
+				&& !entry.thunderHammerExReturning)
+				|| (entry.state == TkGun.State.MELEE
+						&& entry.meleeHoldOver
+						&& !entry.meleeReturning)) {
 			return Phase.FROZEN;
 		}
 		if (entry.state.isMortar() && entry.state != TkGun.State.MORTAR_OVER) {

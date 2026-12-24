@@ -70,8 +70,15 @@ public final class MeleeHitboxDebugRenderer {
 		}
 		GunClientState.Entry entry =
 				GunClientState.get(client.player.getId());
-		if (entry == null || entry.state != TkGun.State.MELEE
-				|| entry.meleeReturning) {
+		boolean veritasRoll = entry != null
+				&& entry.state == TkGun.State.ROLL
+				&& entry.elapsed >= TkGun.VERITAS_ROLL_HIT_START_TICK
+				&& entry.elapsed <= TkGun.VERITAS_ROLL_HIT_END_TICK
+				&& TkGun.definition(client.player).id()
+						.equals(TkGun.id("veritas_et_justitia"));
+		if (entry == null
+				|| (!veritasRoll && (entry.state != TkGun.State.MELEE
+						|| entry.meleeReturning))) {
 			DASH_SAMPLES.remove(client.player.getId());
 			return;
 		}
@@ -248,61 +255,88 @@ public final class MeleeHitboxDebugRenderer {
 		}
 
 		double range = TkGun.MELEE_RANGE;
+		Vec3d origin = feet.add(0.0D, 0.9D, 0.0D);
+		if (entry.state == TkGun.State.ROLL) {
+			return new HitVolume(Shape.SPHERE, origin,
+					new Vec3d(1.0D, 0.0D, 0.0D),
+					new Vec3d(0.0D, 1.0D, 0.0D),
+					new Vec3d(0.0D, 0.0D, 1.0D),
+					range, range, range,
+					"Veritas roll swept sphere R=" + range);
+		}
 		if (entry.dashMeleeActive) {
-			Vec3d origin = feet.add(0.0D,
-					player.getStandingEyeHeight() * 0.15D, 0.0D);
-			Vec3d current = origin.add(forward.multiply(range * 0.5D));
-			double halfDepth = range * 0.5D;
-			String label = "Dash attack OBB";
-			DashSample previous = DASH_SAMPLES.get(player.getId());
-			if (previous != null
-					&& previous.shotSeq() == entry.shotSeq
-					&& entry.elapsed >= TkGun.MELEE_DASH_MOVE_TICKS
-					&& entry.elapsed != previous.elapsed()) {
-				Vec3d segmentCenter = previous.position()
-						.add(feet).multiply(0.5D)
-						.add(0.0D, player.getStandingEyeHeight()
-								* 0.15D, 0.0D);
-				double pathLength = Math.hypot(
-						feet.x - previous.position().x,
-						feet.z - previous.position().z);
-				current = segmentCenter.add(
-						forward.multiply(range * 0.5D));
-				halfDepth += pathLength * 0.5D;
-				label = "Dash hard-stop sweep";
-			}
-			if (previous == null
-					|| previous.shotSeq() != entry.shotSeq
-					|| entry.elapsed != previous.elapsed()) {
-				DASH_SAMPLES.put(player.getId(),
-						new DashSample(entry.shotSeq,
-								entry.elapsed, feet));
-			}
-			return new HitVolume(Shape.ORIENTED_BOX, current, right, up,
-					forward, range, range / 6.0D, halfDepth, label);
+			return new HitVolume(Shape.SPHERE, origin,
+					new Vec3d(1.0D, 0.0D, 0.0D),
+					new Vec3d(0.0D, 1.0D, 0.0D),
+					new Vec3d(0.0D, 0.0D, 1.0D),
+					range, range, range,
+					"ATK_run swept sphere R=" + range);
 		}
 
-		Vec3d origin = feet.add(0.0D, 0.9D, 0.0D);
-		int step = Math.max(1, Math.min(4, entry.shotIndex));
+		Vec3d flatForward = Vec3d.fromPolar(0.0F, yawDegrees).normalize();
+		Vec3d flatUp = new Vec3d(0.0D, 1.0D, 0.0D);
+		Vec3d flatRight = flatForward.crossProduct(flatUp).normalize();
+		int step = Math.max(1, Math.min(TkGun.MELEE_STEP_MAX, entry.shotIndex));
+		if (TkGun.isVeritasSpStep(step)) {
+			net.minecraft.item.ItemStack gun =
+					com.tk.gun.item.GunAmmoData.heldGun(player);
+			String spAmmo = "";
+			if (!gun.isEmpty()
+					&& com.tk.gun.item.GunAmmoData.hasSavedMagazine(gun)) {
+				int cap = TkGun.magazineCapacity(player, false);
+				int used = com.tk.gun.item.GunAmmoData.savedMagazineCount(gun);
+				if (cap - used > 0) {
+					spAmmo = com.tk.gun.item.GunAmmoData.savedMagazineAmmo(gun);
+				}
+			}
+			if (spAmmo == null || spAmmo.isEmpty()) {
+				spAmmo = com.tk.gun.item.GunAmmoData.selectedAmmoId(player);
+			}
+			if (spAmmo != null && (spAmmo.endsWith(":bolt")
+					|| spAmmo.endsWith(":armor_piercing_bolt")
+					|| spAmmo.endsWith(":rose_quartz_bolt"))) {
+				return null;
+			}
+			Vec3d muzzleOrigin = player.getPos()
+					.add(flatForward.multiply(TkGun.VERITAS_SP_MUZZLE_FORWARD))
+					.add(flatRight.multiply(TkGun.VERITAS_SP_MUZZLE_RIGHT))
+					.add(0.0D, TkGun.VERITAS_SP_MUZZLE_UP, 0.0D);
+			double r = TkGun.VERITAS_SP_BLAST_RADIUS;
+			return new HitVolume(Shape.SPHERE, muzzleOrigin,
+					new Vec3d(1.0D, 0.0D, 0.0D),
+					new Vec3d(0.0D, 1.0D, 0.0D),
+					new Vec3d(0.0D, 0.0D, 1.0D),
+					r, r, r,
+					TkGun.meleeAnimation(step) + " muzzle blast sphere R=" + r);
+		}
 		if (entry.meleeHoldOver) {
-			return new HitVolume(Shape.RADIAL, origin, right, up, forward,
-					range, 2.5D, 0.0D, "ATK_hold_over radial");
+			return new HitVolume(Shape.SPHERE, origin,
+					new Vec3d(1.0D, 0.0D, 0.0D),
+					new Vec3d(0.0D, 1.0D, 0.0D),
+					new Vec3d(0.0D, 0.0D, 1.0D),
+					range, range, range,
+					"ATK_EX-Strike sphere R=" + range);
 		}
-		if (step == 3 || step == 4) {
-			return new HitVolume(Shape.RADIAL, origin, right, up, forward,
-					range, 2.5D, 0.0D,
-					"ATK_" + step + " radial");
+		if (step == 3 || TkGun.isMeleeExReadyStep(step)) {
+			return new HitVolume(Shape.SPHERE, origin,
+					new Vec3d(1.0D, 0.0D, 0.0D),
+					new Vec3d(0.0D, 1.0D, 0.0D),
+					new Vec3d(0.0D, 0.0D, 1.0D),
+					range, range, range,
+					TkGun.meleeAnimation(step) + " sphere R=" + range);
 		}
-		if (step == 2) {
+		if (step == 2 || step == 5) {
 			return new HitVolume(Shape.ORIENTED_BOX,
-					origin.add(forward.multiply(2.0D)), right, up, forward,
+					origin.add(flatForward.multiply(2.0D)),
+					flatRight, flatUp, flatForward,
 					TkGun.MELEE_LATERAL_RADIUS, 1.5D, 2.0D,
-					"ATK_2 forward OBB");
+					TkGun.meleeAnimation(step) + " forward OBB (level)");
 		}
 		return new HitVolume(Shape.ORIENTED_BOX,
-				origin.add(forward.multiply(1.875D)), right, up, forward,
+				origin.add(flatForward.multiply(1.875D)),
+				flatRight, flatUp, flatForward,
 				TkGun.MELEE_LATERAL_RADIUS, 1.8D, 2.125D,
-				"ATK_1 forward OBB");
+				TkGun.meleeAnimation(step) + " forward OBB (level)");
 	}
 
 	private static int kineticSwordStep(GunClientState.Entry entry) {

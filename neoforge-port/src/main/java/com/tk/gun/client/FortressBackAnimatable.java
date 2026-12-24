@@ -61,30 +61,30 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 	private static final double ANCHOR_LX = -3.11418D;
 	private static final double ANCHOR_LY = 10.57403D;
 	private static final double ANCHOR_LZ = 3.0D;
-	private static final double BIND_LZ_DEG = -67.5D;
 	private static final double ANCHOR_RX = 3.29096D;
 	private static final double ANCHOR_RY = 10.39725D;
 	private static final double ANCHOR_RZ = 3.0D;
 	private static final double BIND_RZ_DEG = 45.0D;
 	private static final double GUN_BIND_Y_DEG = -90.0D;
-	private static final double GUN_BIND_Z_DEG = -22.5D;
 
-	/** Per-cannon authored hook locator offsets (in gun local space) and link counts. */
+	/** Per-cannon authored hook locator offsets (in gun local space), bind angles, and link counts. */
 	private enum GunProfile {
 		FORTRESS(
-				-10.0D, 1.0D, 3.0D,
+				-10.0D, 1.0D, 3.0D, -22.5D, -67.5D,
 				0.0D, 5.0D, 4.0D, 4,
 				0.0D, 8.5D, -21.5D, 6),
 		SILENT_STORM(
-				-13.63402D, 2.89457D, 3.0D,
+				-13.63402D, 2.89457D, 3.0D, -22.5D, -67.5D,
 				-0.04098D, 6.10543D, -1.5D, 3,
 				0.63402D, 8.85543D, -24.0D, 5),
 		VERITAS(
-				-12.84984D, 2.7549D, 3.0D,
-				-0.15016D, 4.2451D, 0.5D, 4,
+				-12.95574D, -2.34302D, 3.0D, -12.5D, -45.0D,
+				-0.15016D, 6.7451D, -2.0D, 4,
 				-0.15016D, 7.9951D, -24.75D, 6);
 
 		final double gunPx, gunPy, gunPz;
+		final double gunBindZDeg;
+		final double bindLzDeg;
 		final double locLx, locLy, locLz;
 		final int linksL;
 		final double locRx, locRy, locRz;
@@ -93,11 +93,14 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 		final double restDistR, restRxR, restRzR;
 
 		GunProfile(double gunPx, double gunPy, double gunPz,
+				   double gunBindZDeg, double bindLzDeg,
 				   double locLx, double locLy, double locLz, int linksL,
 				   double locRx, double locRy, double locRz, int linksR) {
 			this.gunPx = gunPx;
 			this.gunPy = gunPy;
 			this.gunPz = gunPz;
+			this.gunBindZDeg = gunBindZDeg;
+			this.bindLzDeg = bindLzDeg;
 			this.locLx = locLx;
 			this.locLy = locLy;
 			this.locLz = locLz;
@@ -108,17 +111,17 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 			this.linksR = linksR;
 
 			double[] restHL = computeHookPos(
-					gunPx, gunPy, gunPz, locLx, locLy, locLz,
+					gunPx, gunPy, gunPz, gunBindZDeg, locLx, locLy, locLz,
 					0.0D, 0.0D, 0.0D, 0.0D, 0.0D, 0.0D);
 			double[] aimL = solveRestAim(
 					restHL[0] - ANCHOR_LX, restHL[1] - ANCHOR_LY,
-					restHL[2] - ANCHOR_LZ, BIND_LZ_DEG);
+					restHL[2] - ANCHOR_LZ, bindLzDeg);
 			this.restDistL = aimL[0];
 			this.restRxL = aimL[1];
 			this.restRzL = aimL[2];
 
 			double[] restHR = computeHookPos(
-					gunPx, gunPy, gunPz, locRx, locRy, locRz,
+					gunPx, gunPy, gunPz, gunBindZDeg, locRx, locRy, locRz,
 					0.0D, 0.0D, 0.0D, 0.0D, 0.0D, 0.0D);
 			double[] aimR = solveRestAim(
 					restHR[0] - ANCHOR_RX, restHR[1] - ANCHOR_RY,
@@ -389,12 +392,13 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 	private void solveChains(GunProfile profile) {
 		double[] liveHL = computeHookPos(
 				profile.gunPx, profile.gunPy, profile.gunPz,
+				profile.gunBindZDeg,
 				profile.locLx, profile.locLy, profile.locLz,
 				outBackPitchDeg, outCompYDeg, outRollDeg, outSagPx,
 				outGunRxDeg, outGunRzDeg);
 		double[] solvedL = solveChainToHook(
 				liveHL[0] - ANCHOR_LX, liveHL[1] - ANCHOR_LY, liveHL[2] - ANCHOR_LZ,
-				BIND_LZ_DEG, profile.restDistL, profile.restRxL, profile.restRzL,
+				profile.bindLzDeg, profile.restDistL, profile.restRxL, profile.restRzL,
 				profile.linksL, chainWhipDeg);
 		outLc1RxDeg = solvedL[0];
 		outLc1RzDeg = solvedL[1];
@@ -403,6 +407,7 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 
 		double[] liveHR = computeHookPos(
 				profile.gunPx, profile.gunPy, profile.gunPz,
+				profile.gunBindZDeg,
 				profile.locRx, profile.locRy, profile.locRz,
 				outBackPitchDeg, outCompYDeg, outRollDeg, outSagPx,
 				outGunRxDeg, outGunRzDeg);
@@ -423,6 +428,7 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 	 */
 	private static double[] computeHookPos(
 			double gunPx, double gunPy, double gunPz,
+			double gunBindZDeg,
 			double locX, double locY, double locZ,
 			double slingPitchDeg, double slingCompYDeg, double slingRollDeg,
 			double slingSagPx, double gunAnimRxDeg, double gunAnimRzDeg) {
@@ -432,7 +438,7 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 		double gz = locZ;
 		double gRx = Math.toRadians(-gunAnimRxDeg);
 		double gRy = Math.toRadians(GUN_BIND_Y_DEG);
-		double gRz = Math.toRadians(GUN_BIND_Z_DEG + gunAnimRzDeg);
+		double gRz = Math.toRadians(gunBindZDeg + gunAnimRzDeg);
 		double cgx = Math.cos(gRx), sgx = Math.sin(gRx);
 		double y1 = cgx * gy - sgx * gz;
 		double z1 = sgx * gy + cgx * gz;

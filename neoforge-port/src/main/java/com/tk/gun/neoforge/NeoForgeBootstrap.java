@@ -7,7 +7,9 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -33,6 +35,8 @@ public final class NeoForgeBootstrap {
 		NeoForge.EVENT_BUS.addListener(this::incomingDamage);
 		NeoForge.EVENT_BUS.addListener(this::livingDeath);
 		NeoForge.EVENT_BUS.addListener(this::damagePost);
+		NeoForge.EVENT_BUS.addListener(this::blockBreak);
+		NeoForge.EVENT_BUS.addListener(this::attackEntity);
 		RegistryBootstrapAccess registryAccess =
 				RegistryBootstrapAccess.open(
 						net.minecraft.registry.Registries.BLOCK,
@@ -104,5 +108,19 @@ public final class NeoForgeBootstrap {
 	private void damagePost(LivingDamageEvent.Post event) {
 		NeoForgeEventBridge.afterDamage(event.getEntity(), event.getSource(),
 				event.getNewDamage(), event.getNewDamage(), false);
+	}
+
+	private void blockBreak(BlockEvent.BreakEvent event) {
+		if (!NeoForgeEventBridge.beforeBlockBreak(event.getLevel(),
+				event.getPlayer(), event.getPos(), event.getState())) {
+			event.setCanceled(true);
+		}
+	}
+
+	private void attackEntity(AttackEntityEvent event) {
+		if (!NeoForgeEventBridge.allowAttackEntity(
+				event.getEntity(), event.getTarget())) {
+			event.setCanceled(true);
+		}
 	}
 }

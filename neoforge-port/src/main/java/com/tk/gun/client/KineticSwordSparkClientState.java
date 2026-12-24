@@ -11,17 +11,18 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Kinetic Sword-only spark state.
+ * Shared cyan energy spark state used by Kinetic Sword and Veritas et Justitia.
  *
- * <p>The authored five-frame GIF is projected over 0.15 seconds. Locator
- * selection stays shared with the sword rig so the spark follows the authored
- * effect marker while facing the camera.</p>
+ * <p>The authored five-frame GIF is projected over 0.15 seconds while following
+ * the authored rig locator ({@code effects} for Kinetic Sword, {@code aim} for
+ * Veritas) and facing the camera.</p>
  */
 public final class KineticSwordSparkClientState {
 	public static final int FRAME_COUNT = 5;
 	public static final int LIFETIME_TICKS = 3;
 
-	public record Effect(int entityId, long startedAt, Vec3d fallback) {
+	public record Effect(int entityId, String locator, long startedAt,
+						 Vec3d fallback) {
 		public int age(long now) {
 			return Math.max(0, (int) (now - startedAt));
 		}
@@ -33,17 +34,26 @@ public final class KineticSwordSparkClientState {
 	}
 
 	public static boolean spawn(Entity entity, Vec3d position) {
+		return spawn(entity, position, "effects");
+	}
+
+	public static boolean spawn(Entity entity, Vec3d position, String locator) {
 		MinecraftClient client = MinecraftClient.getInstance();
 		if (entity == null || position == null || client.world == null) {
 			return false;
 		}
 		EFFECTS.put(entity.getId(), new Effect(
-				entity.getId(), client.world.getTime(), position));
+				entity.getId(), locator == null ? "effects" : locator,
+				client.world.getTime(), position));
 		return true;
 	}
 
 	public static Vec3d position(Effect effect) {
-		Vec3d locator = BowgunRigRenderer.effectsPosition(effect.entityId());
+		Vec3d locator = switch (effect.locator()) {
+			case "aim" -> BowgunRigRenderer.aimPosition(effect.entityId());
+			case "locator" -> BowgunRigRenderer.locatorPosition(effect.entityId());
+			default -> BowgunRigRenderer.effectsPosition(effect.entityId());
+		};
 		if (locator == null) {
 			locator = BowgunRigRenderer.locatorPosition(effect.entityId());
 		}
