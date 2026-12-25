@@ -14,32 +14,13 @@ final class CombatRollBridge {
 				// by GunRollPayload / mod-native roll.
 				return;
 			}
-			boolean holdingGun = TkGun.holdingGun(player);
-			boolean armorDodge = com.tk.gun.item.MechanicianUndersuitItem
-					.canUseArmorDodge(player);
-			TkGun.LOGGER.info("[mechaniciancombat] 翻滚事件：手持弩炮={} 当前状态={} 玩家={}",
-					holdingGun, TkGunServer.state(player).state,
-					player.getName().getString());
+			if (!com.tk.gun.item.MechanicianUndersuitItem.canUseArmorDodge(player)) {
+				return;
+			}
 			player.removeStatusEffect(net.minecraft.entity.effect.StatusEffects.SLOWNESS);
-			if (!holdingGun && !armorDodge) {
+			if (!TkGunServer.onArmorRollStarted(player)) {
 				return;
 			}
-			if (!holdingGun) {
-				if (!TkGunServer.onArmorRollStarted(player)) {
-					return;
-				}
-				spawnRollParticles(player);
-				return;
-			}
-			double horizontalSq = direction.x * direction.x + direction.z * direction.z;
-			if (horizontalSq > 1.0E-6D) {
-				float rollYaw = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
-				player.setYaw(rollYaw);
-				player.setBodyYaw(rollYaw);
-				player.setHeadYaw(rollYaw);
-				player.prevYaw = rollYaw;
-			}
-			TkGunServer.onRollStarted(player);
 			spawnRollParticles(player);
 		});
 	}
@@ -54,9 +35,6 @@ final class CombatRollBridge {
 					player.getZ() + Math.sin(angle) * 0.8,
 					1, 0.0, 0.0, 0.0, 0.02);
 		}
-		world.spawnParticles(net.minecraft.particle.ParticleTypes.SWEEP_ATTACK,
-				player.getX(), player.getY() + 0.9, player.getZ(),
-				3, 0.4, 0.3, 0.4, 0.0);
 	}
 
 	private CombatRollBridge() {

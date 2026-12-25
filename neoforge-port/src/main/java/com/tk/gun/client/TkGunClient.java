@@ -1039,26 +1039,6 @@ public class TkGunClient implements ClientModInitializer {
 	}
 
 	/**
-	 * 服务端那套**固定推算**的枪口（`TkGun.MUZZLE_*` 常量 + 玩家 yaw）—— **只用来做检测对比**
-	 * （蓝色粒子），子弹不走这条路。它就是之前偏到枪口左边 0.25 格的那个值。
-	 */
-	private static net.minecraft.util.math.Vec3d approxMuzzle(MinecraftClient client) {
-		double yaw = Math.toRadians(client.player.getYaw());
-		double fx = -Math.sin(yaw);
-		double fz = Math.cos(yaw);
-		double xx = -Math.cos(yaw);
-		double xz = -Math.sin(yaw);
-		return new net.minecraft.util.math.Vec3d(
-				client.player.getX() + fx * TkGun.MUZZLE_FORWARD + xx * TkGun.MUZZLE_SIDE,
-				client.player.getY() + TkGun.MUZZLE_HEIGHT,
-				client.player.getZ() + fz * TkGun.MUZZLE_FORWARD + xz * TkGun.MUZZLE_SIDE);
-	}
-
-	private static String fmt(net.minecraft.util.math.Vec3d v) {
-		return "(" + Math.round(v.x * 100) / 100.0 + ", " + Math.round(v.y * 100) / 100.0
-				+ ", " + Math.round(v.z * 100) / 100.0 + ")";
-	}
-	/**
 	 * 第一次进 tick 时自检：**GeckoLib rig 那份动画文件**在不在、有几段。
 	 *
 	 * <p>⚠️ 2026-10-13：以前这里还查 playeranimator 的注册表（`pal.animation.json`），

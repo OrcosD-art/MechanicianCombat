@@ -333,7 +333,6 @@ public final class GunStateMachine {
 			st.lastDodgeKind = 0;
 			st.dashUntil = 0L;
 			st.speedBoostUntil = 0L;
-			st.slideBoostApplied = false;
 			st.dodgeLockUntil = 0L;
 			st.dodgeBlockUntil = 0L;
 			st.fallbackRollReadyAt = 0L;
@@ -370,7 +369,6 @@ public final class GunStateMachine {
 		boolean chained = st.lastDodgeAt > 0 && now - st.lastDodgeAt <= DODGE_CHAIN_WINDOW;
 		st.lastDodgeAt = now;
 		st.speedBoostUntil = 0;
-		st.slideBoostApplied = false;
 		// **翻滚 / 滑铲交替循环**：1 = 刚翻滚（下次 Alt 走滑铲），2 = 刚滑铲（下次重新翻滚）。
 		st.lastDodgeKind = roll ? 1 : 2;
 		int dashTicks = dashTicksFor(player);

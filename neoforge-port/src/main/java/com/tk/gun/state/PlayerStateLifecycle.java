@@ -58,11 +58,8 @@ public final class PlayerStateLifecycle {
 		st.focusWindowUntil = 0L;
 		st.combo = 0;
 		st.comboWindowUntil = 0L;
-		st.pendingShot = false;
 		st.probeShot = false;
-		st.pendingAmmo = ItemStack.EMPTY;
 		st.shotAnimating = false;
-		st.shootAt = 0L;
 		st.equipSoundPlayed = false;
 		st.shootStartTick = 0L;
 		st.shotReleaseAt = 0L;
@@ -116,7 +113,6 @@ public final class PlayerStateLifecycle {
 		st.slideDurationTicks = TkGun.SLIDE_TICKS;
 		st.slideElapsedTicks = 0;
 		st.slideLastProcessedTick = -1L;
-		st.slideBoostApplied = false;
 		resetSlideFastFocusInertia(st);
 	}
 
@@ -165,7 +161,6 @@ public final class PlayerStateLifecycle {
 		st.veritasMeleeLungeDirX = 0.0D;
 		st.veritasMeleeLungeDirZ = 0.0D;
 		st.meleeDashAttack = false;
-		st.meleeDashMoving = false;
 		st.meleeDashReturn = false;
 		st.meleeReturnToRun = false;
 		st.meleeDashResumeSprint = false;
@@ -227,7 +222,6 @@ public final class PlayerStateLifecycle {
 	public static void resetSkillJumpAndFall(TkGunServer.PState st) {
 		st.skillJumpHovering = false;
 		st.skillJumpHoverConsumed = false;
-		st.skillJumpHoverQueued = false;
 		st.skillJumpThrusterFlight = false;
 		st.skillJumpThrusterStartedAt = 0L;
 		st.skillJumpHoverUntil = 0L;
@@ -279,7 +273,6 @@ public final class PlayerStateLifecycle {
 	public static void resetGunDashTimers(TkGunServer.PState st) {
 		st.dashUntil = 0L;
 		st.speedBoostUntil = 0L;
-		st.slideBoostApplied = false;
 		st.dashSyncActive = false;
 		st.veritasRollDashActive = false;
 		st.veritasRollDashStillTicks = 0;

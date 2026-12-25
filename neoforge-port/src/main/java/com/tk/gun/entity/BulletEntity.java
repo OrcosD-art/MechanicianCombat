@@ -751,30 +751,6 @@ public class BulletEntity extends Entity {
 		}
 	}
 
-	/** Entities are pierced and only receive one contact effect each. */
-	private boolean grapeshotContacts(ServerWorld world, Vec3d from, Vec3d to) {
-		if (grapeshotVolley == null) {
-			return true;
-		}
-		for (EntityHitResult hit : ProjectileHitResolver.raycastAll(
-				this, from, to, 0.08D,
-				grapeshotVolley.candidates(world))) {
-			if (grapeshotTouchedEntities.add(hit.getEntity().getId())) {
-				spawnImpact(world, hit.getPos());
-			}
-		}
-		return true;
-	}
-
-	private void spawnImpact(ServerWorld world, Vec3d pos) {
-		com.tk.gun.TkGunServer.broadcastProjectileImpactFx(world, null, pos,
-				com.tk.gun.net.ProjectileImpactFxPayload.Kind
-						.GRAPESHOT_IMPACT);
-		if (grapeshotVolley != null) {
-			grapeshotVolley.playMergedHitSound(world, pos);
-		}
-	}
-
 	/** 别的模组/调试要看它飞了多久。 */
 	public int age() {
 		return age;

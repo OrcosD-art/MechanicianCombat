@@ -653,10 +653,6 @@ public final class BackpackModificationTableScreenHandler extends ScreenHandler 
 				? stack : ItemStack.EMPTY;
 	}
 
-	private boolean hasMissileBoxPart() {
-		return !missileBoxPartStack().isEmpty();
-	}
-
 	private boolean hasGolemCapsulePart() {
 		return !golemCapsulePartStack().isEmpty();
 	}

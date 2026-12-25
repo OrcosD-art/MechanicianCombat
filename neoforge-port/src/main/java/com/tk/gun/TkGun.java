@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** 常量、状态机状态、音效/资源 id —— 服务端与客户端共用。 */
 public final class TkGun {
@@ -21,7 +22,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r1677-2026-12-25";
+	public static final String BUILD = "r1679-2026-12-26";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -321,10 +322,6 @@ public final class TkGun {
 	public static final String[] MORTAR_FIRE_SOUND_KEYS = {"mortar_fire"};
 	public static final int[] MORTAR_OVER_SOUND_TICKS = {5, 8};
 	public static final String[] MORTAR_OVER_SOUND_KEYS = {"reload", "reload2"};
-	public static final int[] MELEE_HOLD_OVER_SOUND_TICKS = {3, 10, 16, 18};
-	public static final String[] MELEE_HOLD_OVER_SOUND_KEYS = {
-			"glaive_slash02", "imp1", "imp1", "imp1"
-	};
 	/** Kinetic Sword authored damage commands, converted from seconds at 20 TPS. */
 	public static final int[][] KINETIC_SWORD_DAMAGE_TICKS = {
 			{8}, {4}, {4}, {4}, {4}, {3, 10}
@@ -649,7 +646,6 @@ public final class TkGun {
 	/** 0.75 s SP-Load recovery (ATK_run / ATK_3 / ATK_EX-Strike / roll_SP-Load) plus one final-pose tick. */
 	public static final int MELEE_SP_LOAD_LONG_TICKS =
 			(int) Math.ceil(0.75D * 20.0D) + 1;
-	public static final int MELEE_RETURN_TICKS = MELEE_SP_LOAD_TO_IDLE_TICKS;
 	public static final int MELEE_DASH_RETURN_TICKS = MELEE_SP_LOAD_LONG_TICKS;
 	public static final int MELEE_HOLDOVER_RETURN_TICKS = MELEE_SP_LOAD_LONG_TICKS;
 	/** Dedicated melee return shotIndex for ATK_run_SP-Load. */
@@ -731,8 +727,7 @@ public final class TkGun {
 	public static final int SKILL_JUMP_HOVER_TICKS = 50;
 	/** Extended safety lifetime while the jump backpack may own the apex hover. */
 	public static final int SKILL_JUMP_THRUSTER_MAX_TICKS = 200;
-	/** Kinetic Sword leap, tuned against vanilla air drag for 4 high / 6 forward. */
-	public static final double KINETIC_SWORD_JUMP_HORIZONTAL_SPEED = 0.485D;
+	/** Kinetic Sword vertical leap, tuned against vanilla air drag for 4 high. */
 	public static final double KINETIC_SWORD_JUMP_VERTICAL_SPEED = 0.8032D;
 	/** Melee jump feel tuning: 2-tick coyote time, 4-tick pre-landing jump buffer, 30% air micro-steering, smooth short-hop cut. */
 	public static final int BASIC_COMBAT_JUMP_COYOTE_TICKS = 2;
@@ -745,8 +740,6 @@ public final class TkGun {
 	/** GS_ATK_6_EX reaches its authored top marker on tick 13. */
 	public static final int KINETIC_SWORD_EX_TOP_TICK =
 			(int) Math.ceil(0.625D * 20.0D);
-	/** Authored GS_ATK_6_EX animation duration (1.0 s = 20 ticks). */
-	public static final int KINETIC_SWORD_EX_ANIM_TICKS = 20;
 	/** Playback speed multiplier for GS_ATK_6_EX after dealing damage (+25%). */
 	public static final double KINETIC_SWORD_EX_HIT_ANIM_SPEED = 1.25D;
 	/** Effective GS_ATK_6_EX end tick at 1.25x speed (20 / 1.25 = 16 ticks). */
@@ -860,7 +853,6 @@ public final class TkGun {
 	public static final int SLIDE_THRUSTER_DURATION_MULTIPLIER = 2;
 	/** Jump backpack: smooth inertial thruster physics and smart trigger tuning. */
 	public static final int JUMP_BACKPACK_READY_TICKS = 3;
-	public static final int JUMP_BACKPACK_GROUND_HOLD_IGNITE_TICKS = 4;
 	public static final int JUMP_BACKPACK_START_BOOST_TICKS = 5;
 	public static final double JUMP_BACKPACK_START_SPEED_MULTIPLIER = 1.25D;
 	public static final int JUMP_BACKPACK_CLOSE_TICKS = 8;
@@ -886,10 +878,7 @@ public final class TkGun {
 	public static final double JUMP_BACKPACK_HOVER_DRAG = 0.86D;
 	public static final double JUMP_BACKPACK_HOVER_STOP_SPEED = 0.025D;
 	public static final double JUMP_BACKPACK_HOVER_DESCENT_SPEED = 0.04D;
-	public static final double JUMP_BACKPACK_MIN_START_RISE = 0.5D;
 	public static final double JUMP_BACKPACK_MAX_HEIGHT = 6.0D;
-	/** Seamless dive transition: 0-tick airborne pause before diving along the crosshair. */
-	public static final int SKILL_FALL_SLOW_TICKS = 0;
 	/** Accelerating dive speed curve (blocks per tick). */
 	public static final double SKILL_FALL_DIVE_SPEED_MIN = 1.4D;
 	public static final double SKILL_FALL_DIVE_SPEED_MAX = 2.0D;
@@ -1091,7 +1080,6 @@ public final class TkGun {
 	public static final double SLIDE_DISTANCE = 6.0D;
 	/** Maximum forward distance retained after cancelling a slide into focus. */
 	public static final double SLIDE_FAST_FOCUS_MAX_DISTANCE = 2.0D;
-	public static final int SLIDE_COOLDOWN = 50;      // 滑铲冷却
 	/**
 	 * 滑铲收势长度。收势结束后回到 IDLE；若服务端仍标记为专注，则重新进入快速举枪。
 	 */
@@ -1106,8 +1094,6 @@ public final class TkGun {
 	public static final int BOLT_TICKS = 8;           // 拉栓(栓声)时长
 	/** 专注连射窗口：两发间隔不超过该 tick 数时继续累积射速与伤害递增。 */
 	public static final int COMBO_WINDOW = 60;
-	/** 历史兼容常量；当前过热由专注弹匣最后一发决定，不再读取固定连射发数。 */
-	public static final int COMBO_TO_OVER = 10;
 	/** 专注模式每发增加的热量。 */
 	public static final float HEAT_PER_SHOT = 10.0F;
 	public static final float HEAT_MAX = 100.0F;
@@ -1122,13 +1108,9 @@ public final class TkGun {
 	// 2026-10-17：`IMPACT_EXPLOSION_POWER`（命中点的小型非破坏爆炸）**已删除** —— 用户要求命中处
 	// 不要 minecraft 原版爆炸特效/音效（`createExplosion` 会自动放原版爆炸云 + 爆炸声）。
 	// 现在命中 = hitscan 直伤 + 击退 + 素材粒子（`energy_xplo` 等）+ 素材 `imp1` 命中声。
-	/** 历史兼容常量；当前不执行自动换弹，所有装填由玩家主动触发。 */
-	public static final int AUTO_RELOAD_DELAY = 24;
 	public static final float BULLET_DAMAGE = 9.6F;
 
 	// ---- 专注（架枪）状态 ----
-	/** 历史兼容常量；当前进入专注直接使用 AIM、AIM_ROLL 或 AIM_SLIDE。 */
-	public static final int FOCUS_ENTER_TICKS = 24;
 	/**
 	 * **退出专注的过门时长**（tick）：播作者的 `Focus_over`（1.0 秒，把炮从肩上放下来）——
 	 * 用户 2026-10-16："按下进入专注模式，再次输入则退出并使用 Focus_over 动画"。
@@ -1166,8 +1148,6 @@ public final class TkGun {
 				.equals(TkGun.id("veritas_et_justitia"))
 						? FOCUS_EXIT_TICKS : FOCUS_EXIT_TICKS_SHORT;
 	}
-	/** 历史兼容常量；当前腰射不接受预输入，专注模式每个射击间隔只接受一次预输入。 */
-	public static final int HIP_QUEUE_MAX = 2;
 	/**
 	 * **翻滚键自触发时的冲刺速度**（格/tick）：只在"combat_roll 这次没把玩家带走"时兜底用
 	 * （见 `TkGunServer` 的 `GunRollPayload` 接收器）——过热期间它的翻滚常常起不来，
@@ -1228,7 +1208,6 @@ public final class TkGun {
 	public static final int BULLET_MIN_TICKS = 2;
 	/** 电浆弹（原霰弹/热流弹）：基础伤害 6，单枚扁平宽幅电浆波，射程 12 格，击中施加电浆燃烧；
 	 *  普通目标 0.5x→1.0x（3→6），命中电浆燃烧目标直接从 1.0x（6）起步并在后程递增至最大伤害 3.0x（18），均向上取整。 */
-	public static final int GRAPESHOT_PELLETS = 1;
 	public static final float PLASMA_BASE_DAMAGE = 6.0F;
 	public static final float PLASMA_BURNING_MAX_MULTIPLIER = 3.0F;
 	public static final double GRAPESHOT_RANGE = 12.0D;
@@ -1247,9 +1226,6 @@ public final class TkGun {
 	public static final float GRAPESHOT_MIN_DAMAGE_MULTIPLIER = 0.5F;
 	/** 飞行进度超过 65% 进入尾段透明淡出，到达射程末端完全消失。 */
 	public static final float GRAPESHOT_FADE_START_PROGRESS = 0.65F;
-	/** 兼容保留常量（旧锥形引用兜底）。 */
-	public static final double GRAPESHOT_DAMAGE_RADIUS = GRAPESHOT_FLAT_HALF_WIDTH;
-	public static final double GRAPESHOT_CONE_RADIUS = GRAPESHOT_FLAT_HALF_WIDTH;
 	public static final float GRAPESHOT_FOCUS_CYCLE_MULTIPLIER = 0.8F;
 	/** 80% of the fixed hip-fire cadence, rounded to a whole server tick. */
 	public static final int GRAPESHOT_FOCUS_CYCLE_TICKS =
@@ -1259,7 +1235,6 @@ public final class TkGun {
 	public static final int ROSE_QUARTZ_LOCK_CONFIRM_TICKS = 3;
 	public static final float ROSE_QUARTZ_MAX_TURN_DEG_PER_TICK = 25.0F;
 	public static final float ROSE_QUARTZ_DAMAGE = 5.0F;
-	public static final int ROSE_QUARTZ_FOCUS_CYCLE_TICKS = GRAPESHOT_FOCUS_CYCLE_TICKS;
 
 	/** Grapeshot keeps the shotgun's ramp while applying its 80% cadence modifier. */
 	public static int grapeshotFocusCycleTicks(GunDefinition definition, int ramp) {
@@ -1354,8 +1329,20 @@ public final class TkGun {
 	}
 
 	// ---- id ----
+	private static final int ID_CACHE_MAX_SIZE = 2048;
+	private static final ConcurrentHashMap<String, Identifier> ID_CACHE =
+			new ConcurrentHashMap<>(256);
+
 	public static Identifier id(String path) {
-		return Identifier.of(MOD_ID, path);
+		Identifier cached = ID_CACHE.get(path);
+		if (cached != null) {
+			return cached;
+		}
+		Identifier created = Identifier.of(MOD_ID, path);
+		if (ID_CACHE.size() < ID_CACHE_MAX_SIZE) {
+			ID_CACHE.putIfAbsent(path, created);
+		}
+		return created;
 	}
 
 	/**
@@ -1602,14 +1589,6 @@ public final class TkGun {
 
 	/** 一个玩家**同一个 tick 里**最多让服务端放几声关键帧音（防改包刷屏；正常最多 2 声）。 */
 	public static final int KEYFRAME_SOUNDS_PER_TICK = 6;
-
-	/**
-	 * 专注 ramp 达到此值时触发"二级加速弹壳"粒子。
-	 *
-	 * <p>名字是历史遗留（以前这里也控制连射版枪声）；现在开火声已经统一为
-	 * {@link #SND_SHOT3}，它只负责特效阈值。
-	 */
-	public static final int FOCUS_SHOT2_RAMP = 5;
 
 	// ---- 物品判定：注册的物品本体（服务端/客户端都认）----
 	private static volatile java.util.function.Predicate<PlayerEntity> clientHeavyGunResolver =

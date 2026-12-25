@@ -661,45 +661,6 @@ public final class MechanicianArmorGeometry {
 		}
 	}
 
-	private static void recordBootThrusterNozzle(Matrix4f matrix,
-												 float[] p,
-												 LivingEntity entity,
-												 Part bootNozzlePart) {
-		MinecraftClient client = MinecraftClient.getInstance();
-		if (client == null || client.gameRenderer == null || client.world == null) {
-			return;
-		}
-		float tickDelta = client.getRenderTickCounter().getTickDelta(false);
-		float cx = (p[0] + p[3]) * 0.5F;
-		float cy = (p[1] + p[4]) * 0.5F;
-		float cz = (p[2] + p[5]) * 0.5F;
-		Vector4f transformed = matrix.transform(new Vector4f(cx, cy, cz, 1.0F));
-		if (!Float.isFinite(transformed.x) || !Float.isFinite(transformed.y)
-				|| !Float.isFinite(transformed.z)) {
-			return;
-		}
-		Vec3d renderSpace = new Vec3d(transformed.x, transformed.y, transformed.z);
-		Vec3d camera = client.gameRenderer.getCamera().getPos();
-		Vec3d entityAnchor = entity.getLerpedPos(tickDelta).add(0.0D, 0.45D, 0.0D);
-		Vec3d cameraRelative = renderSpace.add(camera);
-		Vec3d best = null;
-		double bestDistance = Double.MAX_VALUE;
-		for (Vec3d candidate : List.of(cameraRelative, renderSpace)) {
-			double distance = candidate.squaredDistanceTo(entityAnchor);
-			if (distance <= 6.25D && distance < bestDistance) {
-				best = candidate;
-				bestDistance = distance;
-			}
-		}
-		if (best == null) {
-			return;
-		}
-		ThrusterGlowParticle.NozzleSlot slot = bootNozzlePart == Part.LEFT_LEG
-				? ThrusterGlowParticle.NozzleSlot.BOOT_LEFT
-				: ThrusterGlowParticle.NozzleSlot.BOOT_RIGHT;
-		ThrusterGlowParticle.recordNozzlePosition(entity, slot, best, tickDelta);
-	}
-
 	private static float[][] faceUvsFlipbook(Face face, int width, int totalHeight,
 											 float vOffsetPixels) {
 		float u0 = face.u0 / width;

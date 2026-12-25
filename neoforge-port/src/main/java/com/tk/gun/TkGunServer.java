@@ -493,8 +493,6 @@ public class TkGunServer implements ModInitializer {
 		public long basicCombatJumpBufferUntil;
 		public boolean skillJumpHovering;
 		public boolean skillJumpHoverConsumed;
-		/** Pre-input Dodge key during Silent Storm ascent to arm apex thruster hover. */
-		public boolean skillJumpHoverQueued;
 		public boolean skillJumpThrusterFlight;
 		public long skillJumpThrusterStartedAt;
 		public double skillJumpOriginX;
@@ -587,7 +585,6 @@ public class TkGunServer implements ModInitializer {
 		public double slideFastFocusLastX;
 		public double slideFastFocusLastZ;
 		public long slideUntil;
-		public long slideCooldownUntil;
 		public double slideCurrentSpeed;
 		/**
 		 * 翻滚 / 滑铲结束后继续屏蔽**右键瞄准输入**的截止 tick。
@@ -608,7 +605,6 @@ public class TkGunServer implements ModInitializer {
 		/** 滑铲方向（起铲时定下来） */
 		public double slideDirX;
 		public double slideDirZ;
-		public long slideStart;
 		public boolean slideMeasuring;
 		public double slideFromX;
 		public double slideFromZ;
@@ -616,12 +612,8 @@ public class TkGunServer implements ModInitializer {
 		public int slideDurationTicks = TkGun.SLIDE_TICKS;
 		public int slideElapsedTicks;
 		public long slideLastProcessedTick = -1L;
-		/** 开火已经起手、弹药还没出膛（等动画攻击帧） */
-		public boolean pendingShot;
-		public long shootAt;
 		public long shootStartTick;
 		public boolean probeShot;
-		public ItemStack pendingAmmo;
 		/** 等待播放和出膛的射击队列；每项记录对应的弹匣发次与弹药。 */
 		public final java.util.ArrayDeque<Pending> shotQueue = new java.util.ArrayDeque<>();
 		public boolean shotAnimating;
@@ -679,9 +671,6 @@ public class TkGunServer implements ModInitializer {
 		public boolean kineticSwordRunJump;
 		public boolean kineticSwordMoveInput;
 		public boolean kineticSwordBackwardInput;
-		public long kineticSwordMoveInputAt;
-		/** A single slide may extend the speed modifier only once. */
-		public boolean slideBoostApplied;
 		/** Last dash-active value sent to clients; used to broadcast the expiry. */
 		public boolean dashSyncActive;
 		/** Server-side mirror of heavy-cannon sprint-stop inertia (for Veritas roll_SP-Load timing & remote dust). */
@@ -712,9 +701,6 @@ public class TkGunServer implements ModInitializer {
 		public double fireDx;
 		public double fireDy;
 		public double fireDz;
-		public double fireBarrelDx;
-		public double fireBarrelDy;
-		public double fireBarrelDz;
 		public boolean fireMuzzleOk;
 		/** 上一 tick 是否持枪：重新持枪时广播一次权威弹匣状态。 */
 		public boolean heldGunLastTick;
@@ -773,7 +759,6 @@ public class TkGunServer implements ModInitializer {
 		public double meleeHoldOverDirX;
 		public double meleeHoldOverDirZ;
 		public boolean meleeDashAttack;
-		public boolean meleeDashMoving;
 		public boolean meleeReturning;
 		/** Stage 1 of two-stage Veritas recovery (*_SP-Load) before SP-Load_to_idle. */
 		public boolean meleeSpLoadPhase;
@@ -2039,9 +2024,6 @@ public class TkGunServer implements ModInitializer {
 							st.fireDx = dir.x;
 							st.fireDy = dir.y;
 							st.fireDz = dir.z;
-							st.fireBarrelDx = barrel.x;
-							st.fireBarrelDy = barrel.y;
-							st.fireBarrelDz = barrel.z;
 							st.fireMuzzleOk = true;
 						} else {
 							st.fireMuzzleOk = false;
@@ -2061,8 +2043,6 @@ public class TkGunServer implements ModInitializer {
 					PState st = state(context.player());
 					st.kineticSwordMoveInput = payload.moving();
 					st.kineticSwordBackwardInput = payload.backward();
-					st.kineticSwordMoveInputAt =
-							context.player().getWorld().getTime();
 				}));
 		ServerPlayNetworking.registerGlobalReceiver(
 				com.tk.gun.net.JumpBackpackPayload.ID,
@@ -5582,7 +5562,6 @@ public class TkGunServer implements ModInitializer {
 		PState st = state(player);
 		st.overheatUntil = 0L;
 		st.aimLockUntil = 0L;
-		st.slideCooldownUntil = 0L;
 		st.fallbackRollReadyAt = 0L;
 		st.dodgeLockUntil = 0L;
 		st.dodgeBlockUntil = 0L;
@@ -7906,27 +7885,6 @@ public class TkGunServer implements ModInitializer {
 		}
 	}
 
-	private static LivingEntity nearestMissileTarget(ServerWorld world,
-			Vec3d origin, UUID ownerUuid) {
-		net.minecraft.util.math.Box search =
-				new net.minecraft.util.math.Box(origin, origin)
-						.expand(MISSILE_BOX_TARGET_RADIUS);
-		LivingEntity nearest = null;
-		double nearestDistance = Double.MAX_VALUE;
-		for (LivingEntity candidate : world.getEntitiesByClass(
-				LivingEntity.class, search,
-				entity -> !entity.getUuid().equals(ownerUuid)
-						&& isAvailableMissileTarget(entity)
-						&& entity.hurtTime <= 0)) {
-			double distance = candidate.squaredDistanceTo(origin);
-			if (distance < nearestDistance) {
-				nearest = candidate;
-				nearestDistance = distance;
-			}
-		}
-		return nearest;
-	}
-
 	private static boolean isAvailableMissileTarget(LivingEntity entity) {
 		return entity != null && !entity.isRemoved() && entity.isAlive()
 				&& !entity.isSpectator() && entity.canHit()
@@ -9339,7 +9297,6 @@ public class TkGunServer implements ModInitializer {
 		st.meleeAtk4Empowered = false;
 		st.meleeHoldOver = false;
 		st.meleeDashAttack = false;
-		st.meleeDashMoving = false;
 		st.meleeDashStunHits.clear();
 		st.meleeReturning = false;
 		st.kineticSwordReturn = false;
@@ -9428,7 +9385,6 @@ public class TkGunServer implements ModInitializer {
 		st.meleeAtk4Empowered = false;
 		st.meleeHoldOver = false;
 		st.meleeDashAttack = false;
-		st.meleeDashMoving = false;
 		st.meleeDashStunHits.clear();
 		st.meleeReturning = false;
 		st.kineticSwordReturn = false;
@@ -9603,7 +9559,6 @@ public class TkGunServer implements ModInitializer {
 		st.meleeAtk4Empowered = false;
 		st.meleeHoldOver = false;
 		st.meleeDashAttack = false;
-		st.meleeDashMoving = false;
 		st.meleeDashStunHits.clear();
 		st.meleeReturning = false;
 		st.kineticSwordReturn = false;
@@ -10148,18 +10103,6 @@ public class TkGunServer implements ModInitializer {
 	private static void clearKineticSwordRunAttackInertia(PState st) {
 		st.kineticSwordRunAttackInertiaActive = false;
 		st.kineticSwordRunAttackInertiaSpeed = 0.0D;
-	}
-
-	private static boolean kineticSwordFinalStepActive(PState st, long now) {
-		if (st.kineticSwordSpecial <= 0) {
-			return false;
-		}
-		int[] damageTicks = TkGun.kineticSwordSpecialDamageTicks(
-				st.kineticSwordSpecial);
-		int finalStepStart = damageTicks.length > 1
-				? damageTicks[damageTicks.length - 2]
-				: damageTicks[0];
-		return now - st.stateStarted >= finalStepStart;
 	}
 
 	private static void tickKineticSwordSprintAttackQueue(
@@ -10725,7 +10668,6 @@ public class TkGunServer implements ModInitializer {
 		st.meleeHoldOverDirX = 0.0D;
 		st.meleeHoldOverDirZ = 0.0D;
 		st.meleeDashAttack = false;
-		st.meleeDashMoving = false;
 		st.meleeDashStunHits.clear();
 		st.kineticSwordAttack = false;
 		st.kineticSwordReturn = false;
@@ -10775,7 +10717,6 @@ public class TkGunServer implements ModInitializer {
 		st.meleeHoldOverDirX = -Math.sin(yaw);
 		st.meleeHoldOverDirZ = Math.cos(yaw);
 		st.meleeDashAttack = false;
-		st.meleeDashMoving = false;
 		st.meleeDashStunHits.clear();
 		st.kineticSwordAttack = false;
 		st.kineticSwordReturn = false;
@@ -10821,7 +10762,6 @@ public class TkGunServer implements ModInitializer {
 		st.meleeAtk3Lunge = false;
 		st.meleeHoldOverHits = 0;
 		st.meleeDashAttack = false;
-		st.meleeDashMoving = false;
 		st.meleeDashStunHits.clear();
 		st.meleePlayedSoundCues.clear();
 		st.kineticSwordAttack = false;
@@ -10882,7 +10822,6 @@ public class TkGunServer implements ModInitializer {
 		st.meleeAtk3Lunge = false;
 		st.meleeHoldOverHits = 0;
 		st.meleeDashAttack = false;
-		st.meleeDashMoving = false;
 		st.meleeDashStunHits.clear();
 		st.meleePlayedSoundCues.clear();
 		st.kineticSwordAttack = false;
@@ -11107,7 +11046,6 @@ public class TkGunServer implements ModInitializer {
 		st.meleeHoldOverHits = 0;
 		st.meleePlayedSoundCues.clear();
 		st.meleeDashAttack = false;
-		st.meleeDashMoving = false;
 		st.meleeDashStunHits.clear();
 		st.kineticSwordAttack = false;
 		st.kineticSwordReturn = false;
@@ -11536,7 +11474,6 @@ public class TkGunServer implements ModInitializer {
 		st.meleeAtk4Empowered = false;
 		st.meleePlayedSoundCues.clear();
 		st.meleeDashAttack = true;
-		st.meleeDashMoving = false;
 		st.kineticSwordAttack = false;
 		st.kineticSwordReturn = false;
 		st.kineticSwordQueued = false;
@@ -11566,7 +11503,6 @@ public class TkGunServer implements ModInitializer {
 		st.meleeDashStunFromZ = player.getZ();
 		st.dashUntil = 0L;
 		st.speedBoostUntil = 0L;
-		st.slideBoostApplied = false;
 		st.dashSyncActive = false;
 		st.lastMeleeAt = now;
 		st.deployed = false;
@@ -11576,7 +11512,6 @@ public class TkGunServer implements ModInitializer {
 		player.upwardSpeed = 0.0F;
 		setState(player.getServer(), player, TkGun.State.MELEE,
 				TkGun.MELEE_DASH_TOTAL_TICKS);
-		st.meleeDashMoving = true;
 		playMeleeAnimationSounds(player, st, "ATK_run", 0.0D);
 		double initialSpeed = 2.0D * TkGun.MELEE_DASH_DISTANCE
 				/ TkGun.MELEE_DASH_MOVE_TICKS;
@@ -11820,15 +11755,7 @@ public class TkGunServer implements ModInitializer {
 				MeleeImpactService.sendCameraShake(player,
 						MeleeImpactService.ticksForStep(st.meleeCombo), false);
 			}
-			if (st.meleeCombo == 3 && st.meleeAtk3Lunge) {
-				Vec3d knockbackForward = horizontalForward(st.meleeDashAimYaw);
-				player.getServerWorld().spawnParticles(
-						net.minecraft.particle.ParticleTypes.SWEEP_ATTACK,
-						player.getX() + knockbackForward.x * 1.5D,
-						player.getY() + 1.0D,
-						player.getZ() + knockbackForward.z * 1.5D,
-						3, 0.35D, 0.25D, 0.35D, 0.0D);
-			} else {
+			if (!(st.meleeCombo == 3 && st.meleeAtk3Lunge)) {
 				performMeleeHit(player, st, st.meleeCombo);
 				if (!TkGun.isMeleeExReadyStep(st.meleeCombo)) {
 					startVeritasMeleeLunge(player, st, now, st.meleeCombo);
@@ -12136,9 +12063,7 @@ public class TkGunServer implements ModInitializer {
 				TkGun.MELEE_DASH_DISTANCE, player.getName().getString());
 		st.dashUntil = 0L;
 		st.speedBoostUntil = 0L;
-		st.slideBoostApplied = false;
 		st.meleeDashAttack = false;
-		st.meleeDashMoving = false;
 		st.meleeDashStunHits.clear();
 		// Dash attacks terminate the current normal combo; the next attack
 		// after hard-stop/recovery starts from ATK_1.
@@ -12200,14 +12125,6 @@ public class TkGunServer implements ModInitializer {
 			MeleeImpactService.apply(player, hitTargets,
 					knockbackForward,
 					MeleeImpactService.ticksForStep(step), critical, false);
-		}
-		if (step != 2 && step != 5) {
-			player.getServerWorld().spawnParticles(
-					net.minecraft.particle.ParticleTypes.SWEEP_ATTACK,
-					player.getX() + knockbackForward.x * 1.5D,
-					player.getY() + 1.0D,
-					player.getZ() + knockbackForward.z * 1.5D,
-					3, 0.35D, 0.25D, 0.35D, 0.0D);
 		}
 	}
 
@@ -13599,7 +13516,6 @@ public class TkGunServer implements ModInitializer {
 		st.fallbackRollReadyAt = 0;
 		st.dodgeLockUntil = 0;
 		st.dodgeBlockUntil = 0;
-		st.slideCooldownUntil = 0;
 		st.lastDodgeAt = 0;
 		st.lastDodgeKind = 0;
 		st.rollFallbackPending = false;
@@ -13612,7 +13528,6 @@ public class TkGunServer implements ModInitializer {
 		st.fallbackRollReadyAt = 0;
 		st.dodgeLockUntil = 0;
 		st.dodgeBlockUntil = 0;
-		st.slideCooldownUntil = 0;
 		st.lastDodgeAt = 0;
 		st.lastDodgeKind = 0;
 		st.rollFallbackPending = false;
@@ -13688,17 +13603,6 @@ public class TkGunServer implements ModInitializer {
 				"[mechaniciancombat] Melee dodge boost ended ({}) player={}",
 				reason, player.getName().getString());
 		rebroadcast(player);
-	}
-
-	private static boolean isMovingBackward(ServerPlayerEntity player) {
-		Vec3d velocity = new Vec3d(
-				player.getVelocity().x, 0.0D, player.getVelocity().z);
-		if (velocity.lengthSquared() < 0.0004D) {
-			return false;
-		}
-		double yaw = Math.toRadians(player.getYaw());
-		Vec3d forward = new Vec3d(-Math.sin(yaw), 0.0D, Math.cos(yaw));
-		return velocity.normalize().dotProduct(forward) < -0.35D;
 	}
 
 	private static void startGunJumpAction(ServerPlayerEntity player) {
@@ -14424,7 +14328,6 @@ public class TkGunServer implements ModInitializer {
 		st.focusRamp = 0;
 		st.dashUntil = 0L;
 		st.speedBoostUntil = 0L;
-		st.slideBoostApplied = false;
 		st.dashSyncActive = false;
 		st.skillJumpStartedAt = now;
 		st.skillJumpAirborne = false;
@@ -14434,7 +14337,6 @@ public class TkGunServer implements ModInitializer {
 		st.basicCombatJumpHeld = false;
 		st.skillJumpHovering = false;
 		st.skillJumpHoverConsumed = false;
-		st.skillJumpHoverQueued = false;
 		st.skillJumpThrusterFlight = false;
 		st.skillJumpHoverUntil = 0L;
 		st.skillFallAttackQueued = false;
@@ -14655,7 +14557,6 @@ public class TkGunServer implements ModInitializer {
 		}
 		st.dashUntil = 0;
 		st.speedBoostUntil = 0;
-		st.slideBoostApplied = false;
 		GunStateMachine.clearDash(player);
 		if (fromSlide) {
 			applySlideFastFocusInertia(player, st, now);
@@ -15842,7 +15743,6 @@ public class TkGunServer implements ModInitializer {
 				if (!st.skillJumpHoverConsumed) {
 					st.skillJumpHoverConsumed = true;
 					if (holdingSilentStorm(player)) {
-						st.skillJumpHoverQueued = false;
 						// Thruster hover removed: Silent Storm always auto-dives from apex,
 						// retaining thruster boost (2x jump distance + shockwave/slide boost).
 						boolean thrusterBoost = st.skillJumpThrusterFlight
@@ -15857,7 +15757,6 @@ public class TkGunServer implements ModInitializer {
 						startSkillFallAttack(player, st, now, thrusterBoost);
 						return;
 					}
-					st.skillJumpHoverQueued = false;
 				}
 				if (st.skillFallAttackQueued) {
 					startSkillFallAttack(player, st, now);
@@ -16105,36 +16004,6 @@ public class TkGunServer implements ModInitializer {
 		}
 	}
 
-	private static boolean startSkillJumpHover(ServerPlayerEntity player,
-			PState st, long now) {
-		if (!holdingSilentStorm(player)
-				|| !com.tk.gun.item.BackpackUpgradeData.canUseJumpThruster(
-						com.tk.gun.item.BackpackPlatform.stack(player))) {
-			return false;
-		}
-		long activeUntil = st.skillJumpStartedAt
-				+ TkGun.SKILL_JUMP_THRUSTER_MAX_TICKS;
-		if (!st.skillJumpThrusterFlight
-				&& !beginBackpackSpecialThrust(player, now, activeUntil)) {
-			return false;
-		}
-		BackpackCharge bpState = BACKPACK_STATES.get(player.getUuid());
-		if (bpState != null && bpState.specialThrustActive) {
-			bpState.specialThrustUntil = Math.max(bpState.specialThrustUntil, activeUntil);
-		}
-		st.skillJumpHovering = true;
-		st.skillJumpHoverUntil = now + TkGun.SKILL_JUMP_HOVER_TICKS;
-		st.skillJumpThrusterFlight = true;
-		player.setNoGravity(true);
-		player.fallDistance = 0.0F;
-		player.setVelocity(0.0D, 0.0D, 0.0D);
-		player.velocityModified = true;
-		rebroadcast(player);
-		TkGun.LOGGER.info("[mechaniciancombat] Silent Storm apex hover {} tick with jump thruster player={}",
-				TkGun.SKILL_JUMP_HOVER_TICKS, player.getName().getString());
-		return true;
-	}
-
 	private static void endSkillJumpHover(ServerPlayerEntity player, PState st) {
 		st.skillJumpHovering = false;
 		st.skillJumpHoverUntil = 0L;
@@ -16158,7 +16027,6 @@ public class TkGunServer implements ModInitializer {
 			return;
 		}
 		st.skillJumpFalling = true;
-		st.skillJumpHoverQueued = false;
 		st.skillFallAttackQueued = false;
 		st.skillFallDiveStarted = true;
 		st.skillFallImpactDone = false;
@@ -17266,7 +17134,6 @@ public class TkGunServer implements ModInitializer {
 		// roll speed window so the landing does not become a no-op.
 		st.lastDodgeAt = now;
 		st.speedBoostUntil = 0;
-		st.slideBoostApplied = false;
 		st.lastDodgeKind = 1;
 		st.dashUntil = now + GunStateMachine.dashTicksFor(player);
 		st.rollRequestX = facing.x;
@@ -17386,18 +17253,15 @@ public class TkGunServer implements ModInitializer {
 		long now = player.getWorld().getTime();
 		st.lastDodgeKind = 2;
 		st.slideUntil = 0;                 // 允许立刻起铲
-		st.slideCooldownUntil = 0;
 		Vec3d look = player.getRotationVec(1.0F);
 		Vec3d flat = new Vec3d(look.x, 0.0, look.z).normalize();
 		st.slideDurationTicks = TkGun.SLIDE_TICKS;
 		st.slideUntil = now + st.slideDurationTicks;
 		st.slideDirX = flat.x;
 		st.slideDirZ = flat.z;
-		st.slideStart = now;
 		st.slideFromX = player.getX();
 		st.slideFromZ = player.getZ();
 		st.slideMeasuring = true;
-		st.slideBoostApplied = false;
 		st.veritasRollDashActive = false;
 		st.veritasRollDashStillTicks = 0;
 		st.slideDistanceMultiplier = 1.0D;
@@ -17564,11 +17428,8 @@ public class TkGunServer implements ModInitializer {
 		st.slideDirZ = flat.z;
 		st.slideFromX = player.getX();
 		st.slideFromZ = player.getZ();
-		st.slideStart = now;
 		st.slideUntil = now + st.slideDurationTicks;
-		st.slideCooldownUntil = now + TkGun.SLIDE_COOLDOWN;
 		st.slideMeasuring = true;
-		st.slideBoostApplied = false;
 		st.veritasRollDashActive = false;
 		st.veritasRollDashStillTicks = 0;
 		setState(player.getServer(), player, TkGun.State.SLIDE, st.slideDurationTicks);
@@ -17659,7 +17520,6 @@ public class TkGunServer implements ModInitializer {
 		st.armorDodgeDimension =
 				player.getWorld().getRegistryKey().getValue().toString();
 		st.speedBoostUntil = 0L;
-		st.slideBoostApplied = false;
 		// Full armor outside a gun never enters ROLL/SLIDE gun states or the
 		// roll-to-slide cycle. It only receives the roll and its speed reward.
 		st.state = TkGun.State.IDLE;
@@ -17871,7 +17731,6 @@ public class TkGunServer implements ModInitializer {
 		st.veritasRollDashQueued = false;
 		st.veritasStandingPressAt = 0L;
 		st.meleeDashAttack = false;
-		st.meleeDashMoving = false;
 		st.meleeReturning = false;
 		st.meleeSpLoadPhase = false;
 		st.veritasSpQueued = false;

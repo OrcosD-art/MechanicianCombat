@@ -178,10 +178,6 @@ public final class SoulAnchorRopeRenderer {
 		return HOLD_TEXTURE;
 	}
 
-	private static void clearTracking(int anchorId) {
-		HIT_STARTED_AT.remove(anchorId);
-	}
-
 	private static double textureBlocks(Identifier texture) {
 		if (texture == HOLD_TEXTURE) {
 			return CHAIN_TEXTURE_BLOCKS;
