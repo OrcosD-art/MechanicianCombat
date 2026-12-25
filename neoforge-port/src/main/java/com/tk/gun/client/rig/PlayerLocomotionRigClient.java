@@ -1,7 +1,11 @@
 package com.tk.gun.client.rig;
 
 import com.tk.gun.TkGun;
+import com.tk.gun.client.HunterSpearSkillClientState;
+import com.tk.gun.client.JumpBackpackClientState;
+import com.tk.gun.client.PlayerLocomotionAnimation;
 import com.tk.gun.client.SoulAnchorSkillClientState;
+import com.tk.gun.client.WarBannerSkillClientState;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.entity.EntityRenderer;
@@ -13,7 +17,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/** Runs the hidden normal locomotion rig without replacing the vanilla body. */
+/** Runs the hidden GeckoLib player rig (locomotion, backpack flight, non-weapon skills, preview). */
 public final class PlayerLocomotionRigClient {
 	private static EntityRendererFactory.Context context;
 	private static final Map<UUID, RigBundle> RIGS = new HashMap<>();
@@ -31,6 +35,10 @@ public final class PlayerLocomotionRigClient {
 			float yaw, float tickDelta, MatrixStack matrices,
 			VertexConsumerProvider consumers, int light) {
 		if (!shouldEvaluate(player)) {
+			if (player != null) {
+				PlayerLocomotionPoseBridge.clear(player.getUuid());
+				PlayerLocomotionSmoother.clearNormal(player.getUuid());
+			}
 			return;
 		}
 		RigBundle bundle = RIGS.get(player.getUuid());
@@ -44,7 +52,33 @@ public final class PlayerLocomotionRigClient {
 		renderer.render(player, yaw, tickDelta, matrices, consumers, light);
 	}
 
-	public static boolean shouldEvaluate(AbstractClientPlayerEntity player) {
+	public static boolean isJumpBackpackPoseActive(
+			AbstractClientPlayerEntity player) {
+		if (player == null || !player.isAlive() || TkGun.holdingGun(player)
+				|| SoulAnchorSkillClientState.active(player.getId())) {
+			return false;
+		}
+		JumpBackpackClientState.Phase phase =
+				JumpBackpackClientState.phase(player.getId());
+		return phase == JumpBackpackClientState.Phase.READY_TO_FLY
+				|| phase == JumpBackpackClientState.Phase.FLYING
+				|| phase == JumpBackpackClientState.Phase.FALLING
+				|| phase == JumpBackpackClientState.Phase.HOVERING;
+	}
+
+	public static boolean isSkillUpperActive(
+			AbstractClientPlayerEntity player) {
+		if (player == null || !player.isAlive()) {
+			return false;
+		}
+		int id = player.getId();
+		return HunterSpearSkillClientState.isActive(id)
+				|| (WarBannerSkillClientState.isActive(id)
+						&& !WarBannerSkillClientState.usesGunAnimation(id));
+	}
+
+	public static boolean shouldEvaluateOrdinaryLocomotion(
+			AbstractClientPlayerEntity player) {
 		return context != null && player != null && player.isAlive()
 				&& !player.isSpectator() && !player.isSneaking()
 				&& !player.hasVehicle() && !player.isFallFlying()
@@ -54,7 +88,18 @@ public final class PlayerLocomotionRigClient {
 				&& !player.getAbilities().flying
 				&& !player.hasStatusEffect(StatusEffects.LEVITATION)
 				&& !TkGun.holdingGun(player)
-				&& !SoulAnchorSkillClientState.active(player.getId());
+				&& !SoulAnchorSkillClientState.active(player.getId())
+				&& !isJumpBackpackPoseActive(player);
+	}
+
+	public static boolean shouldEvaluate(AbstractClientPlayerEntity player) {
+		if (context == null || player == null || !player.isAlive()) {
+			return false;
+		}
+		return PlayerLocomotionAnimation.isFixedIdlePreview(player.getId())
+				|| isSkillUpperActive(player)
+				|| isJumpBackpackPoseActive(player)
+				|| shouldEvaluateOrdinaryLocomotion(player);
 	}
 
 	public static boolean hasActivePose(

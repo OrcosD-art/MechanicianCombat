@@ -118,6 +118,11 @@ public final class GunClientState {
 		/** 滑铲结束后客户端本地屏蔽 Alt 的截止 tick（与服务器 1 秒锁对齐）。 */
 		public int localDodgeLockUntil;
 		public boolean active() {
+			if ((state == TkGun.State.SLIDE || state.isAimDeploy()) && total > 0) {
+				// Hold sliding / aim-deploy tail briefly across the client/server
+				// packet boundary until SLIDE_TO_*/AIM_HOLD arrives.
+				return elapsed < total + 2;
+			}
 			return state.isSustainedHold() || (total > 0 && elapsed < total);
 		}
 

@@ -14,7 +14,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
-/** Evaluates the hidden normal-player rig and captures its evaluated hierarchy. */
+/** Evaluates the hidden GeckoLib player rig and captures its evaluated hierarchy. */
 public final class PlayerLocomotionRigRenderer
 		extends GeoReplacedEntityRenderer<AbstractClientPlayerEntity,
 				PlayerLocomotionRig> {
@@ -33,7 +33,7 @@ public final class PlayerLocomotionRigRenderer
 	public void renderCubesOfBone(MatrixStack poseStack, GeoBone bone,
 			VertexConsumer buffer, int packedLight, int packedOverlay,
 			int colour) {
-		// The ordinary player path continues to render the vanilla body.
+		// The vanilla PlayerEntityRenderer renders the skin, armor, and equipment layers.
 	}
 
 	@Override
@@ -56,6 +56,10 @@ public final class PlayerLocomotionRigRenderer
 		if (currentFrame && "body".equals(bone.getName())) {
 			PlayerLocomotionPoseBridge.capture(
 					entity.getId(), pose, partialTick,
+					animatable.isBasePoseActive(),
+					animatable.isJumpBackpackActive(),
+					animatable.isFixedIdlePreviewActive(),
+					animatable.isSkillUpperActive(),
 					animatable.isLandingOverlayActive());
 		}
 	}

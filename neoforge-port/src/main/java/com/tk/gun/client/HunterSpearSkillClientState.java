@@ -31,7 +31,6 @@ public final class HunterSpearSkillClientState {
 				player.getUuid(), payload.startedAt(),
 				payload.startedAt() + payload.durationTicks()));
 		MARKERS.remove(payload.playerEntityId());
-		HunterSpearPlayerAnimation.play(player);
 	}
 
 	public static void updateMarker(int playerId, Vec3d marker) {
@@ -77,7 +76,6 @@ public final class HunterSpearSkillClientState {
 			if (now < item.getValue().endsAt()) {
 				continue;
 			}
-			HunterSpearPlayerAnimation.clear(item.getValue().playerUuid());
 			MARKERS.remove(item.getKey());
 			iterator.remove();
 		}
@@ -86,7 +84,6 @@ public final class HunterSpearSkillClientState {
 	public static void reset() {
 		ENTRIES.clear();
 		MARKERS.clear();
-		HunterSpearPlayerAnimation.clearAll();
 	}
 
 	private HunterSpearSkillClientState() {

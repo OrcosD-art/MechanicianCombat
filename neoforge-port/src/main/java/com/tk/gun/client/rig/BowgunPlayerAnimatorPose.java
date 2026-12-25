@@ -4,14 +4,12 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.tk.gun.TkGun;
+import com.tk.gun.client.PlayerLocomotionAnimation;
 import com.tk.gun.client.SoulAnchorSkillClientState;
-import dev.kosmx.playerAnim.api.TransformType;
-import dev.kosmx.playerAnim.api.layered.IAnimation;
-import dev.kosmx.playerAnim.core.util.Vec3f;
-import dev.kosmx.playerAnim.minecraftApi.PlayerAnimationAccess;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.model.ModelPart;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
+import net.minecraft.client.render.entity.model.PlayerEntityModel;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.util.Identifier;
 import org.joml.Matrix4f;
@@ -26,15 +24,21 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Bridges evaluated GeckoLib body poses into PlayerAnimator's vanilla player model. */
-public final class BowgunPlayerAnimatorPose implements IAnimation {
-	/**
-	 * Better Combat owns its attack layer at priority 2000. Holding a gun must
-	 * keep the GeckoLib-evaluated pose authoritative over stale attack layers.
-	 * Jump-backpack clips are explicitly excluded below and retain their own
-	 * higher-level visuals.
-	 */
-	private static final int LAYER_PRIORITY = 2100;
+/**
+ * Pure GeckoLib-to-vanilla {@link PlayerEntityModel} pose bridge.
+ *
+ * <p>Consumes evaluated GeckoLib bone poses from {@link BowgunRigRenderer} and
+ * {@link PlayerLocomotionRigRenderer} and writes them directly onto the vanilla
+ * {@link PlayerEntityModel} parts inside {@code PlayerModelPoseMixin}, removing
+ * any runtime dependency on PlayerAnimator while preserving full vanilla skin,
+ * mechanician armor, backpack, and third-party equipment rendering.
+ */
+public final class BowgunPlayerAnimatorPose {
+	public enum TransformKind {
+		POSITION,
+		ROTATION
+	}
+
 	private static final boolean TRACE =
 			System.getProperty("mechaniciancombat.posebridge") != null;
 	private static final Set<String> TRACED_PARTS = ConcurrentHashMap.newKeySet();
@@ -51,22 +55,26 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 	private static ClientWorld cachedWorld;
 	private static final Map<Identifier, Map<String, Set<String>>> ANIMATION_CHANNELS =
 			new ConcurrentHashMap<>();
+	/** Active entity id currently inside PlayerEntityRenderer.render (guards 1st-person hands). */
+	private static int renderingPlayerId = -1;
 
-	private final AbstractClientPlayerEntity player;
-
-	private BowgunPlayerAnimatorPose(AbstractClientPlayerEntity player) {
-		this.player = player;
+	private BowgunPlayerAnimatorPose() {
 	}
 
 	public static void register() {
-		if (!FabricLoader.getInstance().isModLoaded("playeranimator")) {
-			TkGun.LOGGER.error("[mechaniciancombat] PlayerAnimator 未加载，无法启用原版玩家枪械动画");
-			return;
-		}
-		PlayerAnimationAccess.REGISTER_ANIMATION_EVENT.register(
-				(player, stack) -> stack.addAnimLayer(
-						LAYER_PRIORITY, new BowgunPlayerAnimatorPose(player)));
-		TkGun.LOGGER.info("[mechaniciancombat] 已注册 PlayerAnimator 原版玩家姿势桥接");
+		TkGun.LOGGER.info("[mechaniciancombat] 已启用纯 GeckoLib 原版玩家姿势桥接（无 PlayerAnimator 依赖）");
+	}
+
+	public static void beginPlayerRender(int playerId) {
+		renderingPlayerId = playerId;
+	}
+
+	public static void endPlayerRender() {
+		renderingPlayerId = -1;
+	}
+
+	public static boolean isInPlayerRender(int playerId) {
+		return renderingPlayerId == playerId;
 	}
 
 	public static void capture(int playerId, Identifier animationResource,
@@ -82,20 +90,14 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 		for (String animation : activeAnimations) {
 			channels.addAll(knownChannels.getOrDefault(animation, Set.of()));
 		}
-		// The GeckoLib rig has already evaluated these bones for this frame.
-		// Do not let a one-tick animation-name/cache mismatch drop the entire
-		// upper body back to the vanilla pose.
 		channels.addAll(REQUIRED_UPPER_CHANNELS);
 		SoulAnchorSkillClientState.Entry anchor =
 				SoulAnchorSkillClientState.get(playerId);
 		if (SoulAnchorSkillClientState.ready(playerId)
 				|| anchor != null && !anchor.gunHeld()) {
-			// Ready and every non-gun anchor phase leave direct head rotation to
-			// vanilla/PlayerAnimator while the chest still carries the body pose.
 			channels.remove("head.rotation");
 		}
 		BonePose chest = pose.get("chest");
-		// The walk_* chest bob is added by the renderer, not authored in JSON.
 		if (chest != null && chest.y() != 0.0F) {
 			channels.add("chest.position");
 		}
@@ -107,8 +109,6 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 				&& previous != null
 				&& gameTime - previous.gameTime() <= 2L
 				&& !pose.keySet().containsAll(REQUIRED_POSE_BONES)) {
-			// A single incomplete GeckoLib pass must not collapse the vanilla
-			// player model back to bind pose for upper body or arms.
 			Map<String, BonePose> mergedPose = new HashMap<>(previous.bones());
 			mergedPose.putAll(pose);
 			Set<String> mergedChannels = new HashSet<>(previous.channels());
@@ -123,41 +123,88 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 	public static void clear() {
 		POSES.clear();
 		cachedWorld = null;
+		renderingPlayerId = -1;
 	}
 
 	public static void clear(int playerId) {
 		POSES.remove(playerId);
 	}
 
-	@Override
-	public boolean isActive() {
-		boolean active = player.isAlive() && (TkGun.holdingGun(player)
-				|| SoulAnchorSkillClientState.active(player.getId()));
+	public static boolean isWeaponPoseActive(AbstractClientPlayerEntity player) {
+		if (player == null || !player.isAlive()) {
+			return false;
+		}
+		boolean active = TkGun.holdingGun(player)
+				|| SoulAnchorSkillClientState.active(player.getId());
 		if (!active) {
 			POSES.remove(player.getId());
 		}
 		return active;
 	}
 
-	@Override
-	public Vec3f get3DTransform(String part, TransformType type,
-			float tickDelta, Vec3f fallback) {
-		if (!isActive()) {
-			return fallback;
+	/**
+	 * Applies the unified GeckoLib pose stack directly onto the vanilla
+	 * {@link PlayerEntityModel} parts and syncs all outer skin overlay layers.
+	 */
+	public static void applyToModel(AbstractClientPlayerEntity player,
+			PlayerEntityModel<?> model) {
+		if (player == null || model == null || !player.isAlive()
+				|| player.getWorld() == null) {
+			return;
 		}
-		if (usesPlainAnchorAirLegs(player.getId())
-				&& ("leftLeg".equals(part) || "rightLeg".equals(part))) {
-			// Non-gun chain clips only own the upper body while airborne.
-			// Returning the lower-layer transform preserves jump/fall legs.
-			return fallback;
-		}
-		PoseSnapshot snapshot = POSES.get(player.getId());
-		if (snapshot == null || player.getWorld() == null
-				|| cachedWorld != player.getWorld()) {
-			return fallback;
+		int playerId = player.getId();
+		boolean applied = false;
+
+		// Layer 1: Base full-body pose (fixed preview > weapon/anchor > jump backpack / ordinary locomotion)
+		if (PlayerLocomotionAnimation.isFixedIdlePreview(playerId)) {
+			applied = PlayerLocomotionPoseBridge.applyBasePose(player, model);
+		} else if (isWeaponPoseActive(player)) {
+			PoseSnapshot snapshot = POSES.get(playerId);
+			if (snapshot != null && cachedWorld == player.getWorld()) {
+				boolean plainAirLegs = usesPlainAnchorAirLegs(playerId);
+				applySnapshotPart(model.body, "torso", snapshot, playerId);
+				applySnapshotPart(model.head, "head", snapshot, playerId);
+				applySnapshotPart(model.leftArm, "leftArm", snapshot, playerId);
+				applySnapshotPart(model.rightArm, "rightArm", snapshot, playerId);
+				if (plainAirLegs) {
+					PlayerLocomotionPoseBridge.applyLegsOnly(player, model);
+				} else {
+					applySnapshotPart(model.leftLeg, "leftLeg", snapshot, playerId);
+					applySnapshotPart(model.rightLeg, "rightLeg", snapshot, playerId);
+				}
+				applied = true;
+			}
+		} else {
+			applied = PlayerLocomotionPoseBridge.applyBasePose(player, model);
 		}
 
-		String[] path = switch (part) {
+		// Layer 2: Upper-body non-weapon skill overlay (hunter_spear_deploy / non-gun flag_skill)
+		if (PlayerLocomotionPoseBridge.applySkillUpperOverlay(player, model)) {
+			applied = true;
+		}
+
+		if (applied) {
+			model.hat.copyTransform(model.head);
+			model.jacket.copyTransform(model.body);
+			model.leftSleeve.copyTransform(model.leftArm);
+			model.rightSleeve.copyTransform(model.rightArm);
+			model.leftPants.copyTransform(model.leftLeg);
+			model.rightPants.copyTransform(model.rightLeg);
+		}
+	}
+
+	private static void applySnapshotPart(ModelPart part, String partName,
+			PoseSnapshot snapshot, int playerId) {
+		String[] path = pathFor(partName);
+		if (path == null) {
+			return;
+		}
+		trace(playerId, snapshot, path, partName);
+		applyPathToPart(part, path, snapshot.bones(), snapshot.channels(), true, true);
+	}
+
+	static String[] pathFor(String part) {
+		return switch (part) {
 			case "torso" -> new String[]{"body", "chest"};
 			case "head" -> new String[]{"body", "chest", "head"};
 			case "leftArm" -> new String[]{"body", "chest", "arm_left"};
@@ -166,11 +213,27 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 			case "rightLeg" -> new String[]{"body", "leg_right"};
 			default -> null;
 		};
-		if (path == null) {
-			return fallback;
+	}
+
+	static void applyPathToPart(ModelPart part, String[] path,
+			Map<String, BonePose> bones, Set<String> channels,
+			boolean applyPosition, boolean applyRotation) {
+		if (applyPosition) {
+			Vector3f fallbackPos = new Vector3f(part.pivotX, part.pivotY, part.pivotZ);
+			Vector3f pos = transform(path, bones, channels,
+					TransformKind.POSITION, fallbackPos);
+			part.pivotX = pos.x;
+			part.pivotY = pos.y;
+			part.pivotZ = pos.z;
 		}
-		trace(snapshot, path, part, type);
-		return transform(path, snapshot.bones(), snapshot.channels(), type, fallback);
+		if (applyRotation) {
+			Vector3f fallbackRot = new Vector3f(part.pitch, part.yaw, part.roll);
+			Vector3f rot = transform(path, bones, channels,
+					TransformKind.ROTATION, fallbackRot);
+			part.pitch = rot.x;
+			part.yaw = rot.y;
+			part.roll = rot.z;
+		}
 	}
 
 	/**
@@ -191,18 +254,14 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 				&& !player.isOnGround();
 	}
 
-	static Vec3f transform(String[] path, Map<String, BonePose> bones,
-			Set<String> channels, TransformType type, Vec3f fallback) {
+	static Vector3f transform(String[] path, Map<String, BonePose> bones,
+			Set<String> channels, TransformKind type, Vector3f fallback) {
 		String directName = path[path.length - 1];
 		boolean armPath = directName.equals("arm_left")
 				|| directName.equals("arm_right");
-		if (armPath && type == TransformType.POSITION) {
+		if (armPath && type == TransformKind.POSITION) {
 			BonePose arm = bones.get(directName);
 			if (arm != null) {
-				// Move only the arm origin through the body/chest parents.
-				// The arm's own rotation happens around that origin and must not
-				// participate in shoulder-position reconstruction. Including it
-				// against a vanilla fallback pivot caused visible drift.
 				Matrix4f parent = new Matrix4f();
 				for (String parentName : new String[]{"body", "chest"}) {
 					BonePose pose = bones.getOrDefault(
@@ -225,13 +284,13 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 						arm.pivotZ() + arm.z());
 				Vector3f delta = parent.transformPosition(armOrigin)
 						.sub(restPivot);
-				return new Vec3f(
-						fallback.getX() - delta.x(),
-						fallback.getY() - delta.y(),
-						fallback.getZ() + delta.z());
+				return new Vector3f(
+						fallback.x - delta.x,
+						fallback.y - delta.y,
+						fallback.z + delta.z);
 			}
 		}
-		if (type == TransformType.ROTATION) {
+		if (type == TransformKind.ROTATION) {
 			Quaternionf combined = new Quaternionf();
 			boolean hasRotation = false;
 			for (int i = 0; i < path.length - 1; i++) {
@@ -254,7 +313,7 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 			}
 			return hasRotation ? eulerZYX(combined.normalize()) : fallback;
 		}
-		if (type != TransformType.POSITION) {
+		if (type != TransformKind.POSITION) {
 			return fallback;
 		}
 
@@ -292,12 +351,12 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 
 		// Convert the vanilla model-part pivot into GeckoLib's model basis.
 		Vector3f targetPivot = new Vector3f(
-				-fallback.getX(), 24.0F - fallback.getY(), fallback.getZ());
+				-fallback.x, 24.0F - fallback.y, fallback.z);
 		Vector3f movedPivot = transform.transformPosition(
 				new Vector3f(targetPivot));
 		Vector3f delta = movedPivot.sub(targetPivot);
-		return new Vec3f(fallback.getX() - delta.x(),
-				fallback.getY() - delta.y(), fallback.getZ() + delta.z());
+		return new Vector3f(fallback.x - delta.x,
+				fallback.y - delta.y, fallback.z + delta.z);
 	}
 
 	private static Vector3f localTranslation(BonePose pose) {
@@ -318,12 +377,12 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 				pose.rotZ(), -pose.rotY(), -pose.rotX());
 	}
 
-	private static Quaternionf rotation(Vec3f pose) {
+	private static Quaternionf rotation(Vector3f pose) {
 		return new Quaternionf().rotationZYX(
-				pose.getZ(), pose.getY(), pose.getX());
+				pose.z, pose.y, pose.x);
 	}
 
-	private static Vec3f eulerZYX(Quaternionf q) {
+	private static Vector3f eulerZYX(Quaternionf q) {
 		float x = (float) Math.atan2(
 				2.0F * (q.w * q.x + q.y * q.z),
 				1.0F - 2.0F * (q.x * q.x + q.y * q.y));
@@ -332,15 +391,15 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 		float z = (float) Math.atan2(
 				2.0F * (q.w * q.z + q.x * q.y),
 				1.0F - 2.0F * (q.y * q.y + q.z * q.z));
-		return new Vec3f(x, y, z);
+		return new Vector3f(x, y, z);
 	}
 
-	private void trace(PoseSnapshot snapshot, String[] path,
-			String part, TransformType type) {
+	private static void trace(int playerId, PoseSnapshot snapshot,
+			String[] path, String part) {
 		if (!TRACE) {
 			return;
 		}
-		String key = player.getId() + ":" + part + ":" + type;
+		String key = playerId + ":" + part;
 		if (!TRACED_PARTS.add(key)) {
 			return;
 		}
@@ -353,8 +412,8 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 				}
 			}
 		}
-		TkGun.LOGGER.info("[mechaniciancombat] PlayerAnimator 姿势回调：player={} part={} type={} channels={}",
-				player.getId(), part, type, active);
+		TkGun.LOGGER.info("[mechaniciancombat] GeckoLib 姿势写回：player={} part={} channels={}",
+				playerId, part, active);
 	}
 
 	private static Map<String, Set<String>> channels(Identifier id) {
@@ -395,15 +454,10 @@ public final class BowgunPlayerAnimatorPose implements IAnimation {
 				parsed.put(animation.getKey(), Set.copyOf(keys));
 			}
 		} catch (Exception exception) {
-			TkGun.LOGGER.error("[mechaniciancombat] 读取 PlayerAnimator 姿势通道失败：{}",
+			TkGun.LOGGER.error("[mechaniciancombat] 读取 GeckoLib 姿势通道失败：{}",
 					id, exception);
 		}
 		return Map.copyOf(parsed);
-	}
-
-	@Override
-	public void setupAnim(float tickDelta) {
-		// The GeckoLib rig and PlayerAnimator both use current render partial ticks.
 	}
 
 	public record BonePose(float x, float y, float z,

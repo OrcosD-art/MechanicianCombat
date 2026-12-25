@@ -42,13 +42,6 @@ ordering = "AFTER"
 side = "BOTH"
 
 [[dependencies.mechaniciancombat]]
-modId = "playeranimator"
-type = "required"
-versionRange = "*"
-ordering = "AFTER"
-side = "BOTH"
-
-[[dependencies.mechaniciancombat]]
 modId = "accessories"
 type = "required"
 versionRange = "[1.1.0-beta.54,)"

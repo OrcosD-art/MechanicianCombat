@@ -79,6 +79,19 @@ public class TkGunClient implements ClientModInitializer {
 	/** Tracks whether a held/pressed dodge pre-input was already forwarded during the current Silent Storm FALL_ATTACK. */
 	private static boolean silentStormFallDodgeSent = false;
 	private static boolean kineticSwordMoveInput = false;
+	private static boolean heavySprintLastEligible = false;
+	private static boolean heavySprintLastDashing = false;
+	private static boolean heavySprintLastMoving = false;
+	private static double heavySprintLastDirX = 0.0D;
+	private static double heavySprintLastDirZ = 0.0D;
+	private static double heavySprintLastSpeed = 0.0D;
+	private static boolean heavySprintInertiaActive = false;
+	private static double heavySprintInertiaDirX = 0.0D;
+	private static double heavySprintInertiaDirZ = 0.0D;
+	private static double heavySprintInertiaSpeed = 0.0D;
+	private static int heavySprintInertiaElapsed = 0;
+	private static double heavySprintPrevX = Double.NaN;
+	private static double heavySprintPrevZ = Double.NaN;
 	private static boolean kineticSwordBackwardInput = false;
 	private static int kineticSwordSpecialPacketShotSeq = -1;
 	private static boolean kineticSwordSpecialKeyDown = false;
@@ -445,7 +458,10 @@ public class TkGunClient implements ClientModInitializer {
 		double fz = Math.cos(radians);
 		double rx = -Math.cos(radians);
 		double rz = -Math.sin(radians);
-		boolean sprinting = client.player.isSprinting() || GunClientState.dashing(entityId);
+		boolean sprintBlocked = isModSprintRestricted(client.player)
+				&& !GunClientState.dashing(entityId);
+		boolean sprinting = !sprintBlocked
+				&& (client.player.isSprinting() || GunClientState.dashing(entityId));
 		double speed = sprinting ? 0.28D : 0.216D;
 		move.dx = (fx * forwardInput + rx * sideInput) * speed;
 		move.dz = (fz * forwardInput + rz * sideInput) * speed;
@@ -453,9 +469,250 @@ public class TkGunClient implements ClientModInitializer {
 		move.z = client.player.getZ();
 		move.yaw = yaw;
 		move.until = ticks + MOVING_HOLD_TICKS;
+		move.allowSpeedRunFallback = !sprintBlocked;
 		move.sprinting = sprinting;
 		move.aiming = GunCamera.aiming(client);
 		move.walkBobWeight = sprinting ? 0.0F : 1.0F;
+	}
+
+	private static boolean isHeavySprintInertiaHoldingStandPose(
+			AbstractClientPlayerEntity player) {
+		if (!heavySprintInertiaActive || hasMovementInput(player.getId())) {
+			return false;
+		}
+		boolean veritas = TkGun.definition(player).id().equals(
+				TkGun.id("veritas_et_justitia"));
+		if (veritas && GunClientState.dashing(player.getId())
+				&& heavySprintInertiaElapsed
+						< TkGun.VERITAS_ROLL_DASH_STOP_TICKS + 2) {
+			// Keep Veritas in veritas_accelerated_run across the 3-tick stop
+			// window until roll_SP-Load arrives for a zero-seam handoff.
+			return false;
+		}
+		return true;
+	}
+
+	public static void cancelHeavySprintInertia() {
+		heavySprintInertiaActive = false;
+		heavySprintInertiaDirX = 0.0D;
+		heavySprintInertiaDirZ = 0.0D;
+		heavySprintInertiaSpeed = 0.0D;
+		heavySprintInertiaElapsed = 0;
+		heavySprintLastEligible = false;
+		heavySprintLastDashing = false;
+		heavySprintLastMoving = false;
+		heavySprintLastSpeed = 0.0D;
+		heavySprintPrevX = Double.NaN;
+		heavySprintPrevZ = Double.NaN;
+	}
+
+	/**
+	 * Applies weighty horizontal deceleration inertia when a heavy-cannon
+	 * player stops accelerated sprinting (releasing movement keys or boost
+	 * expiry), running right before {@code ClientPlayerEntity#travel} so there
+	 * is no 1-tick friction dip-and-bump.
+	 */
+	public static void tickHeavySprintInertiaPreTravel(MinecraftClient client,
+			net.minecraft.client.input.KeyboardInput input) {
+		if (client == null || client.player == null || client.world == null) {
+			cancelHeavySprintInertia();
+			return;
+		}
+		AbstractClientPlayerEntity player = client.player;
+		double curX = player.getX();
+		double curZ = player.getZ();
+		double stepDx = Double.isNaN(heavySprintPrevX) ? 0.0D : curX - heavySprintPrevX;
+		double stepDz = Double.isNaN(heavySprintPrevZ) ? 0.0D : curZ - heavySprintPrevZ;
+		heavySprintPrevX = curX;
+		heavySprintPrevZ = curZ;
+		double stepSpeed = Math.hypot(stepDx, stepDz);
+		if (stepSpeed > 2.0D) {
+			stepSpeed = 0.0D;
+		}
+
+		int entityId = player.getId();
+		boolean heavyCannon = TkGun.holdingGun(player) && !TkGun.isMeleeWeapon(player);
+		GunClientState.Entry entry = GunClientState.get(entityId);
+		boolean rollSpLoad = entry != null
+				&& entry.state == TkGun.State.MELEE
+				&& entry.meleeReturning
+				&& entry.shotIndex == TkGun.MELEE_ROLL_SP_LOAD_SHOT_INDEX;
+		boolean locomotionState = entry == null
+				|| entry.state == TkGun.State.IDLE
+				|| entry.state == TkGun.State.RUN
+				|| rollSpLoad;
+		boolean groundedNormal = player.isOnGround()
+				&& !player.getAbilities().flying
+				&& !player.isSpectator()
+				&& !player.hasVehicle()
+				&& !player.isTouchingWater()
+				&& !player.isSwimming()
+				&& !player.isFallFlying();
+		boolean actionFree = !isRollTriggerTick(client)
+				&& !GunClientState.focusish(entityId)
+				&& !WarBannerSkillClientState.isActive(entityId)
+				&& !SoulAnchorSkillClientState.active(entityId);
+		boolean eligible = heavyCannon && locomotionState && groundedNormal && actionFree;
+		if (!eligible) {
+			heavySprintInertiaActive = false;
+			heavySprintInertiaSpeed = 0.0D;
+			heavySprintInertiaElapsed = 0;
+			heavySprintLastEligible = false;
+			heavySprintLastDashing = false;
+			heavySprintLastMoving = false;
+			heavySprintLastSpeed = 0.0D;
+			return;
+		}
+
+		boolean dashingNow = GunClientState.dashing(entityId);
+		boolean movingNow = Math.abs(input.movementForward) > 1.0E-4F
+				|| Math.abs(input.movementSideways) > 1.0E-4F;
+
+		if (heavySprintLastEligible && heavySprintLastDashing && heavySprintLastMoving) {
+			if (stepSpeed >= TkGun.HEAVY_SPRINT_INERTIA_MIN_TRIGGER_SPEED) {
+				heavySprintLastDirX = stepDx / stepSpeed;
+				heavySprintLastDirZ = stepDz / stepSpeed;
+				heavySprintLastSpeed = stepSpeed;
+			} else {
+				heavySprintLastSpeed = stepSpeed;
+			}
+		}
+
+		boolean wasSprintingFast = heavySprintLastEligible
+				&& heavySprintLastDashing
+				&& heavySprintLastMoving
+				&& heavySprintLastSpeed >= TkGun.HEAVY_SPRINT_INERTIA_MIN_TRIGGER_SPEED;
+		boolean stoppedInput = wasSprintingFast && !movingNow;
+		boolean dashExpired = wasSprintingFast && !dashingNow;
+		if (!heavySprintInertiaActive && (stoppedInput || dashExpired)) {
+			heavySprintInertiaActive = true;
+			heavySprintInertiaDirX = heavySprintLastDirX;
+			heavySprintInertiaDirZ = heavySprintLastDirZ;
+			heavySprintInertiaSpeed = net.minecraft.util.math.MathHelper.clamp(
+					heavySprintLastSpeed * TkGun.HEAVY_SPRINT_INERTIA_START_SCALE,
+					TkGun.HEAVY_SPRINT_INERTIA_MIN_START_SPEED,
+					TkGun.HEAVY_SPRINT_INERTIA_MAX_SPEED);
+			heavySprintInertiaElapsed = 0;
+		}
+
+		if (heavySprintInertiaActive) {
+			boolean cancel = player.horizontalCollision
+					|| heavySprintInertiaElapsed >= TkGun.HEAVY_SPRINT_INERTIA_MAX_TICKS
+					|| heavySprintInertiaSpeed < TkGun.HEAVY_SPRINT_INERTIA_MIN_SPEED;
+			if (!cancel && movingNow) {
+				if (dashingNow) {
+					// Resuming movement during active accelerated sprint immediately hands back control.
+					cancel = true;
+				} else {
+					double yawRad = Math.toRadians(player.getYaw());
+					double inX = input.movementSideways * Math.cos(yawRad)
+							- input.movementForward * Math.sin(yawRad);
+					double inZ = input.movementForward * Math.cos(yawRad)
+							+ input.movementSideways * Math.sin(yawRad);
+					double inLen = Math.hypot(inX, inZ);
+					double dot = inLen > 1.0E-5D
+							? (inX / inLen) * heavySprintInertiaDirX
+									+ (inZ / inLen) * heavySprintInertiaDirZ
+							: 0.0D;
+					if (dot < 0.35D
+							|| heavySprintInertiaSpeed
+									<= TkGun.HEAVY_SPRINT_INERTIA_WALK_HANDOFF_SPEED) {
+						cancel = true;
+					}
+				}
+			}
+			if (cancel) {
+				heavySprintInertiaActive = false;
+				heavySprintInertiaSpeed = 0.0D;
+				heavySprintInertiaElapsed = 0;
+			} else {
+				double preSpeed = movingNow
+						? Math.max(0.0D, heavySprintInertiaSpeed
+								- TkGun.HEAVY_SPRINT_INERTIA_WALK_ACCEL_OFFSET)
+						: heavySprintInertiaSpeed;
+				var vel = player.getVelocity();
+				player.setVelocity(
+						heavySprintInertiaDirX * preSpeed,
+						vel.y,
+						heavySprintInertiaDirZ * preSpeed);
+				if (!movingNow && player.isSprinting()) {
+					player.setSprinting(false);
+				}
+				if (heavySprintInertiaElapsed % 2 == 0
+						&& heavySprintInertiaSpeed
+								>= TkGun.HEAVY_SPRINT_INERTIA_DUST_MIN_SPEED) {
+					spawnHeavySprintFrictionDust(client, player,
+							heavySprintInertiaDirX, heavySprintInertiaDirZ,
+							heavySprintInertiaSpeed, heavySprintInertiaElapsed);
+				}
+				heavySprintInertiaSpeed *= TkGun.HEAVY_SPRINT_INERTIA_DECAY;
+				heavySprintInertiaElapsed++;
+			}
+		}
+
+		heavySprintLastEligible = eligible;
+		heavySprintLastDashing = dashingNow;
+		heavySprintLastMoving = movingNow;
+		if (!dashingNow || !movingNow) {
+			heavySprintLastSpeed = 0.0D;
+		}
+	}
+
+	private static void spawnHeavySprintFrictionDust(MinecraftClient client,
+			AbstractClientPlayerEntity player, double dirX, double dirZ,
+			double speed, int elapsed) {
+		if (client.world == null || !player.isOnGround() || player.isTouchingWater()) {
+			return;
+		}
+		var rng = client.world.random;
+		double sideSign = ((elapsed / 2) % 2 == 0) ? -1.0D : 1.0D;
+		double sideX = -dirZ;
+		double sideZ = dirX;
+		double baseX = player.getX() + sideX * (sideSign * 0.17D) - dirX * 0.12D
+				+ (rng.nextDouble() - 0.5D) * 0.08D;
+		double baseZ = player.getZ() + sideZ * (sideSign * 0.17D) - dirZ * 0.12D
+				+ (rng.nextDouble() - 0.5D) * 0.08D;
+		double backSpeed = 0.022D + speed * 0.06D;
+		double vx = -dirX * backSpeed + sideX * (sideSign * 0.012D);
+		double vz = -dirZ * backSpeed + sideZ * (sideSign * 0.012D);
+		client.world.addParticle(net.minecraft.particle.ParticleTypes.CLOUD,
+				baseX, player.getY() + 0.12D + rng.nextDouble() * 0.06D, baseZ,
+				vx, 0.014D + rng.nextDouble() * 0.014D, vz);
+		if (speed >= 0.11D) {
+			double oppX = player.getX() - sideX * (sideSign * 0.14D) - dirX * 0.08D
+					+ (rng.nextDouble() - 0.5D) * 0.08D;
+			double oppZ = player.getZ() - sideZ * (sideSign * 0.14D) - dirZ * 0.08D
+					+ (rng.nextDouble() - 0.5D) * 0.08D;
+			client.world.addParticle(net.minecraft.particle.ParticleTypes.SMOKE,
+					oppX, player.getY() + 0.22D + rng.nextDouble() * 0.08D, oppZ,
+					vx * 0.7D, 0.018D + rng.nextDouble() * 0.015D, vz * 0.7D);
+		}
+		if (speed >= 0.09D) {
+			net.minecraft.util.math.BlockPos stepPos = player.getSteppingPos();
+			net.minecraft.block.BlockState ground = client.world.getBlockState(stepPos);
+			if (ground.isAir()) {
+				ground = client.world.getBlockState(stepPos.down());
+			}
+			if (!ground.isAir()) {
+				client.world.addParticle(
+						new net.minecraft.particle.BlockStateParticleEffect(
+								net.minecraft.particle.ParticleTypes.BLOCK, ground),
+						baseX, player.getY() + 0.06D, baseZ,
+						vx * 1.4D, 0.045D + rng.nextDouble() * 0.025D, vz * 1.4D);
+			}
+		}
+	}
+
+	private static boolean isModSprintRestricted(
+			net.minecraft.entity.player.PlayerEntity player) {
+		return !player.getAbilities().flying
+				&& !player.isSpectator()
+				&& ((TkGun.holdingGun(player)
+						&& (!TkGun.isMeleeWeapon(player)
+								|| TkGun.isBasicCombatWeapon(player)))
+						|| (!TkGun.holdingGun(player)
+								&& com.tk.gun.item.MechanicianUndersuitItem
+										.canUseArmorDodge(player)));
 	}
 
 	/** 客户端 tick 计数（连射节拍/日志用）。 */
@@ -561,15 +818,30 @@ public class TkGunClient implements ClientModInitializer {
 					|| ge.state == TkGun.State.SLIDE_TO_IDLE
 					|| ge.state == TkGun.State.SLIDE_TO_RUN
 					|| ge.state == TkGun.State.AIM_SLIDE
+					|| (ge.state == TkGun.State.MELEE && !ge.meleeReturning)
 					|| (ge.state == TkGun.State.AIM_HOLD
 						&& GunClientState.focusish(player.getId())));
 			boolean soulAnchorDrag =
 					SoulAnchorSkillClientState.playerDragging(player.getId());
+			boolean heavyBrakeStand = player == client.player
+					&& isHeavySprintInertiaHoldingStandPose(player);
 			if (soulAnchorDrag
-					|| (skillMotion && !hasMovementInput(player.getId()))) {
+					|| (skillMotion && !hasMovementInput(player.getId()))
+					|| heavyBrakeStand) {
+				if (heavyBrakeStand && player.isSprinting()) {
+					player.setSprinting(false);
+				}
 				m.until = 0;
 				m.dx = 0.0D;
 				m.dz = 0.0D;
+				m.prevCoupledStrafeYawDeg = m.coupledStrafeYawDeg;
+				m.prevCoupledStrafeBankDeg = m.coupledStrafeBankDeg;
+				m.coupledStrafeYawDeg *= 0.45F;
+				m.coupledStrafeBankDeg *= 0.45F;
+				if (Math.abs(m.coupledStrafeYawDeg) < 0.15F) {
+					m.coupledStrafeYawDeg = 0.0F;
+					m.coupledStrafeBankDeg = 0.0F;
+				}
 				m.x = player.getX();
 				m.z = player.getZ();
 				continue;
@@ -586,14 +858,11 @@ public class TkGunClient implements ClientModInitializer {
 					SoulAnchorSkillClientState.ready(player.getId());
 			boolean anchorDashSprint = soulAnchorReady
 					&& GunClientState.dashing(player.getId());
-			boolean toggleDodgeActor = TkGun.isBasicCombatWeapon(player)
-					|| (!TkGun.holdingGun(player)
-							&& com.tk.gun.item.MechanicianUndersuitItem
-									.canUseArmorDodge(player));
-			boolean toggleDodgeInactive = toggleDodgeActor
+			boolean modSprintRestricted = isModSprintRestricted(player);
+			boolean modSprintInactive = modSprintRestricted
 					&& !GunClientState.dashing(player.getId());
 			if ((aiming || soulAnchorReady && !anchorDashSprint
-					|| (player == client.player && toggleDodgeInactive))
+					|| (player == client.player && modSprintInactive))
 					&& player.isSprinting()) {
 				player.setSprinting(false);
 			}
@@ -612,9 +881,9 @@ public class TkGunClient implements ClientModInitializer {
 				m.dx = dx;
 				m.dz = dz;
 				m.yaw = player.getYaw();
-				m.allowSpeedRunFallback = !toggleDodgeActor;
+				m.allowSpeedRunFallback = !modSprintInactive;
 				m.sprinting = player.isSprinting() && !aiming
-						&& !toggleDodgeInactive
+						&& !modSprintInactive
 						&& (!soulAnchorReady || anchorDashSprint);
 				m.aiming = aiming;
 				float horizontalSpeed = (float) Math.sqrt(dx * dx + dz * dz);
@@ -1019,9 +1288,6 @@ public class TkGunClient implements ClientModInitializer {
 		com.tk.gun.client.rig.BowgunPlayerAnimatorPose.register();
 		com.tk.gun.client.rig.PlayerLocomotionPoseBridge.register();
 		PlayerLocomotionAnimation.register();
-		JumpBackpackPlayerAnimation.register();
-		WarBannerPlayerAnimation.register();
-		HunterSpearPlayerAnimation.register();
 		// 让作者写在动画里的"跟随视角" Molang 真的生效（GeckoLib 对 GeoReplacedEntity 会返回 0，
 		// 这里用 public 的 setActorVariable 把 4 个 query 按"被替换的那个玩家"重新实现，见 TkGunMolang）。
 		TkGunMolang.install();
@@ -1341,6 +1607,7 @@ public class TkGunClient implements ClientModInitializer {
 		jumpKeyDown = false;
 		veritasJumpSentHeld = false;
 		kineticSwordMoveInput = false;
+		cancelHeavySprintInertia();
 		kineticSwordBackwardInput = false;
 		kineticSwordSpecialPacketShotSeq = -1;
 		kineticSwordSpecialKeyDown = false;
@@ -1706,10 +1973,10 @@ public class TkGunClient implements ClientModInitializer {
 				&& (jumpCurState.state == TkGun.State.SLIDE
 						|| jumpCurState.state == TkGun.State.SLIDE_TO_IDLE
 						|| jumpCurState.state == TkGun.State.SLIDE_TO_RUN);
-		boolean veritasDashMoveTrack = veritas
+		boolean heavyDashMoveTrack = holdingGunNow && !basicCombatWeapon
 				&& GunClientState.dashing(client.player.getId());
 		boolean kineticMoveInput = (basicCombatWeapon
-				|| slideRecoveryMoveTrack || veritasDashMoveTrack)
+				|| slideRecoveryMoveTrack || heavyDashMoveTrack)
 				&& hasMovementInput(client.player.getId());
 		// A decoupled sprint deliberately converts all camera-relative WASD
 		// input into body-forward steering. Report raw S as a boost-cancelling
@@ -1744,6 +2011,7 @@ public class TkGunClient implements ClientModInitializer {
 			// Leaving the gun must discard every stale client-side gun state so
 			// vanilla first-person camera/action logic takes over immediately.
 			// 弹匣/热量保留；重新持枪时服务端会补发权威状态。
+			cancelHeavySprintInertia();
 			GunClientState.onGunReleased(client.player.getId());
 		}
 		heldGunLastTick = holdingGunNow;

@@ -160,13 +160,6 @@ public final class ArmorDressingClientState {
 
 	private static void finishEntryRelease(MinecraftClient client,
 			int entityId) {
-		if (entityId >= 0) {
-			ArmorDressingPlayerAnimation.clear(
-					client.world != null
-							&& client.world.getEntityById(entityId)
-									instanceof AbstractClientPlayerEntity player
-							? player.getUuid() : null);
-		}
 		ENTRIES.remove(entityId);
 	}
 
@@ -441,7 +434,6 @@ public final class ArmorDressingClientState {
 		sessionPerspective = null;
 		stationActivateTransition = false;
 		previewPlayerId = -1;
-		ArmorDressingPlayerAnimation.clearAll();
 		FallbackShoulderCamera.leaveStation(client);
 	}
 

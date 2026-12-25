@@ -1,13 +1,8 @@
 package com.tk.gun.client.rig;
 
-import com.tk.gun.TkGun;
-import com.tk.gun.client.SoulAnchorSkillClientState;
-import dev.kosmx.playerAnim.api.TransformType;
-import dev.kosmx.playerAnim.api.layered.IAnimation;
-import dev.kosmx.playerAnim.core.util.Vec3f;
-import dev.kosmx.playerAnim.minecraftApi.PlayerAnimationAccess;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
+import net.minecraft.client.render.entity.model.PlayerEntityModel;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -15,12 +10,11 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Supplies the hidden GeckoLib locomotion pose to PlayerAnimator using the
- * same body/chest/head/arm pivot composition as the gun and sword bridge.
+ * Pure GeckoLib pose cache for {@link PlayerLocomotionRig} (ordinary locomotion,
+ * jump backpack poses, non-weapon upper-body skill overlays, and fixed preview).
  */
-public final class PlayerLocomotionPoseBridge implements IAnimation {
-	private static final int LAYER_PRIORITY = 2;
-	private static final Set<String> CHANNELS = Set.of(
+public final class PlayerLocomotionPoseBridge {
+	private static final Set<String> CHANNELS_BASE = Set.of(
 			"body.rotation", "body.position",
 			"chest.rotation", "chest.position",
 			"head.position",
@@ -28,29 +22,33 @@ public final class PlayerLocomotionPoseBridge implements IAnimation {
 			"arm_right.rotation", "arm_right.position",
 			"leg_left.rotation", "leg_left.position",
 			"leg_right.rotation", "leg_right.position");
+	private static final Set<String> CHANNELS_WITH_HEAD_ROT = Set.of(
+			"body.rotation", "body.position",
+			"chest.rotation", "chest.position",
+			"head.rotation", "head.position",
+			"arm_left.rotation", "arm_left.position",
+			"arm_right.rotation", "arm_right.position",
+			"leg_left.rotation", "leg_left.position",
+			"leg_right.rotation", "leg_right.position");
+	private static final Set<String> CHANNELS_SKILL_UPPER = Set.of(
+			"chest.rotation", "chest.position",
+			"head.position",
+			"arm_left.rotation", "arm_left.position",
+			"arm_right.rotation", "arm_right.position");
 	private static final Map<UUID, PoseSnapshot> POSES = new HashMap<>();
 
-	private final AbstractClientPlayerEntity player;
-
-	private PlayerLocomotionPoseBridge(AbstractClientPlayerEntity player) {
-		this.player = player;
+	private PlayerLocomotionPoseBridge() {
 	}
 
 	public static void register() {
-		PlayerAnimationAccess.REGISTER_ANIMATION_EVENT.register(
-				(player, stack) -> stack.addAnimLayer(LAYER_PRIORITY,
-						new PlayerLocomotionPoseBridge(player)));
+		// No PlayerAnimator registration needed; applied directly via PlayerModelPoseMixin.
 	}
 
 	public static void capture(int playerId,
 			Map<String, BowgunPlayerAnimatorPose.BonePose> bones,
-			float tickDelta) {
-		capture(playerId, bones, tickDelta, false);
-	}
-
-	public static void capture(int playerId,
-			Map<String, BowgunPlayerAnimatorPose.BonePose> bones,
-			float tickDelta, boolean landingOverlayActive) {
+			float tickDelta, boolean baseActive, boolean jumpBackpackActive,
+			boolean fixedIdlePreview, boolean skillUpperActive,
+			boolean landingOverlayActive) {
 		MinecraftClient client = MinecraftClient.getInstance();
 		if (client.world == null) {
 			return;
@@ -61,11 +59,16 @@ public final class PlayerLocomotionPoseBridge implements IAnimation {
 		if (player == null) {
 			return;
 		}
-		Map<String, BowgunPlayerAnimatorPose.BonePose> smoothed =
-				PlayerLocomotionSmoother.smooth(
-						player, bones, tickDelta, landingOverlayActive);
+		boolean useSmoother = baseActive && !jumpBackpackActive
+				&& !fixedIdlePreview && !skillUpperActive;
+		Map<String, BowgunPlayerAnimatorPose.BonePose> evaluated = useSmoother
+				? PlayerLocomotionSmoother.smooth(
+						player, bones, tickDelta, landingOverlayActive)
+				: bones;
 		POSES.put(player.getUuid(), new PoseSnapshot(
-				Map.copyOf(smoothed), client.world.getTime()));
+				Map.copyOf(evaluated), client.world.getTime(),
+				baseActive, jumpBackpackActive, fixedIdlePreview,
+				skillUpperActive));
 	}
 
 	public static boolean hasFreshPose(UUID uuid) {
@@ -86,57 +89,89 @@ public final class PlayerLocomotionPoseBridge implements IAnimation {
 		return player != null && hasFreshPose(player.getUuid());
 	}
 
-	@Override
-	public boolean isActive() {
-		boolean active = player.isAlive()
-				&& PlayerLocomotionRigClient.shouldEvaluate(player)
-				&& hasFreshPose(player.getUuid());
-		if (!active) {
-			PlayerLocomotionSmoother.clearNormal(player.getUuid());
+	static boolean applyBasePose(AbstractClientPlayerEntity player,
+			PlayerEntityModel<?> model) {
+		PoseSnapshot snapshot = freshSnapshot(player);
+		if (snapshot == null || !snapshot.baseActive()) {
+			return false;
 		}
-		return active;
+		Set<String> channels = snapshot.jumpBackpackActive()
+				? CHANNELS_WITH_HEAD_ROT : CHANNELS_BASE;
+		Map<String, BowgunPlayerAnimatorPose.BonePose> bones = snapshot.bones();
+		BowgunPlayerAnimatorPose.applyPathToPart(
+				model.body, BowgunPlayerAnimatorPose.pathFor("torso"),
+				bones, channels, true, true);
+		BowgunPlayerAnimatorPose.applyPathToPart(
+				model.head, BowgunPlayerAnimatorPose.pathFor("head"),
+				bones, channels, true, snapshot.jumpBackpackActive());
+		BowgunPlayerAnimatorPose.applyPathToPart(
+				model.leftArm, BowgunPlayerAnimatorPose.pathFor("leftArm"),
+				bones, channels, true, true);
+		BowgunPlayerAnimatorPose.applyPathToPart(
+				model.rightArm, BowgunPlayerAnimatorPose.pathFor("rightArm"),
+				bones, channels, true, true);
+		BowgunPlayerAnimatorPose.applyPathToPart(
+				model.leftLeg, BowgunPlayerAnimatorPose.pathFor("leftLeg"),
+				bones, channels, true, true);
+		BowgunPlayerAnimatorPose.applyPathToPart(
+				model.rightLeg, BowgunPlayerAnimatorPose.pathFor("rightLeg"),
+				bones, channels, true, true);
+		return true;
 	}
 
-	@Override
-	public Vec3f get3DTransform(String part, TransformType type,
-			float tickDelta, Vec3f fallback) {
-		if (!isActive()) {
-			return fallback;
+	static void applyLegsOnly(AbstractClientPlayerEntity player,
+			PlayerEntityModel<?> model) {
+		PoseSnapshot snapshot = freshSnapshot(player);
+		if (snapshot == null || !snapshot.baseActive()) {
+			return;
 		}
-		if ("head".equals(part) && type == TransformType.ROTATION) {
-			// The head must keep the exact vanilla look direction. Composing
-			// body/chest first makes the head horizontally follow the parent
-			// chest in PlayerAnimator's flattened player hierarchy.
-			return fallback;
+		Map<String, BowgunPlayerAnimatorPose.BonePose> bones = snapshot.bones();
+		BowgunPlayerAnimatorPose.applyPathToPart(
+				model.leftLeg, BowgunPlayerAnimatorPose.pathFor("leftLeg"),
+				bones, CHANNELS_BASE, true, true);
+		BowgunPlayerAnimatorPose.applyPathToPart(
+				model.rightLeg, BowgunPlayerAnimatorPose.pathFor("rightLeg"),
+				bones, CHANNELS_BASE, true, true);
+	}
+
+	static boolean applySkillUpperOverlay(AbstractClientPlayerEntity player,
+			PlayerEntityModel<?> model) {
+		PoseSnapshot snapshot = freshSnapshot(player);
+		if (snapshot == null || !snapshot.skillUpperActive()) {
+			return false;
 		}
-		if ((player.handSwinging || player.isUsingItem())
-				&& ("torso".equals(part) || "leftArm".equals(part)
-						|| "rightArm".equals(part))) {
-			return fallback;
-		}
-		String[] path = switch (part) {
-			case "torso" -> new String[]{"body", "chest"};
-			case "head" -> new String[]{"body", "chest", "head"};
-			case "leftArm" -> new String[]{"body", "chest", "arm_left"};
-			case "rightArm" -> new String[]{"body", "chest", "arm_right"};
-			case "leftLeg" -> new String[]{"body", "leg_left"};
-			case "rightLeg" -> new String[]{"body", "leg_right"};
-			default -> null;
-		};
-		if (path == null) {
-			return fallback;
+		Map<String, BowgunPlayerAnimatorPose.BonePose> bones = snapshot.bones();
+		BowgunPlayerAnimatorPose.applyPathToPart(
+				model.body, BowgunPlayerAnimatorPose.pathFor("torso"),
+				bones, CHANNELS_SKILL_UPPER, true, true);
+		BowgunPlayerAnimatorPose.applyPathToPart(
+				model.head, BowgunPlayerAnimatorPose.pathFor("head"),
+				bones, CHANNELS_SKILL_UPPER, true, false);
+		BowgunPlayerAnimatorPose.applyPathToPart(
+				model.leftArm, BowgunPlayerAnimatorPose.pathFor("leftArm"),
+				bones, CHANNELS_SKILL_UPPER, true, true);
+		BowgunPlayerAnimatorPose.applyPathToPart(
+				model.rightArm, BowgunPlayerAnimatorPose.pathFor("rightArm"),
+				bones, CHANNELS_SKILL_UPPER, true, true);
+		return true;
+	}
+
+	private static PoseSnapshot freshSnapshot(AbstractClientPlayerEntity player) {
+		if (player == null || player.getWorld() == null) {
+			return null;
 		}
 		PoseSnapshot snapshot = POSES.get(player.getUuid());
-		if (snapshot == null) {
-			return fallback;
+		if (snapshot == null
+				|| player.getWorld().getTime() - snapshot.gameTime() > 2L) {
+			return null;
 		}
-		return BowgunPlayerAnimatorPose.transform(
-				path, snapshot.bones(), CHANNELS, type, fallback);
+		return snapshot;
 	}
 
-	@Override
-	public void setupAnim(float tickDelta) {
-		// The GeckoLib rig evaluates against the current render partial tick.
+	public static void clear(UUID uuid) {
+		if (uuid != null) {
+			POSES.remove(uuid);
+		}
 	}
 
 	public static void clear() {
@@ -146,6 +181,10 @@ public final class PlayerLocomotionPoseBridge implements IAnimation {
 
 	private record PoseSnapshot(
 			Map<String, BowgunPlayerAnimatorPose.BonePose> bones,
-			long gameTime) {
+			long gameTime,
+			boolean baseActive,
+			boolean jumpBackpackActive,
+			boolean fixedIdlePreview,
+			boolean skillUpperActive) {
 	}
 }

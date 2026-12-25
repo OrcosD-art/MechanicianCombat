@@ -264,6 +264,14 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		boolean upper = BowgunRig.upperLayerActive(poseEntity);
 		com.tk.gun.client.GunClientState.Entry upperState =
 				poseEntity == null ? null : com.tk.gun.client.GunClientState.get(poseEntity.getId());
+		boolean veritasSpFiring = poseEntity instanceof net.minecraft.entity.player.PlayerEntity veritasSpPlayer
+				&& TkGun.holdingGun(veritasSpPlayer)
+				&& TkGun.definition(veritasSpPlayer).id()
+						.equals(TkGun.id("veritas_et_justitia"))
+				&& upperState != null && upperState.active()
+				&& upperState.state == TkGun.State.MELEE
+				&& !upperState.meleeReturning
+				&& TkGun.isVeritasSpStep(upperState.shotIndex);
 		boolean mortarFiring = upperState != null && upperState.active()
 				&& upperState.state == TkGun.State.MORTAR_FIRE;
 		if (SKILL_PART_BONES.contains(name)) {
@@ -373,15 +381,16 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 			}
 		}
 
+		boolean muzzleFlashActive = firing || veritasSpFiring;
 		if (REMOVED_DASH_BONES.contains(name)) {
 			hide(bone);
-		} else if (firing && FLASH_PARENT_BONES.contains(name)) {
+		} else if (muzzleFlashActive && FLASH_PARENT_BONES.contains(name)) {
 			bone.setScaleX(1.0F);
 			bone.setScaleY(1.0F);
 			bone.setScaleZ(1.0F);
-		} else if (!firing && (FLASH_PARENT_BONES.contains(name)
+		} else if (!muzzleFlashActive && (FLASH_PARENT_BONES.contains(name)
 				|| FLASH_EFFECT_BONES.contains(name))) {
-			// 只要不在 FIRE 状态，父骨和特效子骨都压掉。这样 FIRE→IDLE 的过渡帧、
+			// 只要不在 FIRE / 枢德 SP 开火状态，父骨和特效子骨都压掉。这样 FIRE→IDLE 的过渡帧、
 			// 翻滚、滑铲、换弹和腰射松右键都不会漏出一帧枪口焰。
 			hide(bone);
 		}

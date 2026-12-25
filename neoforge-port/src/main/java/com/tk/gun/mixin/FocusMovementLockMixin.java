@@ -24,6 +24,7 @@ public abstract class FocusMovementLockMixin {
 		}
 		int playerId = client.player.getId();
 		if (com.tk.gun.client.ArmorDressingClientState.locksInput(playerId)) {
+			TkGunClient.cancelHeavySprintInertia();
 			KeyboardInput locked = (KeyboardInput) (Object) this;
 			locked.movementForward = 0.0F;
 			locked.movementSideways = 0.0F;
@@ -42,6 +43,7 @@ public abstract class FocusMovementLockMixin {
 				SoulAnchorSkillClientState.dragging(playerId);
 		if (!holdingGun && !warBannerLock && !soulAnchorGunLock
 				&& !soulAnchorDragLock) {
+			TkGunClient.cancelHeavySprintInertia();
 			return;
 		}
 		boolean focusLock = GunClientState.focusMovementLocked(playerId);
@@ -58,6 +60,9 @@ public abstract class FocusMovementLockMixin {
 				&& TkGun.isMeleeWeapon(client.player);
 		boolean holdOverLock = entry != null && entry.state == TkGun.State.MELEE
 				&& entry.meleeHoldOver && !entry.meleeReturning;
+		boolean veritasMeleeLock = entry != null
+				&& entry.state == TkGun.State.MELEE
+				&& !entry.meleeReturning;
 		boolean veritasSpLock = entry != null && entry.state == TkGun.State.MELEE
 				&& ((!entry.meleeReturning && TkGun.isVeritasSpStep(entry.shotIndex))
 						|| (entry.meleeReturning
@@ -77,7 +82,7 @@ public abstract class FocusMovementLockMixin {
 		boolean slideLock = GunClientState.slideMovementLocked(playerId);
 		boolean movementLock = focusLock || warBannerLock || soulAnchorGunLock
 				|| soulAnchorDragLock || dashMeleeHold || atk3Lock
-				|| kineticSwordLock
+				|| kineticSwordLock || veritasMeleeLock
 				|| holdOverLock || veritasSpLock || skillJumpLock
 				|| fallAttackLock || mortarLock || slideLock;
 		KeyboardInput self = (KeyboardInput) (Object) this;
@@ -91,6 +96,7 @@ public abstract class FocusMovementLockMixin {
 				}
 				self.jumping = false;
 				self.sneaking = false;
+				TkGunClient.cancelHeavySprintInertia();
 				return;
 			}
 			float meleeMultiplier =
@@ -101,8 +107,10 @@ public abstract class FocusMovementLockMixin {
 				self.movementForward *= TkGunClient.GUN_WALK_SPEED_MULTIPLIER;
 				self.movementSideways *= TkGunClient.GUN_WALK_SPEED_MULTIPLIER;
 			}
+			TkGunClient.tickHeavySprintInertiaPreTravel(client, self);
 			return;
 		}
+		TkGunClient.cancelHeavySprintInertia();
 		boolean rollTrigger = TkGunClient.isRollTriggerTick(client);
 		if (movementLock && !rollTrigger) {
 			self.movementForward = 0.0F;

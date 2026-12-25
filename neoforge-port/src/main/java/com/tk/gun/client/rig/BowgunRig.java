@@ -554,6 +554,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 
 	/** 最近一次 pick 选的动画名 + 打日志用（验收"待机=idle / 部署快慢 / 开火"看客户端日志即可）。 */
 	private String currentAnimationName = "-";
+	private String previousAnimationName = "-";
 	private double currentAnimationTick;
 	/** Soul Anchor is an additive player-only layer, not the locomotion clip. */
 	private String soulAnchorSkillName;
@@ -729,6 +730,9 @@ public final class BowgunRig implements GeoReplacedEntity {
 
 	/** 播动画的统一入口（顺便记下名字给日志）。 */
 	private PlayState play(AnimationState<BowgunRig> state, String name) {
+		if (!name.equals(currentAnimationName)) {
+			previousAnimationName = currentAnimationName;
+		}
 		currentAnimationName = name;
 		// ⚠️ 这里必须是 setAndContinue，别写成 play(...)：2026-10-12 批量替换把这一行也替换掉了，
 		// 结果 play() 自己调自己 → 客户端一进服 StackOverflow 崩服（20:06~20:26 所有"进不去"都是它）。
@@ -1336,11 +1340,18 @@ public final class BowgunRig implements GeoReplacedEntity {
 		}
 		boolean changed = !play.equals(upperName);
 		if (changed) {
+			// When waking up from PlayState.STOP (full-body clip on the main
+			// controller such as sliding-idle, roll, veritas_accelerated_run,
+			// or ATK_run), upper holds a stale/bind snapshot; hand off at 0 ticks
+			// instead of crossfading arms and gun through the bind pose.
+			boolean wakingFromStop = upperName == null;
 			boolean reloadToIdleUpper = "reload_upper".equals(upperName)
 					&& "idle_upper".equals(play);
-			boolean equipTransition = "equip_upper".equals(play)
-					|| "equip_upper".equals(upperName) && "idle_upper".equals(play);
-			boolean slideToIdleUpper = "sliding-idle".equals(currentAnimationName)
+			boolean equipEntry = "equip_upper".equals(play);
+			boolean equipToIdleUpper = "equip_upper".equals(upperName)
+					&& "idle_upper".equals(play);
+			boolean slideToIdleUpper = ("sliding-idle".equals(currentAnimationName)
+					|| "sliding-idle".equals(previousAnimationName))
 					&& "idle_upper".equals(play);
 			// SP-Load_to_idle ends on Euler-equivalent angles to idle_upper, and
 			// ATK_2/ATK_3-2 -> ATK_2_SP-Load crosses a 360 deg wrap; use 0-tick
@@ -1369,25 +1380,41 @@ public final class BowgunRig implements GeoReplacedEntity {
 					|| ("ATK_3".equals(upperName) && "ATK_3_SP-Load_upper".equals(play))
 					|| ("ATK_EX-Strike".equals(upperName)
 							&& "ATK_EX-Strike_SP-Load_upper".equals(play))
-					|| ("ATK_run".equals(currentAnimationName)
+					|| (("ATK_run".equals(currentAnimationName)
+							|| "ATK_run".equals(previousAnimationName))
 							&& "ATK_run_SP-Load_upper".equals(play))
 					|| (("veritas_accelerated_run".equals(currentAnimationName)
-							|| "roll".equals(currentAnimationName))
+							|| "veritas_accelerated_run".equals(previousAnimationName)
+							|| "roll".equals(currentAnimationName)
+							|| "roll".equals(previousAnimationName))
 							&& "roll_SP-Load_upper".equals(play))
 					|| ("ATK_3-2".equals(upperName) && "ATK_3".equals(play))
-					|| ("ATK_run".equals(currentAnimationName) && "ATK_run-1".equals(play))
+					|| (("ATK_run".equals(currentAnimationName)
+							|| "ATK_run".equals(previousAnimationName))
+							&& "ATK_run-1".equals(play))
+					|| (("ATK_1_upper".equals(upperName)
+							|| "ATK_run-1".equals(upperName))
+							&& "ATK_2".equals(play))
+					|| (("ATK_2".equals(upperName)
+							|| "ATK_3-2".equals(upperName))
+							&& "ATK_EX-ready".equals(play))
+					|| ("ATK_3".equals(upperName)
+							&& ("ATK_3-2".equals(play)
+									|| "ATK_3-EX-ready".equals(play)))
 					|| (("ATK_EX-ready".equals(upperName)
 							|| "ATK_3-EX-ready".equals(upperName)
 							|| "ATK_EX_hold".equals(upperName))
-							&& "ATK_3".equals(play))
+							&& ("ATK_3".equals(play)
+									|| "ATK_EX-Strike".equals(play)))
 					|| meleeSpLoadToIdleUpper
 					|| meleeSpChainUpper;
 			upperName = play;
 			state.getController().transitionLength(
-					(isHipAimTransition(play) || reloadToIdleUpper
-							|| equipTransition || slideToIdleUpper
+					(wakingFromStop || isHipAimTransition(play) || reloadToIdleUpper
+							|| equipEntry || slideToIdleUpper
 							|| meleeReturnToIdleUpper
-							|| meleeEulerWrapTransition) ? 0 : 1);
+							|| meleeEulerWrapTransition) ? 0
+							: (equipToIdleUpper ? 2 : 1));
 			return state.setAndContinue(RawAnimation.begin().thenPlayAndHold(play));
 		}
 		if (newShot) {
@@ -1602,12 +1629,14 @@ public final class BowgunRig implements GeoReplacedEntity {
 					|| GunClientState.meleeGraceActive(entity.getId())
 					|| entry.state == TkGun.State.ROLL
 					|| entry.state == TkGun.State.SLIDE
+					|| entry.state == TkGun.State.SLIDE_READY
+					|| entry.state == TkGun.State.SLIDE_TO_IDLE
+					|| entry.state == TkGun.State.SLIDE_TO_RUN
 					|| isVeritasAcceleratedRun(entity, entry)
-					|| entry.state == TkGun.State.AIM
+					|| GunClientState.focusish(entity.getId())
+					|| entry.state == TkGun.State.OVERHEAT
 					|| entry.state == TkGun.State.OVER
-					|| entry.state == TkGun.State.AIM_HOLD
-					|| (!GunClientState.focusish(entity.getId())
-							&& "run".equals(TkGunClient.walkAnimation(entity.getId())))) {
+					|| "run".equals(TkGunClient.walkAnimation(entity.getId()))) {
 				return PlayState.STOP;
 			}
 			state.getController().transitionLength(
@@ -2004,6 +2033,20 @@ public final class BowgunRig implements GeoReplacedEntity {
 			"walk_front", "walk_back", "walk_left", "walk_right", "run",
 			"veritas_accelerated_run");
 
+	private static boolean isVeritasFocusChange1WrapClip(String name) {
+		if (name == null) {
+			return false;
+		}
+		return "Focus_ready".equals(name)
+				|| "sliding_fast_ready".equals(name)
+				|| "rolling_fast_ready".equals(name)
+				|| "Focus_ready_quick".equals(name)
+				|| "Focus_hold".equals(name)
+				|| "Overheat".equals(name)
+				|| name.startsWith("Focus_shooting")
+				|| "Focus_over_shooting".equals(name);
+	}
+
 	private static boolean isVeritasAcceleratedRun(Entity entity, GunClientState.Entry entry) {
 		if (entry == null || entry.focus || !GunClientState.dashing(entity.getId())
 				|| !(entity instanceof net.minecraft.entity.player.PlayerEntity player)
@@ -2012,7 +2055,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 		}
 		boolean movementState = entry.state == TkGun.State.IDLE
 				|| entry.state == TkGun.State.RUN
-				|| entry.state == TkGun.State.ROLL_TO_IDLE;
+				|| entry.state == TkGun.State.ROLL_TO_IDLE
+				|| (entry.state == TkGun.State.ROLL && !entry.active());
 		return movementState
 				&& (TkGunClient.isMoving(entity.getId())
 						|| TkGunClient.hasMovementInput(entity.getId()));
@@ -2135,10 +2179,11 @@ public final class BowgunRig implements GeoReplacedEntity {
 				&& e.total == TkGun.MELEE_DASH_TOTAL_TICKS;
 		if (isDashMelee) {
 			// Roll end aligns identically with ATK_run start (0 delta), so
-			// use 0-tick handoff from roll; keep 1-tick blend from locomotion.
+			// Smooth 2-tick blend from roll early-cancel (0.40 s) into ATK_run;
+			// 0-tick when already in ATK_run; 1-tick from locomotion.
 			state.getController().transitionLength(
-					("ATK_run".equals(currentAnimationName)
-							|| "roll".equals(currentAnimationName)) ? 0 : 1);
+					"ATK_run".equals(currentAnimationName) ? 0
+							: ("roll".equals(currentAnimationName) ? 2 : 1));
 			e.lastMeleeAnimation = "ATK_run";
 			return play(state, "ATK_run");
 		}
@@ -2162,7 +2207,17 @@ public final class BowgunRig implements GeoReplacedEntity {
 				if ((("ATK_EX-ready_lower".equals(currentAnimationName)
 						|| "ATK_3-EX-ready_lower".equals(currentAnimationName)
 						|| "ATK_EX_hold_lower".equals(currentAnimationName))
-						&& "ATK_3_lower".equals(lowerMelee))
+						&& ("ATK_3_lower".equals(lowerMelee)
+								|| "ATK_EX-Strike_lower".equals(lowerMelee)))
+						|| (("idle_lower".equals(currentAnimationName)
+								|| "ATK_run-1_lower".equals(currentAnimationName))
+								&& "ATK_2_lower".equals(lowerMelee))
+						|| (("ATK_2_lower".equals(currentAnimationName)
+								|| "ATK_3-2_lower".equals(currentAnimationName))
+								&& "ATK_EX-ready_lower".equals(lowerMelee))
+						|| ("ATK_3_lower".equals(currentAnimationName)
+								&& ("ATK_3-2_lower".equals(lowerMelee)
+										|| "ATK_3-EX-ready_lower".equals(lowerMelee)))
 						|| ("ATK_run".equals(currentAnimationName)
 								&& ("ATK_run-1_lower".equals(lowerMelee)
 										|| "ATK_run_SP-Load_lower".equals(lowerMelee)))
@@ -2321,7 +2376,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 					state.getController().transitionLength(2);
 					return play(state, "Focus_to_Mortar");
 				case MORTAR_TO_FOCUS:
-					state.getController().transitionLength(2);
+					state.getController().transitionLength(0);
 					return play(state, "Mortar_to_Focus");
 				case MORTAR_HOLD:
 					state.getController().transitionLength(0);
@@ -2365,11 +2420,20 @@ public final class BowgunRig implements GeoReplacedEntity {
 				case OVERHEAT:
 					// 2026-10-13 新素材：作者补了**专用过热动画** Overheat（2 秒，
 					// 抬枪排汽 → 定格 → 放下）。这就是用户要的"出伤帧立刻触发 overheat 动画"。
+					state.getController().transitionLength(0);
 					return play(state, "Overheat");
 				case INSPECT:
 					// 过载连射那段（4 秒），只在 /mechaniciancombat state <p> inspect 里看到
 					return play(state, TkGun.overShootingAnimation());
 				case SLIDE:
+					if ("veritas_accelerated_run".equals(currentAnimationName)
+							|| "roll".equals(currentAnimationName)
+							|| isVeritasFocusChange1WrapClip(currentAnimationName)) {
+						// Veritas sliding@0 aligns identically with veritas_accelerated_run
+						// and roll end; 0-tick handoff prevents arms/gun crossfade smear
+						// and 360->0 change1 Euler unwind when cancelling Focus.
+						state.getController().transitionLength(0);
+					}
 					return play(state, "sliding");
 				case SLIDE_READY:
 					return play(state, "sliding_fast_ready");
@@ -2380,7 +2444,10 @@ public final class BowgunRig implements GeoReplacedEntity {
 					state.getController().transitionLength(0);
 					return play(state, "sliding-run");
 				case ROLL: {
-					if ("ATK_run".equals(currentAnimationName)
+					if (isVeritasFocusChange1WrapClip(currentAnimationName)) {
+						// Avoid 360->0 change1 reverse spin when rolling out of Veritas Focus.
+						state.getController().transitionLength(0);
+					} else if ("ATK_run".equals(currentAnimationName)
 							|| (currentAnimationName != null
 									&& (currentAnimationName.endsWith("_SP-Load_lower")
 											|| "SP-Load_to_idle_lower".equals(currentAnimationName)
@@ -2424,8 +2491,9 @@ public final class BowgunRig implements GeoReplacedEntity {
 				case IDLE: {
 					// 待机 / 四方向走动 / 跑：全都看"有没有真在动、往哪个方向动"
 					String target = walkOrIdle(entity);
-					if ("sliding-run".equals(currentAnimationName)
-							&& "run".equals(target)) {
+					if (("sliding-run".equals(currentAnimationName)
+							&& "run".equals(target))
+							|| isVeritasFocusChange1WrapClip(currentAnimationName)) {
 						state.getController().transitionLength(0);
 					} else {
 						state.getController().transitionLength(locomotionTransitionTicks(target));
@@ -2439,20 +2507,26 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (entity instanceof net.minecraft.entity.player.PlayerEntity player) {
 			String walk = TkGunClient.walkAnimation(entity.getId());
 			if (walk != null) {
-				state.getController().transitionLength(locomotionTransitionTicks(walk));
+				state.getController().transitionLength(
+						isVeritasFocusChange1WrapClip(currentAnimationName)
+								? 0 : locomotionTransitionTicks(walk));
 				return play(state, walk);
 			}
 		}
 		if (GunClientState.holdingShotFire(entity.getId())) {
 			if (stillAndWasWalking(entity, e)) {
 				String target = walkOrIdle(entity);
-				state.getController().transitionLength(locomotionTransitionTicks(target));
+				state.getController().transitionLength(
+						isVeritasFocusChange1WrapClip(currentAnimationName)
+								? 0 : locomotionTransitionTicks(target));
 				return play(state, target);
 			}
 			return PlayState.CONTINUE;
 		}
 		String fallbackTarget = walkOrIdle(entity);
-		state.getController().transitionLength(locomotionTransitionTicks(fallbackTarget));
+		state.getController().transitionLength(
+				isVeritasFocusChange1WrapClip(currentAnimationName)
+						? 0 : locomotionTransitionTicks(fallbackTarget));
 		return play(state, fallbackTarget);
 	}
 

@@ -1,16 +1,21 @@
 package com.tk.gun.client.rig;
 
 import com.tk.gun.GunAirborneRules;
+import com.tk.gun.TkGun;
+import com.tk.gun.client.HunterSpearSkillClientState;
+import com.tk.gun.client.JumpBackpackClientState;
+import com.tk.gun.client.PlayerLocomotionAnimation;
 import com.tk.gun.client.TkGunClient;
+import com.tk.gun.client.WarBannerSkillClientState;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.util.math.BlockPos;
 import software.bernie.geckolib.animatable.GeoReplacedEntity;
 import software.bernie.geckolib.animatable.instance.AnimatableInstanceCache;
+import software.bernie.geckolib.animation.AnimatableManager;
 import software.bernie.geckolib.animation.AnimationController;
 import software.bernie.geckolib.animation.AnimationState;
-import software.bernie.geckolib.animation.AnimatableManager;
 import software.bernie.geckolib.animation.PlayState;
 import software.bernie.geckolib.animation.RawAnimation;
 import software.bernie.geckolib.constant.DataTickets;
@@ -21,23 +26,20 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * GeckoLib evaluator for the ordinary player locomotion authored in the
- * player-animation bbmodel. It draws no geometry; its evaluated body hierarchy
- * is consumed by {@link PlayerLocomotionPoseBridge}.
- *
- * <p>Airborne and landing playback uses two controllers plus lookahead ground
- * probing (inspired by Punchy! Moves):
+ * Unified GeckoLib evaluator for non-weapon player poses:
  * <ul>
- *   <li>Sprint jumps alternate {@code player_run_jump_1} and {@code player_run_jump_2}
- *       while preserving forward sprint lean; walking jumps alternate
- *       {@code walk_jump_1} and {@code walk_jump_2}; standing jumps use {@code jump}.</li>
- *   <li>Normal short hops hold their jump arc without flashing {@code fall}; walking
- *       down stairs/slabs is debounced against brief airborne ticks.</li>
- *   <li>High drops (expected drop >= 4.5 blocks or fast descent) smoothly blend into
- *       {@code fall}.</li>
- *   <li>Touchdown shock absorption ({@code fall_back-idle}, upper-body only) runs on
- *       a dedicated overlay controller so walking/running legs never stiffen.</li>
+ *   <li>Ordinary locomotion ({@code idle}, {@code player_walk_*}, {@code player_run},
+ *       {@code jump}/{@code walk_jump_*}/{@code player_run_jump_*}, {@code fall},
+ *       and upper-body {@code fall_back-idle} landing recovery).</li>
+ *   <li>Jump backpack flight/fall poses ({@code backpack_air_jump},
+ *       {@code backpack_air_falling}) when not holding a weapon.</li>
+ *   <li>Upper-body skill overlays ({@code hunter_spear_deploy}, non-gun
+ *       {@code flag_skill}) layered cleanly above legs.</li>
+ *   <li>Fixed idle preview for armor/equipment modification screens.</li>
  * </ul>
+ * Draws no geometry; its evaluated bone hierarchy is consumed by
+ * {@link PlayerLocomotionPoseBridge} and applied directly to vanilla
+ * {@code PlayerEntityModel} without PlayerAnimator.
  */
 public final class PlayerLocomotionRig implements GeoReplacedEntity {
 	private static final Set<String> GAIT = Set.of(
@@ -89,6 +91,12 @@ public final class PlayerLocomotionRig implements GeoReplacedEntity {
 	private int landingTriggerSeq;
 	private int appliedLandingSeq;
 	private boolean landingOverlayActive;
+	private boolean basePoseActive;
+	private boolean jumpBackpackActive;
+	private boolean fixedIdlePreviewActive;
+	private boolean skillUpperActive;
+	private String lastSkillClip;
+	private long lastSkillStartedAt = Long.MIN_VALUE;
 
 	public PlayerLocomotionRig(AbstractClientPlayerEntity player) {
 		this.player = player;
@@ -106,6 +114,22 @@ public final class PlayerLocomotionRig implements GeoReplacedEntity {
 		return landingOverlayActive;
 	}
 
+	public boolean isBasePoseActive() {
+		return basePoseActive;
+	}
+
+	public boolean isJumpBackpackActive() {
+		return jumpBackpackActive;
+	}
+
+	public boolean isFixedIdlePreviewActive() {
+		return fixedIdlePreviewActive;
+	}
+
+	public boolean isSkillUpperActive() {
+		return skillUpperActive;
+	}
+
 	@Override
 	public EntityType<?> getReplacingEntityType() {
 		return EntityType.PLAYER;
@@ -120,7 +144,8 @@ public final class PlayerLocomotionRig implements GeoReplacedEntity {
 	public void registerControllers(AnimatableManager.ControllerRegistrar registrar) {
 		registrar.add(new AnimationController<>(this, "locomotion", 1, this::pick)
 				.setAnimationSpeedHandler(rig ->
-						GAIT.contains(currentAnimation)
+						basePoseActive && !jumpBackpackActive && !fixedIdlePreviewActive
+								&& GAIT.contains(currentAnimation)
 								? TkGunClient.walkAnimationSpeed(player.getId())
 								: 1.0D));
 		// Upper-body landing recovery overlay: fall_back-idle only authors
@@ -129,16 +154,70 @@ public final class PlayerLocomotionRig implements GeoReplacedEntity {
 		registrar.add(new AnimationController<>(this, "landing_upper", 1,
 				this::pickLandingOverlay)
 				.setAnimationSpeedHandler(rig -> 1.0D));
+		// Upper-body non-weapon skill overlay (hunter_spear_deploy / flag_skill).
+		registrar.add(new AnimationController<>(this, "skill_upper", 1,
+				this::pickSkillUpper)
+				.setAnimationSpeedHandler(rig -> 1.0D));
 	}
 
 	private PlayState pick(AnimationState<PlayerLocomotionRig> state) {
 		Object raw = state.getExtraData().get(DataTickets.ENTITY);
 		Entity entity = raw instanceof Entity value ? value : null;
 		if (!(entity instanceof AbstractClientPlayerEntity current)) {
+			basePoseActive = false;
+			jumpBackpackActive = false;
+			fixedIdlePreviewActive = false;
 			landingOverlayActive = false;
+			return PlayState.STOP;
+		}
+		int entityId = current.getId();
+		long now = current.getWorld().getTime();
+
+		if (PlayerLocomotionAnimation.isFixedIdlePreview(entityId)) {
+			basePoseActive = true;
+			jumpBackpackActive = false;
+			fixedIdlePreviewActive = true;
+			lastSelected = "idle";
+			currentAnimation = "idle";
+			state.getController().transitionLength(0);
 			return state.setAndContinue(rawFor("idle"));
 		}
-		long now = current.getWorld().getTime();
+		fixedIdlePreviewActive = false;
+
+		if (PlayerLocomotionRigClient.isJumpBackpackPoseActive(current)) {
+			basePoseActive = true;
+			jumpBackpackActive = true;
+			JumpBackpackClientState.Phase phase = JumpBackpackClientState.phase(entityId);
+			String selected = switch (phase) {
+				case READY_TO_FLY, FLYING ->
+						JumpBackpackClientState.isFlyingBackward(entityId)
+								? "backpack_air_falling" : "backpack_air_jump";
+				default -> "backpack_air_falling";
+			};
+			boolean changed = !selected.equals(lastSelected);
+			if (changed) {
+				activeTransitionTicks = 2;
+				transitionUntilTick = now + activeTransitionTicks;
+				state.getController().forceAnimationReset();
+			}
+			state.getController().transitionLength(
+					now < transitionUntilTick ? activeTransitionTicks : 0);
+			lastSelected = selected;
+			currentAnimation = selected;
+			airMode = AirMode.GROUND;
+			wasAirborne = false;
+			fallBackUntil = Long.MIN_VALUE;
+			return state.setAndContinue(rawFor(selected));
+		}
+		jumpBackpackActive = false;
+
+		if (!PlayerLocomotionRigClient.shouldEvaluateOrdinaryLocomotion(current)) {
+			basePoseActive = false;
+			lastSelected = null;
+			return PlayState.STOP;
+		}
+		basePoseActive = true;
+
 		boolean airborne = GunAirborneRules.isOrdinaryAirborne(current);
 		if (now != lastAirborneSampleTick) {
 			updateAirborneState(current, now, airborne);
@@ -179,7 +258,9 @@ public final class PlayerLocomotionRig implements GeoReplacedEntity {
 			return PlayState.STOP;
 		}
 		long now = current.getWorld().getTime();
-		if (airMode != AirMode.GROUND || now >= fallBackUntil) {
+		if (!basePoseActive || jumpBackpackActive || fixedIdlePreviewActive
+				|| skillUpperActive
+				|| airMode != AirMode.GROUND || now >= fallBackUntil) {
 			landingOverlayActive = false;
 			return PlayState.STOP;
 		}
@@ -192,6 +273,49 @@ public final class PlayerLocomotionRig implements GeoReplacedEntity {
 		}
 		controller.transitionLength(1);
 		return state.setAndContinue(rawFor("fall_back-idle"));
+	}
+
+	private PlayState pickSkillUpper(AnimationState<PlayerLocomotionRig> state) {
+		Object raw = state.getExtraData().get(DataTickets.ENTITY);
+		if (!(raw instanceof AbstractClientPlayerEntity current)) {
+			skillUpperActive = false;
+			lastSkillClip = null;
+			return PlayState.STOP;
+		}
+		int entityId = current.getId();
+		if (PlayerLocomotionAnimation.isFixedIdlePreview(entityId)) {
+			skillUpperActive = false;
+			lastSkillClip = null;
+			return PlayState.STOP;
+		}
+		String clip = null;
+		long startedAt = Long.MIN_VALUE;
+		if (HunterSpearSkillClientState.isActive(entityId)) {
+			clip = "hunter_spear_deploy";
+			startedAt = HunterSpearSkillClientState.startedAt(entityId);
+		} else if (WarBannerSkillClientState.isActive(entityId)
+				&& !WarBannerSkillClientState.usesGunAnimation(entityId)) {
+			clip = "flag_skill";
+			startedAt = WarBannerSkillClientState.startedAt(entityId);
+		}
+		if (clip == null) {
+			skillUpperActive = false;
+			lastSkillClip = null;
+			lastSkillStartedAt = Long.MIN_VALUE;
+			return PlayState.STOP;
+		}
+		skillUpperActive = true;
+		AnimationController<PlayerLocomotionRig> controller = state.getController();
+		boolean fresh = !clip.equals(lastSkillClip)
+				|| startedAt != lastSkillStartedAt
+				|| controller.getAnimationState() == AnimationController.State.STOPPED;
+		if (fresh) {
+			lastSkillClip = clip;
+			lastSkillStartedAt = startedAt;
+			controller.forceAnimationReset();
+		}
+		controller.transitionLength(3);
+		return state.setAndContinue(rawFor(clip));
 	}
 
 	private void updateAirborneState(AbstractClientPlayerEntity current,

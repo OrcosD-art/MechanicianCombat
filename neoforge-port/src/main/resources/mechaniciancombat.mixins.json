@@ -32,6 +32,7 @@
   "client": [
     "ArmorIntegratedHudMixin",
     "PlayerEntityRendererRigMixin",
+    "PlayerModelPoseMixin",
     "PlayerEntityRendererLayerAccessor",
     "MechanicianVanillaArmorLayerMixin",
     "GunMeleeAttackGuardMixin",

@@ -83,7 +83,6 @@ public final class JumpBackpackClientState {
 		if (player != lastLocalPlayer) {
 			if (lastLocalPlayer != null) {
 				ENTRIES.remove(lastLocalPlayer.getId());
-				JumpBackpackPlayerAnimation.clear(lastLocalPlayer);
 			}
 			clearLocalFlightControls();
 			lastLocalPlayer = player;
@@ -96,7 +95,6 @@ public final class JumpBackpackClientState {
 			}
 			clearLocalFlightControls();
 			ENTRIES.remove(player.getId());
-			JumpBackpackPlayerAnimation.clear(player);
 			return;
 		}
 
@@ -106,13 +104,6 @@ public final class JumpBackpackClientState {
 		predictLocalFlightVelocity(client, player, jumpPressed);
 		updateBodyTiltForPlayers(client);
 		updateThrusterLoopSounds(client);
-		if (TkGun.holdingGun(player)) {
-			// Gun rigs own every player body channel. Keep only the backpack item
-			// animation active while the gun animation is rendering the player.
-			JumpBackpackPlayerAnimation.clear(player);
-		} else {
-			JumpBackpackPlayerAnimation.apply(player, phase(player.getId()));
-		}
 	}
 
 	private static void clearLocalFlightControls() {
@@ -530,14 +521,6 @@ public final class JumpBackpackClientState {
 				localFlightActive = false;
 			}
 		}
-		if (client.world.getEntityById(playerId)
-				instanceof AbstractClientPlayerEntity player) {
-			if (TkGun.holdingGun(player) || !player.isAlive()) {
-				JumpBackpackPlayerAnimation.clear(player);
-			} else {
-				JumpBackpackPlayerAnimation.apply(player, next);
-			}
-		}
 		if (next == Phase.IDLE) {
 			ENTRIES.remove(playerId);
 		}
@@ -660,10 +643,8 @@ public final class JumpBackpackClientState {
 		if (sound != null && client != null && client.getSoundManager() != null) {
 			client.getSoundManager().stop(sound);
 		}
-		if (client != null && client.world != null
-				&& client.world.getEntityById(playerId)
-						instanceof AbstractClientPlayerEntity player) {
-			JumpBackpackPlayerAnimation.clear(player);
+		if (client == null || client.world == null) {
+			return;
 		}
 	}
 
@@ -676,7 +657,6 @@ public final class JumpBackpackClientState {
 			}
 		}
 		LOOP_SOUNDS.clear();
-		JumpBackpackPlayerAnimation.clearAll();
 		sentJumpPressed = false;
 		clearLocalFlightControls();
 		lastLocalPlayer = null;

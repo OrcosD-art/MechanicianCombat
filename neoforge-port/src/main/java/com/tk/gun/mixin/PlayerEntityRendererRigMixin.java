@@ -9,6 +9,7 @@ import com.tk.gun.client.JumpBackpackClientState;
 import com.tk.gun.client.WarBannerHeldRenderer;
 import com.tk.gun.client.MechanicianArmorGeometry;
 import com.tk.gun.client.PlayerLocomotionAnimation;
+import com.tk.gun.client.rig.BowgunPlayerAnimatorPose;
 import com.tk.gun.client.rig.BowgunRigClient;
 import com.tk.gun.client.rig.PlayerLocomotionRigClient;
 import com.tk.gun.item.MechanicianUndersuitItem;
@@ -20,6 +21,7 @@ import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.entity.EntityRendererFactory;
 import net.minecraft.client.render.entity.PlayerEntityRenderer;
 import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.util.math.RotationAxis;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -52,9 +54,11 @@ public abstract class PlayerEntityRendererRigMixin {
 								 MatrixStack matrices, VertexConsumerProvider consumers, int light, CallbackInfo ci) {
 		if (ArmorDressingClientState.hidesPlayerRenderer(player.getId())
 				|| FallbackShoulderCamera.shouldHideLocalPlayer(player, tickDelta)) {
+			BowgunPlayerAnimatorPose.endPlayerRender();
 			ci.cancel();
 			return;
 		}
+		BowgunPlayerAnimatorPose.beginPlayerRender(player.getId());
 		PlayerEntityRenderer renderer = (PlayerEntityRenderer) (Object) this;
 		if (renderer.getModel() instanceof PlayerEntityModel<?> model) {
 			mechaniciancombat$modelVisibility = new boolean[]{
@@ -70,16 +74,34 @@ public abstract class PlayerEntityRendererRigMixin {
 					model.jacket.visible
 			};
 		}
+		PlayerLocomotionRigClient.renderIfActive(
+				player, yaw, tickDelta, matrices, consumers, light);
 		if (!PlayerLocomotionAnimation.isFixedIdlePreview(
 				player.getId())) {
-			PlayerLocomotionRigClient.renderIfActive(
-					player, yaw, tickDelta, matrices, consumers, light);
 			BowgunRigClient.renderIfHolding(
 					player, yaw, tickDelta, matrices, consumers, light);
 			WarBannerHeldRenderer.renderIfActive(
 					player, yaw, tickDelta, matrices, consumers, light);
 			HunterSpearHeldRenderer.renderIfActive(
 					player, yaw, tickDelta, matrices, consumers, light);
+		}
+	}
+
+	@Inject(method = "method_4212(Lnet/minecraft/class_742;Lnet/minecraft/class_4587;FFFF)V",
+			at = @At("TAIL"))
+	private void mechaniciancombat$applyJumpBackpackFlightTilt(
+			AbstractClientPlayerEntity player, MatrixStack matrices,
+			float animationProgress, float bodyYaw, float tickDelta,
+			float scale, CallbackInfo ci) {
+		if (PlayerLocomotionRigClient.isJumpBackpackPoseActive(player)) {
+			float pitch = JumpBackpackClientState.bodyPitchTiltRad(player.getId());
+			float roll = JumpBackpackClientState.bodyRollTiltRad(player.getId());
+			if (Math.abs(pitch) > 1.0E-4F || Math.abs(roll) > 1.0E-4F) {
+				matrices.translate(0.0F, 0.75F, 0.0F);
+				matrices.multiply(RotationAxis.POSITIVE_Z.rotation(roll));
+				matrices.multiply(RotationAxis.POSITIVE_X.rotation(pitch));
+				matrices.translate(0.0F, -0.75F, 0.0F);
+			}
 		}
 	}
 
@@ -90,6 +112,7 @@ public abstract class PlayerEntityRendererRigMixin {
 											 MatrixStack matrices,
 											 VertexConsumerProvider consumers,
 											 int light, CallbackInfo ci) {
+		BowgunPlayerAnimatorPose.endPlayerRender();
 		PlayerEntityRenderer renderer = (PlayerEntityRenderer) (Object) this;
 		if (renderer.getModel() instanceof PlayerEntityModel<?> model) {
 			boolean[] visible = mechaniciancombat$modelVisibility;

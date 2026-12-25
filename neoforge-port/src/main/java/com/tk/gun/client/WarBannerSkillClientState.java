@@ -43,7 +43,6 @@ public final class WarBannerSkillClientState {
 			Vec3d velocity = player.getVelocity();
 			player.setVelocity(0.0D, velocity.y, 0.0D);
 		}
-		WarBannerPlayerAnimation.play(player, payload.gunHeld());
 	}
 
 	public static void updateLocator(int playerId, Vec3d position) {
@@ -94,7 +93,6 @@ public final class WarBannerSkillClientState {
 			if (now < item.getValue().endsAt()) {
 				continue;
 			}
-			WarBannerPlayerAnimation.clear(item.getValue().playerUuid());
 			LOCATORS.remove(item.getKey());
 			iterator.remove();
 		}
@@ -103,7 +101,6 @@ public final class WarBannerSkillClientState {
 	public static void reset() {
 		ENTRIES.clear();
 		LOCATORS.clear();
-		WarBannerPlayerAnimation.clearAll();
 	}
 
 	private WarBannerSkillClientState() {

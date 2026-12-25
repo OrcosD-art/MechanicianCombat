@@ -21,7 +21,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r1657-2026-12-24";
+	public static final String BUILD = "r1677-2026-12-25";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -76,15 +76,15 @@ public final class TkGun {
 		FALL_ATTACK_RECOVERY(23),
 		/** Focus-state roll resolved into movement: play the authored focus-roll-run clip. */
 		ROLL_TO_RUN(24),
-		/** Fortress Destroyer in-place kneel morph from Focus_hold to Mortar_hold (0.35 s). */
+		/** Fortress Destroyer in-place kneel morph from Focus_hold to Mortar_hold (0.5 s). */
 		FOCUS_TO_MORTAR(25),
-		/** Fortress Destroyer in-place kneel morph from Mortar_hold to Focus_hold (0.35 s). */
+		/** Fortress Destroyer in-place kneel morph from Mortar_hold to Focus_hold (0.5 s). */
 		MORTAR_TO_FOCUS(26),
 		/** 滑铲自然结束、玩家停步：播 `sliding-idle` 起立过渡，再回 IDLE。 */
 		SLIDE_TO_IDLE(27),
 		/** 滑铲自然结束、玩家保持移动：播 `sliding-run` 起立过渡，再进奔跑。 */
 		SLIDE_TO_RUN(28),
-		/** 切入重炮：播 `equip_upper` + `equip_lower`/移动下身（0.5 s，前 0.25 s 禁开火/瞄准/专注，全阶段可闪避打断）。 */
+		/** 切入重炮：播 `equip_upper` + `equip_lower`/移动下身（0.667 s，前 0.40 s 禁开火/瞄准/专注，全阶段可闪避打断）。 */
 		EQUIP(29);
 
 		private static final State[] BY_ID;
@@ -231,11 +231,11 @@ public final class TkGun {
 	/** Updated ATK_2 damage marker at 0.375 s. */
 	public static final int MELEE_ATK2_HIT_TICK =
 			(int) Math.ceil(0.375D * 20.0D);
-	/** Authored ATK_run-1 follow-up from dash attack is 0.5 s (damage at 0.0417 s). */
+	/** Authored ATK_run-1 follow-up from dash attack is 0.5 s (damage at 0.125 s). */
 	public static final int MELEE_ATK_RUN_1_TICKS =
 			(int) Math.ceil(0.5D * 20.0D) + 1;
 	public static final int MELEE_ATK_RUN_1_HIT_TICK =
-			(int) Math.ceil(0.04167D * 20.0D);
+			(int) Math.ceil(0.125D * 20.0D);
 	/** Updated ATK_1 clip is 0.75 s; one extra tick renders its final key. */
 	public static final int MELEE_ATK1_TICKS =
 			(int) Math.ceil(0.75D * 20.0D) + 1;
@@ -303,8 +303,8 @@ public final class TkGun {
 	public static final double MORTAR_SCATTER_CONE_HALF_DEG = 22.5D;
 	public static final float MORTAR_TURN_DEG_PER_TICK = 8.0F;
 	public static final int MORTAR_READY_TICKS = (int) Math.ceil(0.625D * 20.0D);
-	/** In-place kneel morph between Focus_hold and Mortar_hold (0.35 s = 7 ticks). */
-	public static final int MORTAR_SWITCH_TICKS = (int) Math.ceil(0.35D * 20.0D);
+	/** In-place kneel morph between Focus_hold and Mortar_hold (0.5 s = 10 ticks). */
+	public static final int MORTAR_SWITCH_TICKS = (int) Math.ceil(0.5D * 20.0D);
 	public static final int MORTAR_HOLD_TICKS = 600;
 	public static final int MORTAR_FIRE_TICKS = (int) Math.ceil(0.375D * 20.0D);
 	public static final int MORTAR_FIRE_SHOT_TICK = 1;
@@ -313,7 +313,7 @@ public final class TkGun {
 	public static final String[] MORTAR_READY_SOUND_KEYS = {
 			"double_axe_swing01", "mag", "double_axe_swing01"
 	};
-	public static final int[] FOCUS_TO_MORTAR_SOUND_TICKS = {0, 3, 5};
+	public static final int[] FOCUS_TO_MORTAR_SOUND_TICKS = {0, 4, 7};
 	public static final String[] FOCUS_TO_MORTAR_SOUND_KEYS = {
 			"double_axe_swing01", "mag", "double_axe_swing01"
 	};
@@ -622,30 +622,33 @@ public final class TkGun {
 	/** A click must stay down for at least 0.25 s to branch into ATK_3. */
 	public static final int MELEE_LONG_PRESS_TICKS = 5;
 	/**
-	 * Authored reworked ATK_run is 0.625 s (13 ticks): 9 ticks of controlled
-	 * forward slide + 4 ticks of hard-stop fade. Damage sweeps deduplicated
-	 * across ticks 5..9, aligned with the 0.25 s damage timeline and slash VFX.
+	 * Authored reworked ATK_run is 0.5 s (11 ticks with final-pose tick): 8 ticks
+	 * of controlled forward slide + 3 ticks of hard-stop fade. Damage sweeps
+	 * deduplicated across ticks 3..8, aligned with the 0.1667 s damage timeline
+	 * and slash VFX (0.1667..0.4167 s).
 	 */
-	public static final int MELEE_DASH_MOVE_TICKS = 9;
-	public static final int MELEE_DASH_STUN_TICKS = 4;
-	public static final int MELEE_DASH_HIT_START_TICK = 5;
-	public static final int MELEE_DASH_HIT_END_TICK = 9;
+	public static final int MELEE_DASH_MOVE_TICKS = 8;
+	public static final int MELEE_DASH_STUN_TICKS = 3;
+	public static final int MELEE_DASH_HIT_START_TICK = 3;
+	public static final int MELEE_DASH_HIT_END_TICK = 8;
 	/** Reworked Veritas roll (0.5 s) swept blade-slash hit window (0.20 s..0.50 s). */
 	public static final int VERITAS_ROLL_HIT_START_TICK = 4;
 	public static final int VERITAS_ROLL_HIT_END_TICK = 10;
 	/** Veritas ATK_run <-> roll loop cancel/queue timings and coyote ground grace. */
 	public static final int VERITAS_DASH_DODGE_CANCEL_TICK = MELEE_DASH_MOVE_TICKS;
 	public static final int VERITAS_ROLL_DASH_QUEUE_TICK = 5;
+	/** Early roll -> ATK_run branch at 80% of 0.5 s roll (0.40 s = tick 8). */
+	public static final int VERITAS_ROLL_DASH_CANCEL_TICK = 8;
 	public static final int VERITAS_LOOP_COYOTE_TICKS = 3;
 	/** 0.25 s SP-Load_to_idle active clip plus one tick so its final keyframe is rendered. */
 	public static final int MELEE_SP_LOAD_TO_IDLE_TICKS =
 			(int) Math.ceil(0.25D * 20.0D) + 1;
-	/** 0.5 s SP-Load recovery (ATK_1_SP-Load / ATK_2_SP-Load) plus one final-pose tick. */
+	/** 0.75 s SP-Load recovery (unified across all 6 *_SP-Load clips) plus one final-pose tick. */
 	public static final int MELEE_SP_LOAD_SHORT_TICKS =
-			(int) Math.ceil(0.5D * 20.0D) + 1;
-	/** 0.625 s SP-Load recovery (ATK_run / ATK_3 / ATK_EX-Strike) plus one final-pose tick. */
+			(int) Math.ceil(0.75D * 20.0D) + 1;
+	/** 0.75 s SP-Load recovery (ATK_run / ATK_3 / ATK_EX-Strike / roll_SP-Load) plus one final-pose tick. */
 	public static final int MELEE_SP_LOAD_LONG_TICKS =
-			(int) Math.ceil(0.625D * 20.0D) + 1;
+			(int) Math.ceil(0.75D * 20.0D) + 1;
 	public static final int MELEE_RETURN_TICKS = MELEE_SP_LOAD_TO_IDLE_TICKS;
 	public static final int MELEE_DASH_RETURN_TICKS = MELEE_SP_LOAD_LONG_TICKS;
 	public static final int MELEE_HOLDOVER_RETURN_TICKS = MELEE_SP_LOAD_LONG_TICKS;
@@ -659,9 +662,9 @@ public final class TkGun {
 	public static final int MELEE_ROLL_SP_LOAD_SHOT_INDEX = 11;
 	/** Consecutive standstill ticks required to end Veritas roll dash early into roll_SP-Load. */
 	public static final int VERITAS_ROLL_DASH_STOP_TICKS = 3;
-	/** 0.625 s ATK_SP_to_idle recovery plus one final-pose tick. */
+	/** Direct 0.375 s ATK_SP_to_idle recovery after ATK_SP2 plus one final-pose tick. */
 	public static final int MELEE_SP_TO_IDLE_TICKS =
-			(int) Math.ceil(0.625D * 20.0D) + 1;
+			(int) Math.ceil(0.375D * 20.0D) + 1;
 	/** Veritas SP muzzle-blast melee steps (8..12). */
 	public static final int MELEE_STEP_ATK_SP = 8;
 	public static final int MELEE_STEP_ATK_SP2 = 9;
@@ -676,16 +679,16 @@ public final class TkGun {
 	public static final int MELEE_ATK_SP2_RECOVER_TICKS =
 			(int) Math.ceil(0.41667D * 20.0D) + 1;
 	public static final int MELEE_ATK_SP2_CHAIN_TICKS =
-			(int) Math.ceil(0.625D * 20.0D) + 1;
+			(int) Math.ceil(0.41667D * 20.0D) + 1;
 	public static final int MELEE_ATK_SP_CHAIN_TICKS =
-			(int) Math.ceil(1.125D * 20.0D) + 1;
-	/** Authored "fire" timeline marker at 0.2083 s (tick 5) on ATK_SP / ATK_SP2. */
+			(int) Math.ceil(0.91667D * 20.0D) + 1;
+	/** Fire trigger aligned with fire1 muzzle flash & recoil kick at 0.375 s (tick 8) on ATK_SP / ATK_SP2. */
 	public static final int MELEE_ATK_SP_FIRE_TICK =
-			(int) Math.ceil(0.20833D * 20.0D);
-	/** Chain "fire" timeline marker at 0.0833 s (tick 2) on ATK_SP2_chain / ATK_SP_chain. */
+			(int) Math.ceil(0.375D * 20.0D);
+	/** Chain/recover fire trigger aligned with fire1 muzzle flash at 0.0417 s (tick 1) after 0.3333 s entry. */
 	public static final int MELEE_ATK_SP_CHAIN_FIRE_TICK =
-			(int) Math.ceil(0.08333D * 20.0D);
-	/** Divergence keyframe at 0.3333 s (tick 7) where ATK_SP splits from ATK_SP2. */
+			(int) Math.ceil(0.04167D * 20.0D);
+	/** Divergence keyframe at 0.3333 s (tick 7) where ATK_SP splits from ATK_SP2 (0.000 match to ATK_SP2@0.75s). */
 	public static final int MELEE_ATK_SP_BRANCH_TICK =
 			(int) Math.ceil(0.33333D * 20.0D);
 	/** Spherical 4x4 muzzle blast (diameter 4 blocks = radius 2.0 blocks). */
@@ -695,6 +698,8 @@ public final class TkGun {
 	/** Backward recoil per Veritas SP shot (1.0 block smoothly over 4 ticks). */
 	public static final double VERITAS_SP_RECOIL_DISTANCE = 1.0D;
 	public static final int VERITAS_SP_RECOIL_TICKS = 4;
+	/** Forward lunge per standard Veritas melee attack from hit frame to clip tail (1.0 block). */
+	public static final double VERITAS_MELEE_LUNGE_DISTANCE = 1.0D;
 	/** Veritas SP projectile-mode ammo overrides. */
 	public static final float VERITAS_SP_PLASMA_DAMAGE_MULTIPLIER = 4.0F;
 	public static final int VERITAS_SP_BOLT_SCATTER_COUNT = 4;
@@ -1008,8 +1013,7 @@ public final class TkGun {
 			case 6 -> MELEE_ATK3_EX_HIT_TICK;
 			case 7 -> MELEE_ATK_RUN_1_HIT_TICK;
 			case MELEE_STEP_ATK_SP, MELEE_STEP_ATK_SP2 -> MELEE_ATK_SP_FIRE_TICK;
-			case MELEE_STEP_ATK_SP2_RECOVER -> -1;
-			case MELEE_STEP_ATK_SP2_CHAIN, MELEE_STEP_ATK_SP_CHAIN -> MELEE_ATK_SP_CHAIN_FIRE_TICK;
+			case MELEE_STEP_ATK_SP2_RECOVER, MELEE_STEP_ATK_SP2_CHAIN, MELEE_STEP_ATK_SP_CHAIN -> MELEE_ATK_SP_CHAIN_FIRE_TICK;
 			default -> MELEE_HIT_TICK;
 		};
 	}
@@ -1095,10 +1099,10 @@ public final class TkGun {
 	/** Authored sliding-idle / sliding-run recovery clip duration (0.125 s = 2.5 ticks -> 3 ticks). */
 	public static final int SLIDE_TO_IDLE_TICKS = 3;
 	public static final int SLIDE_TO_RUN_TICKS = 3;
-	/** Heavy cannon equip clip length (0.5 s = 10 ticks), 0.25 s draw windup lock, and 0.208 s settle cue tick. */
-	public static final int EQUIP_TICKS = 10;
-	public static final int EQUIP_FIRE_LOCK_TICKS = 5;
-	public static final int EQUIP_SETTLE_SOUND_TICK = 4;
+	/** Heavy cannon equip clip length (0.6667 s = 14 ticks), 0.40 s draw windup lock, and 0.40 s shoulder-settle cue tick. */
+	public static final int EQUIP_TICKS = 14;
+	public static final int EQUIP_FIRE_LOCK_TICKS = 8;
+	public static final int EQUIP_SETTLE_SOUND_TICK = 8;
 	public static final int BOLT_TICKS = 8;           // 拉栓(栓声)时长
 	/** 专注连射窗口：两发间隔不超过该 tick 数时继续累积射速与伤害递增。 */
 	public static final int COMBO_WINDOW = 60;
@@ -1173,6 +1177,22 @@ public final class TkGun {
 	public static final double ROLL_DASH_SPEED = 0.75D;
 	/** Extra launch speed for lateral rolls; forward/back rolls stay unchanged. */
 	public static final double ROLL_SIDE_SPEED_MULTIPLIER = 1.5D;
+	/** Heavy-cannon sprint-stop inertia: minimum accelerated sprint speed (blocks/tick) to trigger skid. */
+	public static final double HEAVY_SPRINT_INERTIA_MIN_TRIGGER_SPEED = 0.24D;
+	/** Initial brake speed relative to last accelerated sprint step. */
+	public static final double HEAVY_SPRINT_INERTIA_START_SCALE = 0.80D;
+	public static final double HEAVY_SPRINT_INERTIA_MIN_START_SPEED = 0.20D;
+	public static final double HEAVY_SPRINT_INERTIA_MAX_SPEED = 0.36D;
+	/** Exponential per-tick ground skid retention (~1.38 blocks over 10 ticks from 0.415 b/t). */
+	public static final double HEAVY_SPRINT_INERTIA_DECAY = 0.78D;
+	public static final double HEAVY_SPRINT_INERTIA_MIN_SPEED = 0.03D;
+	public static final int HEAVY_SPRINT_INERTIA_MAX_TICKS = 11;
+	/** Speed threshold to smoothly hand off to heavy-cannon walking when boost expires mid-run. */
+	public static final double HEAVY_SPRINT_INERTIA_WALK_HANDOFF_SPEED = 0.165D;
+	/** Approximate vanilla walk acceleration added inside travel() while holding WASD. */
+	public static final double HEAVY_SPRINT_INERTIA_WALK_ACCEL_OFFSET = 0.075D;
+	/** Minimum inertia speed that still kicks up leg friction smoke/dust particles. */
+	public static final double HEAVY_SPRINT_INERTIA_DUST_MIN_SPEED = 0.055D;
 	/**
 	 * **专注里的递增曲线**（2026-10-15 用户："进入架枪状态之后，连续射击射速会越来越快、
 	 * 伤害也会越来越高，然后就会过热"）。
@@ -1516,7 +1536,7 @@ public final class TkGun {
 	public static final Map<String, KeyframeSound> KEYFRAME_SOUNDS = Map.ofEntries(
 			Map.entry("bolt", new KeyframeSound(SND_BOLT, 1.0F, 1.0F)),       // 栓声.ogg
 			Map.entry("reload", new KeyframeSound(SND_RELOAD, 1.0F, 1.0F)),   // 换弹.ogg
-			Map.entry("gunshot3", new KeyframeSound(SND_SHOT3, 1.0F, 1.0F)),  // 枪击3.ogg
+			Map.entry("gunshot3", new KeyframeSound(SND_SHOT3, 1.4F, 1.0F)),  // 枪击3.ogg
 			Map.entry("reload2", new KeyframeSound(SND_RELOAD2, 1.0F, 1.0F)), // 换弹2.ogg
 			Map.entry("vent", new KeyframeSound(SND_VENT, 1.0F, 1.0F)),       // 散热.ogg
 			Map.entry("mag", new KeyframeSound(SND_MAG, 1.0F, 1.0F)),         // 弹匣.ogg
@@ -1578,7 +1598,7 @@ public final class TkGun {
 			Map.entry("explosion1",
 					new KeyframeSound(SND_EXPLOSION1, 1.0F, 1.0F)),
 			Map.entry("mortar_fire",
-					new KeyframeSound(SND_MORTAR_FIRE, 1.0F, 1.0F)));
+					new KeyframeSound(SND_MORTAR_FIRE, 1.4F, 1.0F)));
 
 	/** 一个玩家**同一个 tick 里**最多让服务端放几声关键帧音（防改包刷屏；正常最多 2 声）。 */
 	public static final int KEYFRAME_SOUNDS_PER_TICK = 6;

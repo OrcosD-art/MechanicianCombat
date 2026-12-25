@@ -157,6 +157,13 @@ public final class PlayerStateLifecycle {
 		st.veritasSpRecoilFromZ = 0.0D;
 		st.veritasSpRecoilDirX = 0.0D;
 		st.veritasSpRecoilDirZ = 0.0D;
+		st.veritasMeleeLungeActive = false;
+		st.veritasMeleeLungeStartedAt = 0L;
+		st.veritasMeleeLungeTicks = 0;
+		st.veritasMeleeLungeFromX = 0.0D;
+		st.veritasMeleeLungeFromZ = 0.0D;
+		st.veritasMeleeLungeDirX = 0.0D;
+		st.veritasMeleeLungeDirZ = 0.0D;
 		st.meleeDashAttack = false;
 		st.meleeDashMoving = false;
 		st.meleeDashReturn = false;
@@ -276,5 +283,13 @@ public final class PlayerStateLifecycle {
 		st.dashSyncActive = false;
 		st.veritasRollDashActive = false;
 		st.veritasRollDashStillTicks = 0;
+		st.heavySprintLastActive = false;
+		st.heavySprintLastDirX = 0.0D;
+		st.heavySprintLastDirZ = 0.0D;
+		st.heavySprintLastSpeed = 0.0D;
+		st.heavySprintBrakeUntil = 0L;
+		st.heavySprintBrakeElapsed = 0;
+		st.heavySprintBrakeDirX = 0.0D;
+		st.heavySprintBrakeDirZ = 0.0D;
 	}
 }
