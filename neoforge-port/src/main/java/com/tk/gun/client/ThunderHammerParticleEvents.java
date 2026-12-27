@@ -32,6 +32,8 @@ public final class ThunderHammerParticleEvents {
 			new ConcurrentHashMap<>();
 	private static final Map<Integer, Long> PENDING_STAGE34_IMPACT =
 			new ConcurrentHashMap<>();
+	private static final Map<Integer, Long> DEFERRED_STAGE34_IMPACT =
+			new ConcurrentHashMap<>();
 	private static final Map<Integer, Long> STAGE34_IMPACT_REACHED =
 			new ConcurrentHashMap<>();
 	private static final long GROUND_DUST_REPEAT_TICKS = 5L;
@@ -97,6 +99,12 @@ public final class ThunderHammerParticleEvents {
 				boolean chargeLocator = "EFFECT_1".equals(marker)
 						|| "EFFECT_2".equals(marker);
 				if (!chargeLocator && "effects".equals(marker)) {
+					if (MeleeImpactClientState.hitstopActive(player)) {
+						// Defer ground-slam VFX until stage 3/4 hitstop finishes and
+						// the hammer actually reaches the ground.
+						DEFERRED_STAGE34_IMPACT.put(player.getId(), now);
+						return true;
+					}
 					STAGE34_IMPACT_REACHED.put(player.getId(), now);
 					if (localFirstPerson) {
 						// In first-person, BowgunRigRenderer hides the local third-person
@@ -280,10 +288,52 @@ public final class ThunderHammerParticleEvents {
 		return snapToGround(player, raw);
 	}
 
+	/**
+	 * Flushes any stage 3/4 ground-slam VFX that fired while hitstop was still
+	 * active, emitting it on the first tick after hitstop releases and the hammer
+	 * finishes landing on the ground.
+	 */
+	public static void tick() {
+		if (DEFERRED_STAGE34_IMPACT.isEmpty()) {
+			return;
+		}
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.world == null) {
+			DEFERRED_STAGE34_IMPACT.clear();
+			return;
+		}
+		long now = client.world.getTime();
+		var iterator = DEFERRED_STAGE34_IMPACT.entrySet().iterator();
+		while (iterator.hasNext()) {
+			var entry = iterator.next();
+			int playerId = entry.getKey();
+			if (now - entry.getValue() > 20L) {
+				iterator.remove();
+				continue;
+			}
+			if (MeleeImpactClientState.hitstopActive(playerId)) {
+				continue;
+			}
+			iterator.remove();
+			var entity = client.world.getEntityById(playerId);
+			if (!(entity instanceof PlayerEntity player)) {
+				continue;
+			}
+			STAGE34_IMPACT_REACHED.put(playerId, now);
+			if (isLocalFirstPerson(player)) {
+				emitStage34GroundImpact(player, now,
+						resolveFirstPersonSlamPosition(player));
+			} else {
+				PENDING_STAGE34_IMPACT.put(playerId, now);
+			}
+		}
+	}
+
 	public static void clear() {
 		LAST_EVENTS.clear();
 		LAST_GROUND_DUST.clear();
 		PENDING_STAGE34_IMPACT.clear();
+		DEFERRED_STAGE34_IMPACT.clear();
 		STAGE34_IMPACT_REACHED.clear();
 		EnergyParticle.clearAllAttached();
 		GolemEnergyParticle.clearAllAttached();
@@ -299,6 +349,7 @@ public final class ThunderHammerParticleEvents {
 		LAST_EVENTS.remove(player.getUuid());
 		LAST_GROUND_DUST.remove(player.getUuid());
 		PENDING_STAGE34_IMPACT.remove(player.getId());
+		DEFERRED_STAGE34_IMPACT.remove(player.getId());
 		STAGE34_IMPACT_REACHED.remove(player.getId());
 	}
 

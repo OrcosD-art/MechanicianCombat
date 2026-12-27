@@ -154,7 +154,8 @@ public final class ThunderHammerFirstPersonRenderer
 				net.minecraft.client.MinecraftClient.getInstance().player;
 		ThunderHammerEffect.apply(bone,
 				fpPlayer,
-				ThunderHammerFirstPersonState.animationName(), tickDelta);
+				ThunderHammerFirstPersonState.animationName(),
+				ThunderHammerFpaItem.lastIntegratedTick() / 20.0D);
 		boolean hitstopJitterAdjusted = false;
 		float savedHitstopRotX = bone.getRotX();
 		float savedHitstopRotZ = bone.getRotZ();

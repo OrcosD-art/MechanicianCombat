@@ -211,7 +211,7 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		KineticSwordRotateEffect.apply(bone, renderedEntity,
 				animatable.currentAnimation(), rigSeconds);
 		ThunderHammerEffect.apply(bone, renderedEntity,
-				animatable.currentAnimation(), partialTick);
+				animatable.currentAnimation(), rigSeconds);
 		if (KineticSwordEnergyEffect.isEnergyBone(name)) {
 			KineticSwordEnergyEffect.applyVisibility(bone, renderedEntity,
 					animatable.currentAnimation(), rigSeconds);
@@ -240,6 +240,7 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		}
 		BowgunCloseCombatEffectLayer.applyScheduledVisibility(
 				bone, renderedEntity, partialTick,
+				animatable.closeEffectIntegratedTick() / 20.0D,
 				animatable.currentUpperAnimation(),
 				animatable.currentAnimation());
 		if ("body".equals(name)

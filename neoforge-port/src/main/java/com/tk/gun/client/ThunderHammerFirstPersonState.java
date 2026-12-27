@@ -182,7 +182,7 @@ public final class ThunderHammerFirstPersonState {
 				|| "GS_run".equals(name)
 				? TkGunClient.walkAnimationSpeed(id)
 				: (TkGun.isHitstopEligibleMeleeAnimation(name)
-						? MeleeImpactClientState.hitstopSpeedMultiplier(player)
+						? MeleeImpactClientState.hitstopSpeedMultiplier(player, name)
 						: 1.0D);
 		return new Snapshot(name, revision, speed);
 	}

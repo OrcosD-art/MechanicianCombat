@@ -1574,7 +1574,10 @@ public class TkGunClient implements ClientModInitializer {
 
 		ClientTickEvents.END_CLIENT_TICK.register(TkGunClient::tick);
 		ClientTickEvents.END_CLIENT_TICK.register(
-				client -> MeleeImpactClientState.tick());
+				client -> {
+					MeleeImpactClientState.tick();
+					ThunderHammerParticleEvents.tick();
+				});
 		TkGun.LOGGER.info("[mechaniciancombat] 客户端就绪: GeckoLib 玩家动画 rig");
 	}
 

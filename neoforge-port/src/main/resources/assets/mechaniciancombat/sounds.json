@@ -274,7 +274,7 @@
     "hammer_hit":  {
                        "sounds":  [
                                       {
-                                          "name":  "mechaniciancombat:hammer_hit",
+                                          "name":  "mechaniciancombat:hammer_hit_imp",
                                           "stream":  false
                                       }
                                   ]

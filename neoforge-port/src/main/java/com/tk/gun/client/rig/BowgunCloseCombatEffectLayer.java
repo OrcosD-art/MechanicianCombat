@@ -120,8 +120,8 @@ public final class BowgunCloseCombatEffectLayer
 	 * Applies the complete effect schedule from the dedicated effect clock.
 	 */
 	public static void applyScheduledVisibility(GeoBone bone, Entity entity,
-			float partialTick, String upperAnimation,
-			String currentAnimation) {
+			float partialTick, double closeEffectSeconds,
+			String upperAnimation, String currentAnimation) {
 		if (entity == null || !isEffectBone(bone.getName())) {
 			return;
 		}
@@ -140,11 +140,9 @@ public final class BowgunCloseCombatEffectLayer
 				? (entry.shotIndex == TkGun.VERITAS_ROLL_LOOP_SHOT_INDEX
 						? "roll_loop" : "roll")
 				: normalizedEffectAnimation(upperAnimation, currentAnimation);
-		float effectivePartial = !veritasRoll
-				&& com.tk.gun.client.MeleeImpactClientState.hitstopActive(entity)
-				? 0.0F : partialTick;
-		double seconds = ((veritasRoll ? entry.elapsed : GunClientState.effectElapsed(entity.getId()))
-				+ effectivePartial) / 20.0D;
+		double seconds = veritasRoll
+				? (entry.elapsed + partialTick) / 20.0D
+				: Math.max(0.0D, closeEffectSeconds);
 		String boneName = bone.getName();
 		if ("effect_1".equals(boneName) || "effect_2".equals(boneName)) {
 			String prefix = "effect_1".equals(boneName) ? "1_" : "2_";
@@ -212,6 +210,7 @@ public final class BowgunCloseCombatEffectLayer
 						animatable.currentUpperAnimation(),
 						animatable.currentAnimation())
 				|| !isAfterAuthoredStart(bone.getName(), partialTick,
+						animatable.closeEffectIntegratedTick() / 20.0D,
 						animatable.currentUpperAnimation(),
 						animatable.currentAnimation())
 				|| !isScaleVisible(bone)) {
@@ -288,8 +287,8 @@ public final class BowgunCloseCombatEffectLayer
 	}
 
 	private boolean isAfterAuthoredStart(String boneName,
-			float partialTick, String upperAnimation,
-			String currentAnimation) {
+			float partialTick, double closeEffectSeconds,
+			String upperAnimation, String currentAnimation) {
 		if (!(this.renderer instanceof BowgunRigRenderer rig)) {
 			return true;
 		}
@@ -310,9 +309,9 @@ public final class BowgunCloseCombatEffectLayer
 		if (window == null) {
 			return true;
 		}
-		double elapsedSeconds = ((veritasRoll
-				? entry.elapsed
-				: GunClientState.effectElapsed(entity.getId())) + partialTick) / 20.0D;
+		double elapsedSeconds = veritasRoll
+				? (entry.elapsed + partialTick) / 20.0D
+				: Math.max(0.0D, closeEffectSeconds);
 		return elapsedSeconds + 1.0E-4D >= window.start();
 	}
 

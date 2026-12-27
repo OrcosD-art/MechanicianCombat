@@ -6232,10 +6232,6 @@
         "0.25": {
           "effect": "double_axe_swing01",
           "locator": "locator"
-        },
-        "0.29167": {
-          "effect": "imp1",
-          "locator": "effects"
         }
       },
       "timeline": {
@@ -8943,10 +8939,6 @@
         "0.16667": {
           "effect": "smash_ground2",
           "locator": "effects"
-        },
-        "0.25": {
-          "effect": "imp1",
-          "locator": "effects"
         }
       },
       "particle_effects": {
@@ -11482,10 +11474,6 @@
         },
         "0.29167": {
           "effect": "double_axe_swing01",
-          "locator": "effects"
-        },
-        "0.33333": {
-          "effect": "imp1",
           "locator": "effects"
         }
       },
@@ -14261,10 +14249,6 @@
         },
         "0.29167": {
           "effect": "double_axe_swing01",
-          "locator": "effects"
-        },
-        "0.375": {
-          "effect": "imp1",
           "locator": "effects"
         }
       },
@@ -17408,7 +17392,7 @@
         }
       },
       "particle_effects": {
-        "0.29167": {
+        "0.3125": {
           "effect": "thunder_big",
           "locator": "effects"
         }

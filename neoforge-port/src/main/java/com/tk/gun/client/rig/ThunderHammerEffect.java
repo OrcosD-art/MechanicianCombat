@@ -29,7 +29,7 @@ public final class ThunderHammerEffect {
 	}
 
 	public static void apply(GeoBone bone, Entity entity, String animation,
-			float partialTick) {
+			double animationSeconds) {
 		if (!isEffectBone(bone.getName())) {
 			return;
 		}
@@ -43,10 +43,7 @@ public final class ThunderHammerEffect {
 			return;
 		}
 		BoneChannels channels = channels(animation, bone.getName());
-		float effectivePartial = com.tk.gun.client.MeleeImpactClientState
-				.hitstopActive(entity) ? 0.0F : partialTick;
-		double seconds = (GunClientState.effectElapsed(entity.getId())
-				+ effectivePartial) / 20.0D;
+		double seconds = Math.max(0.0D, animationSeconds);
 		Vec3 rotation = sample(channels == null ? null
 				: channels.rotation(), seconds);
 		if (rotation != null) {

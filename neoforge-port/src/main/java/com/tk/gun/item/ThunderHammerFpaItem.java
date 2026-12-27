@@ -25,6 +25,11 @@ public final class ThunderHammerFpaItem extends Item implements GeoItem {
 	private static volatile DoubleSupplier clientSpeedSupplier = () -> 1.0D;
 	private static volatile BiConsumer<String, String> clientParticleHandler =
 			(effect, locator) -> { };
+	private static volatile double lastIntegratedTick = 0.0D;
+
+	public static double lastIntegratedTick() {
+		return lastIntegratedTick;
+	}
 
 	public static void setClientBridge(DoubleConsumer tickListener,
 									   Supplier<String> animationSupplier,
@@ -68,17 +73,20 @@ public final class ThunderHammerFpaItem extends Item implements GeoItem {
 					this.shouldResetTick = false;
 					this.lastRawTick = tick;
 					this.integratedTick = 0.0D;
+					lastIntegratedTick = 0.0D;
 					return 0.0D;
 				}
 				double speed = Math.max(0.0D, getAnimationSpeed());
 				if (Double.isNaN(this.lastRawTick) || tick < this.lastRawTick) {
 					this.lastRawTick = tick;
 					this.integratedTick = Math.max(0.0D, tick - this.tickOffset) * speed;
+					lastIntegratedTick = this.integratedTick;
 					return this.integratedTick;
 				}
 				double dt = tick - this.lastRawTick;
 				this.lastRawTick = tick;
 				this.integratedTick += dt * speed;
+				lastIntegratedTick = this.integratedTick;
 				return this.integratedTick;
 			}
 		}

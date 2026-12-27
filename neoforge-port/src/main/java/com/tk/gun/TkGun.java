@@ -22,7 +22,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r1700-2026-12-27";
+	public static final String BUILD = "r1710-2026-12-27";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -224,14 +224,17 @@ public final class TkGun {
 	 * 重算：`python tools\muzzle_offset_new.py`（它会把出伤帧一起打出来）。
 	 */
 	public static final int ATTACK_FRAME_TICKS = 1;
-	/** Default close-combat hit frame for ATK_2/3/4 and dash attack. */
+	/** Default close-combat hit frame for ATK_EX-ready (0.50 s). */
 	public static final int MELEE_HIT_TICK = 10;
-	/** Updated ATK_1 damage marker at 0.1667 s. */
+	/** Updated ATK_1 damage marker at 0.25 s. */
 	public static final int MELEE_ATK1_HIT_TICK =
-			(int) Math.ceil(0.16667D * 20.0D);
-	/** Updated ATK_2 damage marker at 0.375 s. */
+			(int) Math.ceil(0.25D * 20.0D);
+	/** Updated ATK_2 damage marker at 0.4583 s. */
 	public static final int MELEE_ATK2_HIT_TICK =
-			(int) Math.ceil(0.375D * 20.0D);
+			(int) Math.ceil(0.45833D * 20.0D);
+	/** Updated ATK_3 damage marker at 0.5417 s. */
+	public static final int MELEE_ATK3_HIT_TICK =
+			(int) Math.ceil(0.54167D * 20.0D);
 	/** Authored ATK_run-1 follow-up from dash attack is 0.5 s (damage at 0.125 s). */
 	public static final int MELEE_ATK_RUN_1_TICKS =
 			(int) Math.ceil(0.5D * 20.0D) + 1;
@@ -278,21 +281,26 @@ public final class TkGun {
 			(int) Math.ceil(1.5D * 20.0D) + 1;
 	/** Standing Space hold duration (ticks) to enter ATK_EX-ready directly from IDLE. */
 	public static final int VERITAS_STANDING_HOLD_TICKS = 4;
-	/** Timelines authored inside ATK_hold_over. */
-	public static final int[] MELEE_HOLD_OVER_HIT_TICKS = {3, 10, 18};
-	/** Forward motion completes exactly on the third authored hit frame. */
+	/** Authored point-hit timelines inside ATK_EX-Strike (0.125 s initial slash, 0.875 s final slam). */
+	public static final int[] MELEE_HOLD_OVER_HIT_TICKS = {3, 18};
+	/** Swept-damage window during ATK_EX-Strike forward dash between the 0.125 s and 0.875 s hits. */
+	public static final int MELEE_HOLD_OVER_SWEEP_START_TICK =
+			MELEE_HOLD_OVER_HIT_TICKS[0] + 1;
+	public static final int MELEE_HOLD_OVER_SWEEP_END_TICK =
+			MELEE_HOLD_OVER_HIT_TICKS[MELEE_HOLD_OVER_HIT_TICKS.length - 1] - 1;
+	/** Forward motion completes exactly on the final authored hit frame (0.875 s). */
 	public static final double MELEE_HOLD_OVER_MOVE_DISTANCE = 6.0D;
-	/** No momentum remains after the third hit. */
+	/** No momentum remains after the final hit. */
 	public static final double MELEE_HOLD_OVER_INERTIA_DISTANCE = 0.0D;
 	public static final double MELEE_HOLD_OVER_TOTAL_DISTANCE =
 			MELEE_HOLD_OVER_MOVE_DISTANCE + MELEE_HOLD_OVER_INERTIA_DISTANCE;
-	/** Timeline strike markers in ATK_hold_over: fade-in, peak window, fade-out. */
+	/** Timeline strike markers in ATK_EX-Strike: fade-in, peak window, fade-out. */
 	public static final int MELEE_HOLD_OVER_STRIKE_FADE_START_TICK =
 			0;
 	public static final int MELEE_HOLD_OVER_STRIKE_START_TICK =
 			(int) Math.ceil(0.375D * 20.0D);
 	public static final int MELEE_HOLD_OVER_STRIKE_FADE_END_TICK =
-			MELEE_HOLD_OVER_HIT_TICKS[2];
+			MELEE_HOLD_OVER_HIT_TICKS[MELEE_HOLD_OVER_HIT_TICKS.length - 1];
 	/** Keep the authored smooth stop, but finish it before the third hit. */
 	public static final int MELEE_HOLD_OVER_STRIKE_END_TICK =
 			MELEE_HOLD_OVER_STRIKE_FADE_END_TICK - 5;
@@ -324,7 +332,7 @@ public final class TkGun {
 	public static final String[] MORTAR_OVER_SOUND_KEYS = {"reload", "reload2"};
 	/** Kinetic Sword authored damage commands, converted from seconds at 20 TPS. */
 	public static final int[][] KINETIC_SWORD_DAMAGE_TICKS = {
-			{8}, {4}, {4}, {4}, {4}, {3, 10}
+			{8}, {4}, {4}, {4}, {4}, {3, 9}
 	};
 	/**
 	 * Right-click branches begun from ATK1/2/3. Each clip starts from the next
@@ -362,10 +370,10 @@ public final class TkGun {
 	/** Boost-consuming sprint attack using the authored GS_run_ATK clip (0.75 s = 15 ticks). */
 	public static final int KINETIC_SWORD_RUN_ATTACK_TICKS =
 			(int) Math.ceil(0.75D * 20.0D);
-	/** Authored GS_run_ATK damage commands at 0.125 s and 0.375 s. */
+	/** Authored GS_run_ATK damage commands at 0.1667 s and 0.5417 s. */
 	public static final int[] KINETIC_SWORD_RUN_ATTACK_DAMAGE_TICKS = {
-			(int) Math.ceil(0.125D * 20.0D),
-			(int) Math.ceil(0.375D * 20.0D)
+			(int) Math.ceil(0.16667D * 20.0D),
+			(int) Math.ceil(0.54167D * 20.0D)
 	};
 	/** Both damage frames affect a six-block diameter centred on the player. */
 	public static final double KINETIC_SWORD_RUN_ATTACK_RADIUS = 3.0D;
@@ -419,13 +427,17 @@ public final class TkGun {
 
 	/** Hitstop ticks applied on Kinetic Sword and Veritas close-combat hits. */
 	public static final int[] KINETIC_SWORD_NORMAL_HITSTOP_TICKS = {
-			2, 2, 2, 2, 2, 3
+			2, 3, 2, 3, 3, 3
 	};
 	public static final int KINETIC_SWORD_MULTI_LIGHT_HITSTOP_TICKS = 1;
-	public static final int KINETIC_SWORD_SPECIAL_HITSTOP_TICKS = 2;
-	public static final int KINETIC_SWORD_EX_HITSTOP_TICKS = 3;
-	public static final int VERITAS_NORMAL_HITSTOP_TICKS = 2;
-	public static final int VERITAS_HEAVY_HITSTOP_TICKS = 3;
+	public static final int KINETIC_SWORD_SPECIAL_HITSTOP_TICKS = 3;
+	public static final int KINETIC_SWORD_EX_HITSTOP_TICKS = 4;
+	public static final int VERITAS_NORMAL_HITSTOP_TICKS =
+			THUNDER_HAMMER_NORMAL_HITSTOP_TICKS[0];
+	public static final int VERITAS_HEAVY_HITSTOP_TICKS =
+			THUNDER_HAMMER_NORMAL_HITSTOP_TICKS[1];
+	/** Playback speed during active hitstop slow-motion (0.15x). */
+	public static final double HITSTOP_SLOW_SPEED = 0.15D;
 	/** Follow-through burst speed and duration immediately after hitstop release. */
 	public static final double HITSTOP_SNAP_SPEED = 1.15D;
 	public static final int HITSTOP_SNAP_TICKS = 2;
@@ -446,9 +458,11 @@ public final class TkGun {
 		if (holdOver) {
 			return 0;
 		}
-		return step == 3 || step == 5
-				? VERITAS_HEAVY_HITSTOP_TICKS
-				: VERITAS_NORMAL_HITSTOP_TICKS;
+		return switch (step) {
+			case 1, 7 -> VERITAS_NORMAL_HITSTOP_TICKS;
+			case 2, 3, 4, 5, 6 -> VERITAS_HEAVY_HITSTOP_TICKS;
+			default -> VERITAS_NORMAL_HITSTOP_TICKS;
+		};
 	}
 	/** Updated GH-EX stage markers: 0.5 s, 1.0 s and 1.5 s. */
 	public static final int THUNDER_HAMMER_EX_STAGE2_TICK = 10;
@@ -463,7 +477,7 @@ public final class TkGun {
 	 * state window wide enough for the complete-clip auto release.
 	 */
 	public static final int THUNDER_HAMMER_EX_HOLD_TICKS = 100;
-	/** Stage 1/2 starts damage at 0.1667 s; stage 3/4 aligns with the 0.2917 s ground impact. */
+	/** Stage 1/2 starts damage at 0.1667 s; stage 3/4 triggers at tick 6 (matching its 0.0x full-freeze ~0.25 s impact pose). */
 	public static final int THUNDER_HAMMER_EX_STAGE12_HIT_TICK = 4;
 	public static final int THUNDER_HAMMER_EX_STAGE34_HIT_TICK = 6;
 	/** Stage 5: derived fall-attack landing slam (skips 0.167s backswing; impacts at 0.125s = tick 3). */
@@ -599,9 +613,33 @@ public final class TkGun {
 	}
 
 	/** True for any active Thunder Hammer, Kinetic Sword, or Veritas melee attack clip eligible for hitstop/snap (fall slams excluded). */
+	public static boolean isKineticSwordHitstopAnimation(String name) {
+		if (name == null || name.isBlank()) {
+			return false;
+		}
+		String base = name;
+		if (base.startsWith("close_effect_")) {
+			base = base.substring("close_effect_".length());
+		}
+		if (base.endsWith("_upper")) {
+			base = base.substring(0, base.length() - "_upper".length());
+		} else if (base.endsWith("_lower")) {
+			base = base.substring(0, base.length() - "_lower".length());
+		}
+		if ("GS_run_ATK".equals(base)) {
+			return true;
+		}
+		return base.startsWith("GS_ATK_") && !base.endsWith("_back-idle")
+				&& !"GS_ATK_6_EX2".equals(base)
+				&& !"GS_ATK_6_EX3".equals(base);
+	}
+
 	public static boolean isHitstopEligibleMeleeAnimation(String name) {
 		if (name == null || name.isBlank()) {
 			return false;
+		}
+		if (isKineticSwordHitstopAnimation(name)) {
+			return true;
 		}
 		String base = name;
 		if (base.startsWith("close_effect_")) {
@@ -615,19 +653,12 @@ public final class TkGun {
 		if (isThunderHammerAttackAnimation(base)) {
 			return true;
 		}
-		if ("GS_run_ATK".equals(base)) {
-			return true;
-		}
-		if (base.startsWith("GS_ATK_") && !base.endsWith("_back-idle")
-				&& !"GS_ATK_6_EX2".equals(base)
-				&& !"GS_ATK_6_EX3".equals(base)) {
-			return true;
-		}
 		return "ATK_1".equals(base)
 				|| "ATK_2".equals(base)
 				|| "ATK_3".equals(base)
 				|| "ATK_3-2".equals(base)
-				|| "ATK_run".equals(base)
+				|| "ATK_EX-ready".equals(base)
+				|| "ATK_3-EX-ready".equals(base)
 				|| "ATK_run-1".equals(base);
 	}
 
@@ -1083,6 +1114,7 @@ public final class TkGun {
 		return switch (step) {
 			case 1 -> MELEE_ATK1_HIT_TICK;
 			case 2 -> MELEE_ATK2_HIT_TICK;
+			case 3 -> MELEE_ATK3_HIT_TICK;
 			case 5 -> MELEE_ATK3_2_HIT_TICK;
 			case 6 -> MELEE_ATK3_EX_HIT_TICK;
 			case 7 -> MELEE_ATK_RUN_1_HIT_TICK;

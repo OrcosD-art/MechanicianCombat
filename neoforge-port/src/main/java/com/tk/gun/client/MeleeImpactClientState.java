@@ -93,10 +93,17 @@ public final class MeleeImpactClientState {
 
 	/**
 	 * Animation speed multiplier for active hitstop-eligible melee clips:
-	 * {@code 0.0D} during freeze, {@code 1.15D} during the 2-tick post-hitstop
-	 * follow-through snap, and {@code 1.0D} otherwise.
+	 * {@code 0.0D} full freeze for {@code GH-EX_ATK_stage3/4} and Kinetic Sword
+	 * slashes, {@code 0.15D} slow-mo for Thunder Hammer normal/EX1-2 and Veritas
+	 * attacks, {@code 1.15D} during the 2-tick post-hitstop follow-through snap,
+	 * and {@code 1.0D} otherwise.
 	 */
 	public static double hitstopSpeedMultiplier(Entity entity) {
+		return hitstopSpeedMultiplier(entity, null);
+	}
+
+	public static double hitstopSpeedMultiplier(Entity entity,
+			String animationName) {
 		if (entity == null) {
 			return 1.0D;
 		}
@@ -105,7 +112,11 @@ public final class MeleeImpactClientState {
 			return 1.0D;
 		}
 		if (state.remainingTicks > 0) {
-			return 0.0D;
+			if ("GH-EX_ATK_stage3/4".equals(animationName)
+					|| TkGun.isKineticSwordHitstopAnimation(animationName)) {
+				return 0.0D;
+			}
+			return TkGun.HITSTOP_SLOW_SPEED;
 		}
 		if (state.snapTicks > 0) {
 			return TkGun.HITSTOP_SNAP_SPEED;
@@ -113,7 +124,7 @@ public final class MeleeImpactClientState {
 		return 1.0D;
 	}
 
-	/** Subtle high-frequency impact vibration on the frozen weapon bone during hitstop. */
+	/** Subtle high-frequency impact vibration on the slowed/frozen weapon bone during hitstop. */
 	public static float hitstopJitterRad(Entity entity, float tickDelta) {
 		if (entity == null) {
 			return 0.0F;
@@ -125,9 +136,14 @@ public final class MeleeImpactClientState {
 		float remaining = Math.max(0.0F, state.remainingTicks - tickDelta);
 		float decay = Math.min(1.0F, remaining / state.totalTicks);
 		float elapsed = state.totalTicks - remaining;
-		boolean heavyHammer = entity instanceof PlayerEntity p
-				&& TkGun.isThunderHammer(p);
-		double amp = heavyHammer ? 0.018D : 0.012D;
+		double amp = 0.0125D;
+		if (entity instanceof PlayerEntity p) {
+			if (TkGun.isThunderHammer(p)) {
+				amp = 0.013D;
+			} else if (TkGun.isKineticSword(p)) {
+				amp = 0.0105D;
+			}
+		}
 		return (float) (Math.sin(elapsed * 22.0F) * amp * (0.45D + 0.55D * decay));
 	}
 

@@ -101,14 +101,14 @@ public final class KineticSwordFirstPersonState {
 		}
 		double speed = speedFor(id, name, gun);
 		if (TkGun.isHitstopEligibleMeleeAnimation(name)) {
-			double hitstopMult = MeleeImpactClientState.hitstopSpeedMultiplier(player);
+			double hitstopMult = MeleeImpactClientState.hitstopSpeedMultiplier(player, name);
 			boolean exHitAlreadyFast = gun != null
 					&& gun.state == TkGun.State.MELEE
 					&& !gun.meleeReturning
 					&& gun.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX
 					&& gun.kineticSwordExHit;
-			if (hitstopMult <= 0.0D) {
-				speed = 0.0D;
+			if (hitstopMult < 1.0D) {
+				speed = hitstopMult;
 			} else if (!exHitAlreadyFast) {
 				speed *= hitstopMult;
 			}

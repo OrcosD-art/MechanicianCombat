@@ -43,9 +43,14 @@ public final class BowgunRig implements GeoReplacedEntity {
 	private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 	private final AbstractClientPlayerEntity player;
 	private double rigIntegratedTick = 0.0D;
+	private double closeEffectIntegratedTick = 0.0D;
 
 	public double rigIntegratedTick() {
 		return rigIntegratedTick;
+	}
+
+	public double closeEffectIntegratedTick() {
+		return closeEffectIntegratedTick;
 	}
 
 	public BowgunRig(AbstractClientPlayerEntity player) {
@@ -186,17 +191,20 @@ public final class BowgunRig implements GeoReplacedEntity {
 					this.shouldResetTick = false;
 					this.lastRawTick = tick;
 					this.integratedTick = 0.0D;
+					closeEffectIntegratedTick = 0.0D;
 					return 0.0D;
 				}
 				double speed = Math.max(0.0D, getAnimationSpeed());
 				if (Double.isNaN(this.lastRawTick) || tick < this.lastRawTick) {
 					this.lastRawTick = tick;
 					this.integratedTick = Math.max(0.0D, tick - this.tickOffset) * speed;
+					closeEffectIntegratedTick = this.integratedTick;
 					return this.integratedTick;
 				}
 				double dt = tick - this.lastRawTick;
 				this.lastRawTick = tick;
 				this.integratedTick += dt * speed;
+				closeEffectIntegratedTick = this.integratedTick;
 				return this.integratedTick;
 			}
 		}
@@ -1208,10 +1216,10 @@ public final class BowgunRig implements GeoReplacedEntity {
 		}
 		double hitstopMult = TkGun.isHitstopEligibleMeleeAnimation(currentAnimationName)
 				? com.tk.gun.client.MeleeImpactClientState
-						.hitstopSpeedMultiplier(player)
+						.hitstopSpeedMultiplier(player, currentAnimationName)
 				: 1.0D;
-		if (hitstopMult <= 0.0D) {
-			return 0.0D;
+		if (hitstopMult < 1.0D) {
+			return hitstopMult;
 		}
 		if (TkGun.isKineticSword(player)
 				&& currentAnimationName != null
@@ -1247,7 +1255,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 			return 1.0D;
 		}
 		return com.tk.gun.client.MeleeImpactClientState
-				.hitstopSpeedMultiplier(player);
+				.hitstopSpeedMultiplier(player, upperName);
 	}
 
 	private double closeEffectAnimationSpeed() {
@@ -1260,7 +1268,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 			return 1.0D;
 		}
 		return com.tk.gun.client.MeleeImpactClientState
-				.hitstopSpeedMultiplier(player);
+				.hitstopSpeedMultiplier(player, active);
 	}
 
 	/**
@@ -1311,7 +1319,6 @@ public final class BowgunRig implements GeoReplacedEntity {
 				&& TkGun.isBasicCombatWeapon(player)) {
 			upperName = "GS_skill_flag";
 			state.getController().transitionLength(0);
-			state.setControllerSpeed(1.0F);
 			return state.setAndContinue(rawFor("GS_skill_flag"));
 		}
 		if (entity instanceof net.minecraft.entity.player.PlayerEntity player
@@ -1381,7 +1388,6 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (hipPoseName != null) {
 			name = hipPoseName;
 		}
-		state.setControllerSpeed(1.0F);
 		// 诊断（用户 2026-10-17："蹲射结束 / 冲刺窗口 + 疾跑 + 装填时上半身换弹动作不完整"）：
 		// 换弹还没结束时上层就离开 `reload_upper` = 动画被切断。正常这段里名字应该一直是它。
 		if (entity != null && "reload_upper".equals(upperName) && !"reload_upper".equals(name)) {

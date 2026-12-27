@@ -875,6 +875,8 @@ public class TkGunServer implements ModInitializer {
 		public boolean thunderHammerExAttack;
 		public boolean thunderHammerExReturning;
 		public boolean thunderHammerExImpactStarted;
+		public boolean thunderHammerExPendingSlamFeedback;
+		public float thunderHammerExPendingSlamScale;
 		public boolean thunderHammerExFullChargeRelease;
 		public boolean thunderHammerExAimValid;
 		public float thunderHammerExAimYaw;
@@ -8403,6 +8405,8 @@ public class TkGunServer implements ModInitializer {
 		st.thunderHammerExAttack = true;
 		st.thunderHammerExReturning = false;
 		st.thunderHammerExImpactStarted = false;
+		st.thunderHammerExPendingSlamFeedback = false;
+		st.thunderHammerExPendingSlamScale = 1.15F;
 		st.thunderHammerExStage = stage;
 		if (stage == 1
 				&& TkGun.isThunderHammer(player.getMainHandStack())) {
@@ -8667,8 +8671,6 @@ public class TkGunServer implements ModInitializer {
 		String animation =
 				TkGun.thunderHammerExAttackAnimation(
 						st.thunderHammerExStage);
-		playMeleeAnimationSounds(player, st, animation,
-				elapsed / 20.0D);
 		int hitTick = st.thunderHammerExStage == TkGun.THUNDER_HAMMER_EX_STAGE_FALL_SLAM
 				? TkGun.THUNDER_HAMMER_EX_FALL_SLAM_HIT_TICK
 				: st.thunderHammerExStage <= 2
@@ -8685,6 +8687,17 @@ public class TkGunServer implements ModInitializer {
 				player.velocityModified = true;
 			}
 			startThunderHammerExLaunches(player, st);
+		}
+		// Defer stage 3/4 authored ground-slam cue (smash_ground_heavy) and heavy
+		// vertical slam shake until after hitstop finishes and the hammer lands.
+		if (st.meleeHitstopTicks <= 0) {
+			playMeleeAnimationSounds(player, st, animation,
+					elapsed / 20.0D);
+			if (st.thunderHammerExPendingSlamFeedback) {
+				st.thunderHammerExPendingSlamFeedback = false;
+				MeleeImpactService.sendVerticalSlamFeedback(
+						player, 6, st.thunderHammerExPendingSlamScale, 0);
+			}
 		}
 		tickThunderHammerLaunches(player, st);
 		int animationTicks = st.thunderHammerExStage == TkGun.THUNDER_HAMMER_EX_STAGE_FALL_SLAM
@@ -8823,9 +8836,30 @@ public class TkGunServer implements ModInitializer {
 		}
 		if (st.thunderHammerExStage >= 3) {
 			float slamScale = st.thunderHammerExStage >= 4 ? 1.45F : 1.15F;
-			MeleeImpactService.broadcastAttackerHitstop(player, exHitstop);
-			MeleeImpactService.sendVerticalSlamFeedback(player, 6, slamScale, exHitstop);
+			if (exHitstop > 0) {
+				// Entity contact during mid-air hitstop plays the hammer hit
+				// confirmation cue; ground-slam SFX/VFX and heavy vertical shake
+				// wait until hitstop releases and the hammer actually hits ground.
+				LivingEntity firstTarget = targets.get(0);
+				world.playSound(player, firstTarget.getX(), firstTarget.getY(),
+						firstTarget.getZ(), SoundEvent.of(TkGun.SND_HAMMER_HIT),
+						SoundCategory.MASTER, 1.75F, 1.0F);
+				sendHitConfirmation(player, false, TkGun.SND_HAMMER_HIT, 1.0F, 1.0F);
+				MeleeImpactService.broadcastAttackerHitstop(player, exHitstop);
+				MeleeImpactService.sendThunderHammerHitstop(
+						player, 3, 0.75F, false, exHitstop);
+				st.thunderHammerExPendingSlamFeedback = true;
+				st.thunderHammerExPendingSlamScale = slamScale;
+			} else {
+				MeleeImpactService.sendVerticalSlamFeedback(
+						player, 6, slamScale, 0);
+			}
 		} else if (exHitstop > 0) {
+			LivingEntity firstTarget = targets.get(0);
+			world.playSound(player, firstTarget.getX(), firstTarget.getY(),
+					firstTarget.getZ(), SoundEvent.of(TkGun.SND_HAMMER_HIT),
+					SoundCategory.MASTER, 1.75F, 1.0F);
+			sendHitConfirmation(player, false, TkGun.SND_HAMMER_HIT, 1.0F, 1.0F);
 			MeleeImpactService.broadcastAttackerHitstop(player, exHitstop);
 			MeleeImpactService.sendThunderHammerHitstop(
 					player, 4, 0.90F, false, exHitstop);
@@ -10154,7 +10188,7 @@ public class TkGunServer implements ModInitializer {
 					false, hitstop);
 			if (hitstop > 0) {
 				MeleeImpactService.sendCameraShake(player,
-						finalHit ? 3 : 2, false, finalHit ? 0.48F : 0.28F);
+						finalHit ? 3 : 2, finalHit, finalHit ? 0.62F : 0.36F);
 			}
 		}
 		TkGun.LOGGER.info(
@@ -10385,12 +10419,12 @@ public class TkGunServer implements ModInitializer {
 						MeleeImpactService.ATK_2_TICKS, false, false,
 						false, hitstop);
 				if (hitstop > 0) {
-					boolean heavy = hitstop >= TkGun.KINETIC_SWORD_EX_HITSTOP_TICKS;
+					boolean heavy = hitstop >= TkGun.KINETIC_SWORD_SPECIAL_HITSTOP_TICKS;
 					boolean light = hitstop <= TkGun.KINETIC_SWORD_MULTI_LIGHT_HITSTOP_TICKS;
 					MeleeImpactService.sendCameraShake(player,
 							heavy ? 4 : (light ? 2 : 3),
 							heavy,
-							heavy ? 0.65F : (light ? 0.28F : 0.45F));
+							heavy ? 0.72F : (light ? 0.36F : 0.55F));
 				}
 			}
 			TkGun.LOGGER.info(
@@ -10880,6 +10914,8 @@ public class TkGunServer implements ModInitializer {
 		st.meleeHoldOverDirZ = Math.cos(yaw);
 		st.meleeDashAttack = false;
 		st.meleeDashStunHits.clear();
+		st.meleeDashStunFromX = player.getX();
+		st.meleeDashStunFromZ = player.getZ();
 		st.kineticSwordAttack = false;
 		st.kineticSwordReturn = false;
 		st.kineticSwordQueued = false;
@@ -12149,6 +12185,13 @@ public class TkGunServer implements ModInitializer {
 		long elapsed = now - st.stateStarted;
 		tickMeleeHoldOverMovement(player, st, elapsed);
 		playMeleeAnimationSounds(player, st, "ATK_EX-Strike", elapsed / 20.0D);
+		if (elapsed >= TkGun.MELEE_HOLD_OVER_SWEEP_START_TICK
+				&& elapsed <= TkGun.MELEE_HOLD_OVER_SWEEP_END_TICK) {
+			performMeleeHoldOverSweptHit(player, st);
+		} else {
+			st.meleeDashStunFromX = player.getX();
+			st.meleeDashStunFromZ = player.getZ();
+		}
 		while (st.meleeHoldOverHits < TkGun.MELEE_HOLD_OVER_HIT_TICKS.length
 				&& elapsed >= TkGun.MELEE_HOLD_OVER_HIT_TICKS[st.meleeHoldOverHits]) {
 			st.meleeHoldOverHits++;
@@ -12156,6 +12199,59 @@ public class TkGunServer implements ModInitializer {
 					player, MeleeImpactService.HOLD_OVER_TICKS, true);
 			performMeleeHit(player, st, 4);
 		}
+	}
+
+	/**
+	 * Sweeps sphere damage along the player's horizontal dash segment during the
+	 * mid-phase of ATK_EX-Strike (between the 0.125 s initial slash and 0.875 s slam),
+	 * hitting each target along the rush once with empowered EX damage and no hitstop.
+	 */
+	private static void performMeleeHoldOverSweptHit(
+			ServerPlayerEntity player, PState st) {
+		double fromX = st.meleeDashStunFromX;
+		double fromZ = st.meleeDashStunFromZ;
+		double toX = player.getX();
+		double toZ = player.getZ();
+		double pathLength = Math.hypot(toX - fromX, toZ - fromZ);
+
+		Vec3d knockbackForward = new Vec3d(
+				st.meleeHoldOverDirX, 0.0D, st.meleeHoldOverDirZ);
+		double range = TkGun.MELEE_RANGE;
+		double centerY = player.getY() + 0.9D;
+		Vec3d from = new Vec3d(fromX, centerY, fromZ);
+		Vec3d to = new Vec3d(toX, centerY, toZ);
+		net.minecraft.util.math.Box search = player.getBoundingBox()
+				.expand(range + pathLength + 1.0D,
+						range + 2.0D,
+						range + pathLength + 1.0D);
+		float damage = TkGun.DIAMOND_AXE_DAMAGE
+				* (st.meleeAtk4Empowered ? 2.0F : 1.0F);
+		List<Entity> hitTargets = new ArrayList<>();
+		for (Entity entity : player.getServerWorld().getOtherEntities(player, search,
+				candidate -> candidate.isAlive() && candidate.canHit()
+						&& !candidate.isSpectator() && CombatTargeting.isTargetable(candidate))) {
+			if (st.meleeDashStunHits.contains(entity.getUuid())
+					|| !sweptSphereOverlapsBox(from, to, range,
+							entity.getBoundingBox())) {
+				continue;
+			}
+			st.meleeDashStunHits.add(entity.getUuid());
+			if (entity instanceof LivingEntity living) {
+				living.timeUntilRegen = 0;
+			}
+			if (entity.damage(meleeDamageSource(player), damage)) {
+				hitTargets.add(entity);
+			}
+		}
+		if (!hitTargets.isEmpty()) {
+			MeleeImpactService.sendCameraShake(
+					player, MeleeImpactService.HOLD_OVER_TICKS, true);
+			MeleeImpactService.apply(player, hitTargets,
+					knockbackForward, MeleeImpactService.ticksForStep(4),
+					true, false, true, 0);
+		}
+		st.meleeDashStunFromX = toX;
+		st.meleeDashStunFromZ = toZ;
 	}
 
 	private static void tickMeleeHoldOverMovement(ServerPlayerEntity player,
@@ -12300,7 +12396,7 @@ public class TkGunServer implements ModInitializer {
 			if (hitstop > 0 && !st.meleeHoldOver) {
 				boolean heavy = hitstop >= TkGun.VERITAS_HEAVY_HITSTOP_TICKS;
 				MeleeImpactService.sendCameraShake(player, heavy ? 4 : 3,
-						critical || heavy, heavy ? 0.68F : 0.45F);
+						critical || heavy, heavy ? 0.78F : 0.55F);
 			}
 		}
 	}
@@ -12347,10 +12443,12 @@ public class TkGunServer implements ModInitializer {
 			}
 		}
 		if (!hitTargets.isEmpty()) {
-			int hitstop = st.state == TkGun.State.MELEE
-					? claimMeleeHitstop(st, st.meleeCombo == 3
-							? TkGun.VERITAS_HEAVY_HITSTOP_TICKS
-							: TkGun.VERITAS_NORMAL_HITSTOP_TICKS)
+			// Dash attack (ATK_run) and roll attack (roll / roll_loop) apply no hitstop;
+			// only the sub-0.5 s EX release ATK_3 lunge claims heavy hitstop.
+			int hitstop = (st.state == TkGun.State.MELEE
+					&& !st.meleeDashAttack
+					&& st.meleeCombo == 3 && st.meleeAtk3Lunge)
+					? claimMeleeHitstop(st, TkGun.VERITAS_HEAVY_HITSTOP_TICKS)
 					: 0;
 			MeleeImpactService.apply(player, hitTargets,
 					knockbackForward, MeleeImpactService.DASH_TICKS,

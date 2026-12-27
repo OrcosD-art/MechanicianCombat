@@ -214,6 +214,8 @@ public final class PlayerStateLifecycle {
 		st.thunderHammerExAttack = false;
 		st.thunderHammerExReturning = false;
 		st.thunderHammerExImpactStarted = false;
+		st.thunderHammerExPendingSlamFeedback = false;
+		st.thunderHammerExPendingSlamScale = 1.15F;
 		st.thunderHammerExFullChargeRelease = false;
 		st.thunderHammerExAimValid = false;
 		st.thunderHammerExAimYaw = 0.0F;
