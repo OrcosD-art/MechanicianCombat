@@ -84,10 +84,9 @@ public final class SlashHitForegroundRenderer {
 		if (effects.isEmpty()) {
 			return;
 		}
-		long now = context.world().getTime();
 		List<PreparedEffect> prepared = new ArrayList<>();
 		for (SlashHitClientState.Effect effect : effects) {
-			int frame = effect.age(now);
+			int frame = effect.frame();
 			if (frame >= effect.maxFrames()
 					|| prepared.size() >= 255) {
 				continue;

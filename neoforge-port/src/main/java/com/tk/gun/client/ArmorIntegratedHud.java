@@ -144,6 +144,7 @@ public final class ArmorIntegratedHud {
 		context.getMatrices().push();
 		try {
 			context.getMatrices().translate(offsetX, offsetY, 0.0F);
+			MobilityStatusHud.renderIntegrated(context, player);
 			context.drawTexture(survival ? TEXTURE : CREATIVE_TEXTURE,
 					0, 0, 0.0F, 0.0F,
 					DESIGN_WIDTH, DESIGN_HEIGHT,
@@ -346,6 +347,7 @@ public final class ArmorIntegratedHud {
 		foodEffectTicks = 0;
 		foodEffectUnits = 0;
 		lastFoodAnimationTick = -1L;
+		MobilityStatusHud.reset();
 	}
 
 	private static void drawFood(DrawContext context,

@@ -36,12 +36,12 @@ public final class KineticSwordEnergyEffect {
 	}
 
 	public static int colorFor(Entity entity, String animation,
-			float partialTick) {
+			double animationSeconds) {
 		if (entity == null || entity.getWorld() == null) {
 			return 0;
 		}
-		if (KineticSwordRotateEffect.isVisible(entity, animation,
-				partialTick)) {
+		if (KineticSwordRotateEffect.isInActiveSlashSpan(entity, animation,
+				animationSeconds)) {
 			return 0;
 		}
 		int id = entity.getId();
@@ -78,8 +78,8 @@ public final class KineticSwordEnergyEffect {
 	}
 
 	public static boolean applyVisibility(GeoBone bone, Entity entity,
-			String animation, float partialTick) {
-		int colour = colorFor(entity, animation, partialTick);
+			String animation, double animationSeconds) {
+		int colour = colorFor(entity, animation, animationSeconds);
 		boolean visible = (colour >>> 24) > 0;
 		float scale = visible ? 1.0F : 1.0E-4F;
 		bone.setScaleX(scale);

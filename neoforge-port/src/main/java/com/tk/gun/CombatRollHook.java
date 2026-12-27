@@ -5,7 +5,8 @@ public final class CombatRollHook {
 	private static final int ROLL_FALLBACK_TICKS = 13;
 	private static final int ANIMATION_END_HOLD_TICKS = 1;
 
-	public static final double ROLL_FAST_FOCUS_SECONDS = 0.38D;
+	/** Landing touchdown frame of reworked 0.75 s rolling_fast_ready (0.3333 s = 7 ticks). */
+	public static final double ROLL_FAST_FOCUS_SECONDS = 1.0D / 3.0D;
 	public static final int ROLL_FAST_FOCUS_TICKS =
 			(int) Math.ceil(ROLL_FAST_FOCUS_SECONDS * 20.0D);
 	public static final int ROLL_DURATION =

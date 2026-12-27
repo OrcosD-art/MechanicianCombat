@@ -6,12 +6,21 @@ import com.tk.gun.net.MeleeImpactPayload;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.RotationAxis;
 
-/** Client feedback for melee impacts: slash effects, camera shake, and heavy-slam hitstop. */
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
+
+/**
+ * Client feedback for melee impacts: slash effects, camera shake,
+ * per-entity hitstop freeze (shared across local player and bystanders),
+ * follow-through 1.15x snap, and weapon impact micro-tremor.
+ */
 public final class MeleeImpactClientState {
 	private static ShakeState cameraShake;
-	private static int thunderHammerHitstopTicks;
+	private static final Map<Integer, HitstopState> HITSTOPS = new HashMap<>();
 	private static int lastHammerChargeStage;
 
 	private MeleeImpactClientState() {
@@ -36,6 +45,9 @@ public final class MeleeImpactClientState {
 				SlashHitClientState.spawn(attacker, target, effectId);
 			}
 		}
+		if (payload.hitstopTicks() > 0 && payload.attackerId() >= 0) {
+			startHitstop(payload.attackerId(), payload.hitstopTicks());
+		}
 		if (payload.cameraShake() && client.player != null
 				&& client.player.getId() == payload.attackerId()
 				&& payload.ticks() > 0) {
@@ -49,13 +61,74 @@ public final class MeleeImpactClientState {
 					payload.intensityScale(), payload.verticalSlam());
 		}
 		if (payload.hitstopTicks() > 0) {
-			thunderHammerHitstopTicks = Math.max(
-					thunderHammerHitstopTicks, payload.hitstopTicks());
+			MinecraftClient client = MinecraftClient.getInstance();
+			if (client != null && client.player != null) {
+				startHitstop(client.player.getId(), payload.hitstopTicks());
+			}
 		}
 	}
 
-	public static boolean thunderHammerHitstopActive() {
-		return thunderHammerHitstopTicks > 0;
+	private static void startHitstop(int entityId, int ticks) {
+		if (ticks <= 0) {
+			return;
+		}
+		HitstopState existing = HITSTOPS.get(entityId);
+		if (existing == null) {
+			HITSTOPS.put(entityId, new HitstopState(ticks, ticks));
+		} else {
+			existing.remainingTicks = Math.max(existing.remainingTicks, ticks);
+			existing.totalTicks = Math.max(existing.totalTicks, existing.remainingTicks);
+			existing.snapTicks = 0;
+		}
+	}
+
+	public static boolean hitstopActive(int entityId) {
+		HitstopState state = HITSTOPS.get(entityId);
+		return state != null && state.remainingTicks > 0;
+	}
+
+	public static boolean hitstopActive(Entity entity) {
+		return entity != null && hitstopActive(entity.getId());
+	}
+
+	/**
+	 * Animation speed multiplier for active hitstop-eligible melee clips:
+	 * {@code 0.0D} during freeze, {@code 1.15D} during the 2-tick post-hitstop
+	 * follow-through snap, and {@code 1.0D} otherwise.
+	 */
+	public static double hitstopSpeedMultiplier(Entity entity) {
+		if (entity == null) {
+			return 1.0D;
+		}
+		HitstopState state = HITSTOPS.get(entity.getId());
+		if (state == null) {
+			return 1.0D;
+		}
+		if (state.remainingTicks > 0) {
+			return 0.0D;
+		}
+		if (state.snapTicks > 0) {
+			return TkGun.HITSTOP_SNAP_SPEED;
+		}
+		return 1.0D;
+	}
+
+	/** Subtle high-frequency impact vibration on the frozen weapon bone during hitstop. */
+	public static float hitstopJitterRad(Entity entity, float tickDelta) {
+		if (entity == null) {
+			return 0.0F;
+		}
+		HitstopState state = HITSTOPS.get(entity.getId());
+		if (state == null || state.remainingTicks <= 0 || state.totalTicks <= 0) {
+			return 0.0F;
+		}
+		float remaining = Math.max(0.0F, state.remainingTicks - tickDelta);
+		float decay = Math.min(1.0F, remaining / state.totalTicks);
+		float elapsed = state.totalTicks - remaining;
+		boolean heavyHammer = entity instanceof PlayerEntity p
+				&& TkGun.isThunderHammer(p);
+		double amp = heavyHammer ? 0.018D : 0.012D;
+		return (float) (Math.sin(elapsed * 22.0F) * amp * (0.45D + 0.55D * decay));
 	}
 
 	private static void startCameraShake(int ticks, boolean critical) {
@@ -82,8 +155,31 @@ public final class MeleeImpactClientState {
 		if (cameraShake != null && --cameraShake.remainingTicks <= 0) {
 			cameraShake = null;
 		}
-		if (thunderHammerHitstopTicks > 0) {
-			thunderHammerHitstopTicks--;
+		Iterator<Map.Entry<Integer, HitstopState>> it = HITSTOPS.entrySet().iterator();
+		while (it.hasNext()) {
+			Map.Entry<Integer, HitstopState> mapEntry = it.next();
+			int eid = mapEntry.getKey();
+			HitstopState state = mapEntry.getValue();
+			GunClientState.Entry gun = GunClientState.get(eid);
+			if (gun == null || gun.state != TkGun.State.MELEE
+					|| gun.meleeReturning || gun.thunderHammerExHolding
+					|| client.world.getEntityById(eid) == null) {
+				it.remove();
+				continue;
+			}
+			if (state.remainingTicks > 0) {
+				state.remainingTicks--;
+				if (state.remainingTicks <= 0) {
+					state.snapTicks = TkGun.HITSTOP_SNAP_TICKS;
+				}
+			} else if (state.snapTicks > 0) {
+				state.snapTicks--;
+				if (state.snapTicks <= 0) {
+					it.remove();
+				}
+			} else {
+				it.remove();
+			}
 		}
 		GunClientState.Entry entry = GunClientState.get(client.player.getId());
 		if (entry != null && entry.state == TkGun.State.MELEE
@@ -165,8 +261,19 @@ public final class MeleeImpactClientState {
 	public static void clear() {
 		SlashHitClientState.clear();
 		cameraShake = null;
-		thunderHammerHitstopTicks = 0;
+		HITSTOPS.clear();
 		lastHammerChargeStage = 0;
+	}
+
+	private static final class HitstopState {
+		private int remainingTicks;
+		private int totalTicks;
+		private int snapTicks;
+
+		private HitstopState(int remainingTicks, int totalTicks) {
+			this.remainingTicks = remainingTicks;
+			this.totalTicks = totalTicks;
+		}
 	}
 
 	private static final class ShakeState {

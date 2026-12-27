@@ -64,9 +64,8 @@ public abstract class FocusMovementLockMixin {
 				&& entry.state == TkGun.State.MELEE
 				&& !entry.meleeReturning;
 		boolean veritasSpLock = entry != null && entry.state == TkGun.State.MELEE
-				&& ((!entry.meleeReturning && TkGun.isVeritasSpStep(entry.shotIndex))
-						|| (entry.meleeReturning
-								&& entry.shotIndex == TkGun.MELEE_SP_TO_IDLE_SHOT_INDEX));
+				&& !entry.meleeReturning
+				&& TkGun.isVeritasSpStep(entry.shotIndex);
 		boolean skillJumpLock = entry != null
 				&& entry.state == TkGun.State.SKILL_JUMP
 				&& !TkGun.isBasicCombatWeapon(client.player);

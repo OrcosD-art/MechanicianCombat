@@ -3,6 +3,7 @@ package com.tk.gun.client;
 import com.tk.gun.TkGun;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.option.Perspective;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.MathHelper;
 
@@ -110,6 +111,14 @@ public final class ThunderHammerExAimController {
 
 	private static Phase phase(PlayerEntity player, GunClientState.Entry entry) {
 		if (entry == null) {
+			return Phase.NONE;
+		}
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client != null
+				&& client.options.getPerspective() == Perspective.FIRST_PERSON
+				&& player != null
+				&& TkGun.isBasicCombatWeapon(player)) {
+			// First-person Thunder Hammer and Kinetic Sword attacks do not constrain turning angle.
 			return Phase.NONE;
 		}
 		if (entry.thunderHammerExHolding

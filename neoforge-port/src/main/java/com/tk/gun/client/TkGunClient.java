@@ -79,6 +79,8 @@ public class TkGunClient implements ClientModInitializer {
 	/** Tracks whether a held/pressed dodge pre-input was already forwarded during the current Silent Storm FALL_ATTACK. */
 	private static boolean silentStormFallDodgeSent = false;
 	private static boolean kineticSwordMoveInput = false;
+	private static boolean kineticSwordForwardInput = false;
+	private static boolean basicCombatFirstPerson = false;
 	private static boolean heavySprintLastEligible = false;
 	private static boolean heavySprintLastDashing = false;
 	private static boolean heavySprintLastMoving = false;
@@ -105,6 +107,9 @@ public class TkGunClient implements ClientModInitializer {
 	private static int reloadKeyHoldTicks = 0;
 	/** 合并到疾跑键的闪避输入上一 tick 是否按着。 */
 	private static boolean rollKeyDown = false;
+	/** 专注态下按下闪避后等待 2 tick 侦测 Z 键以触发翻滚快速蹲射组合键。 */
+	private static int pendingFocusRollTicks = 0;
+	private static GunRollPayload pendingFocusRollPayload = null;
 	private static net.minecraft.resource.ResourceManager lastResourceManager;
 	private static net.minecraft.client.world.ClientWorld lastClientWorld;
 
@@ -1587,6 +1592,8 @@ public class TkGunClient implements ClientModInitializer {
 		jumpKeyDown = false;
 		veritasJumpSentHeld = false;
 		kineticSwordMoveInput = false;
+		kineticSwordForwardInput = false;
+		basicCombatFirstPerson = false;
 		cancelHeavySprintInertia();
 		kineticSwordBackwardInput = false;
 		kineticSwordSpecialPacketShotSeq = -1;
@@ -1616,6 +1623,7 @@ public class TkGunClient implements ClientModInitializer {
 		AmmoWheelClientState.reset();
 		rollKeyDown = false;
 		GunClientState.clearAll();
+		MobilityStatusHud.reset();
 		CombatBackpackClientState.resetAll();
 		BackpackPlatformClientState.clearAll();
 		com.tk.gun.item.BackpackPlatform.clearRenderCache();
@@ -1973,13 +1981,37 @@ public class TkGunClient implements ClientModInitializer {
 		boolean kineticBackwardInput = (basicCombatWeapon
 				&& client.options.backKey.isPressed()
 				&& !decoupledKineticSprint) || silentStormTailSlideBack;
+		boolean kineticForwardInput = basicCombatWeapon
+				&& client.options.forwardKey.isPressed()
+				&& !client.options.backKey.isPressed();
+		boolean firstPersonNow = basicCombatWeapon
+				&& client.options.getPerspective()
+						== net.minecraft.client.option.Perspective.FIRST_PERSON;
+		if (basicCombatWeapon && !kineticForwardInput && kineticSwordForwardInput
+				&& jumpCurState != null
+				&& jumpCurState.state == TkGun.State.MELEE
+				&& !jumpCurState.meleeReturning
+				&& !jumpCurState.kineticSwordAccelerationAttack
+				&& !jumpCurState.thunderHammerExHolding
+				&& !jumpCurState.thunderHammerExAttack
+				&& jumpCurState.kineticSwordSpecial
+						< TkGun.KINETIC_SWORD_SPECIAL_EX) {
+			// 0-tick local horizontal brake when releasing W mid normal-attack lunge.
+			var curVel = client.player.getVelocity();
+			client.player.setVelocity(0.0D, curVel.y, 0.0D);
+		}
 		if (kineticMoveInput != kineticSwordMoveInput
-				|| kineticBackwardInput != kineticSwordBackwardInput) {
+				|| kineticBackwardInput != kineticSwordBackwardInput
+				|| kineticForwardInput != kineticSwordForwardInput
+				|| firstPersonNow != basicCombatFirstPerson) {
 			ClientPlayNetworking.send(
 					new com.tk.gun.net.KineticSwordMovementPayload(
-							kineticMoveInput, kineticBackwardInput));
+							kineticMoveInput, kineticBackwardInput,
+							kineticForwardInput, firstPersonNow));
 			kineticSwordMoveInput = kineticMoveInput;
 			kineticSwordBackwardInput = kineticBackwardInput;
+			kineticSwordForwardInput = kineticForwardInput;
+			basicCombatFirstPerson = firstPersonNow;
 		}
 		jumpKeyDown = jumpDown;
 		if (holdingGunNow && client.player.isSneaking()
@@ -2034,6 +2066,7 @@ public class TkGunClient implements ClientModInitializer {
 				TkGun.LOGGER.info("[mechaniciancombat] Z pre-input during fall_attack -> queue fast focus on landing");
 			}
 		}
+		boolean focusJustPressedThisTick = false;
 		if (!fallAttackInputConsumed && focusDown != focusKeyDown) {
 			focusKeyDown = focusDown;
 			boolean soulAnchorLock =
@@ -2041,6 +2074,7 @@ public class TkGunClient implements ClientModInitializer {
 			if (focusDown && TkGun.holdingGun(client.player)
 					&& !TkGun.isMeleeWeapon(client.player)
 					&& !soulAnchorLock) {
+				focusJustPressedThisTick = true;
 				GunClientState.Entry focusState = GunClientState.get(client.player.getId());
 				if (GunClientState.isMortar(client.player.getId())) {
 					// Z 键统一收炮：迫击持枪中按 Z 通知服务端播放 Mortar_over 收炮站起。
@@ -2048,6 +2082,19 @@ public class TkGunClient implements ClientModInitializer {
 						ClientPlayNetworking.send(new GunFocusPayload(false));
 						TkGun.LOGGER.info("[mechaniciancombat] 下蹲/专注键 -> 迫击模式收炮（Mortar_over）");
 					}
+				} else if (pendingFocusRollTicks > 0 && pendingFocusRollPayload != null) {
+					// 专注态闪避 2 tick 侦测窗内捕获 Z：立即按组合键顺序发 Focus(true)+Roll，
+					// 一步直进完整 0.75 s rolling_fast_ready（全三把重炮含枢德零闪帧）。
+					GunRollPayload latchedRoll = pendingFocusRollPayload;
+					pendingFocusRollTicks = 0;
+					pendingFocusRollPayload = null;
+					ClientPlayNetworking.send(new GunFocusPayload(true));
+					ClientPlayNetworking.send(latchedRoll);
+					SprintDirectionCorrection.alignForRoll(
+							client, latchedRoll.directionX(), latchedRoll.directionZ());
+					com.tk.gun.GunStateMachine.clearDash(client.player);
+					TkGun.LOGGER.info("[mechaniciancombat] 专注闪避侦测窗内捕获 Z -> 组合触发 rolling_fast_ready 方向=({}, {})",
+							latchedRoll.directionX(), latchedRoll.directionZ());
 				} else {
 				// **翻滚中按 Z = 快速蹲射**（用户 2026-10-17）：不再屏蔽 —— 服务端会打断翻滚动画、
 				// 按快档（`fast_ready`）直接进架枪，见 `TkGunServer#startFocus` 里的 ROLL 分支。
@@ -2305,33 +2352,83 @@ public class TkGunClient implements ClientModInitializer {
 								&& rollState.state == TkGun.State.SKILL_JUMP)
 							|| ticks <= silentStormJumpPendingUntil);
 				GunRollPayload rollPayload = rollDirectionPayload(client);
-				if (!silentStormAirJumpKey) {
-					ClientPlayNetworking.send(rollPayload);
-				}
-				if (silentStormAirJumpKey) {
-					TkGun.LOGGER.info("[mechaniciancombat] 静谧风暴跳跃上升中忽略闪避键（悬停已移除）");
-				} else if (GunClientState.meleeDodgeBoostActive(
-						client.player.getId())) {
-					GunClientState.clearLocalMeleeDodge(client.player.getId());
-					client.player.setSprinting(false);
-					TkGun.LOGGER.info(
-							"[mechaniciancombat] 疾跑/闪避键按下 -> 切换关闭近战加速");
-				} else if (veritas && rollState != null
-						&& rollState.state == TkGun.State.MELEE
-						&& rollState.dashMeleeActive
-						&& rollState.elapsed < TkGun.VERITAS_DASH_DODGE_CANCEL_TICK) {
-					// Pre-input queued during ATK_run sweep; wait for server tick 9 cancel.
-					TkGun.LOGGER.info("[mechaniciancombat] Veritas ATK_run 扫掠中预输入翻滚 -> 等待第 {} tick 打断",
-							TkGun.VERITAS_DASH_DODGE_CANCEL_TICK);
+				boolean enterFocusComboWindow = holdingGunNow
+						&& !TkGun.isMeleeWeapon(client.player)
+						&& !silentStormAirJumpKey
+						&& !GunClientState.meleeDodgeBoostActive(client.player.getId())
+						&& GunClientState.focusish(client.player.getId())
+						&& !GunClientState.isMortar(client.player.getId())
+						&& !focusJustPressedThisTick
+						&& !(rollState != null && rollState.state == TkGun.State.OVERHEAT);
+				if (enterFocusComboWindow) {
+					// 专注态下先按闪避：暂不触发常规翻滚，锁存方向并等待 2 tick 侦测 Z 键组合输入。
+					pendingFocusRollPayload = rollPayload;
+					pendingFocusRollTicks = TkGun.FOCUS_ROLL_COMBO_DETECT_TICKS;
+					TkGun.LOGGER.info("[mechaniciancombat] 专注态按下闪避 -> 开启 {} tick 组合侦测窗（方向=({}, {})）",
+							TkGun.FOCUS_ROLL_COMBO_DETECT_TICKS,
+							rollPayload.directionX(), rollPayload.directionZ());
 				} else {
+					pendingFocusRollTicks = 0;
+					pendingFocusRollPayload = null;
+					if (!silentStormAirJumpKey) {
+						ClientPlayNetworking.send(rollPayload);
+					}
+					if (silentStormAirJumpKey) {
+						TkGun.LOGGER.info("[mechaniciancombat] 静谧风暴跳跃上升中忽略闪避键（悬停已移除）");
+					} else if (GunClientState.meleeDodgeBoostActive(
+							client.player.getId())) {
+						GunClientState.clearLocalMeleeDodge(client.player.getId());
+						client.player.setSprinting(false);
+						TkGun.LOGGER.info(
+								"[mechaniciancombat] 疾跑/闪避键按下 -> 切换关闭近战加速");
+					} else if (veritas && rollState != null
+							&& rollState.state == TkGun.State.MELEE
+							&& rollState.dashMeleeActive
+							&& rollState.elapsed < TkGun.VERITAS_DASH_DODGE_CANCEL_TICK) {
+						// Pre-input queued during ATK_run sweep; wait for server tick 9 cancel.
+						TkGun.LOGGER.info("[mechaniciancombat] Veritas ATK_run 扫掠中预输入翻滚 -> 等待第 {} tick 打断",
+								TkGun.VERITAS_DASH_DODGE_CANCEL_TICK);
+					} else {
+						SprintDirectionCorrection.alignForRoll(
+								client, rollPayload.directionX(),
+								rollPayload.directionZ());
+						boolean focusDodgeCombo = focusJustPressedThisTick
+								&& GunClientState.focusish(client.player.getId());
+						if (!focusDodgeCombo) {
+							// 状态包要下一 tick 才到；先把本地 rig 锁到 ROLL，避免闪一帧 run。
+							GunClientState.beginLocalRoll(client.player.getId());
+						}
+						TkGun.LOGGER.info("[mechaniciancombat] 翻滚键按下 -> 通知服务端 方向=({}, {})（专注组合={}）",
+								rollPayload.directionX(),
+								rollPayload.directionZ(), focusDodgeCombo);
+					}
+				}
+			}
+		} else if (pendingFocusRollTicks > 0) {
+			GunClientState.Entry pendingState = GunClientState.get(client.player.getId());
+			boolean stillValid = holdingGunNow
+					&& !TkGun.isMeleeWeapon(client.player)
+					&& !GunClientState.isMortar(client.player.getId())
+					&& (pendingState == null
+							|| (pendingState.state != TkGun.State.AIM
+									&& pendingState.state != TkGun.State.AIM_FAST
+									&& pendingState.state != TkGun.State.AIM_ROLL
+									&& pendingState.state != TkGun.State.AIM_SLIDE
+									&& pendingState.state != TkGun.State.OVERHEAT));
+			if (!stillValid || pendingFocusRollPayload == null) {
+				pendingFocusRollTicks = 0;
+				pendingFocusRollPayload = null;
+			} else {
+				pendingFocusRollTicks--;
+				if (pendingFocusRollTicks <= 0) {
+					GunRollPayload latchedRoll = pendingFocusRollPayload;
+					pendingFocusRollPayload = null;
+					ClientPlayNetworking.send(latchedRoll);
 					SprintDirectionCorrection.alignForRoll(
-							client, rollPayload.directionX(),
-							rollPayload.directionZ());
-					// 状态包要下一 tick 才到；先把本地 rig 锁到 ROLL，避免闪一帧 run。
+							client, latchedRoll.directionX(), latchedRoll.directionZ());
 					GunClientState.beginLocalRoll(client.player.getId());
-					TkGun.LOGGER.info("[mechaniciancombat] 翻滚键按下 -> 通知服务端 方向=({}, {})（过热/退门时打断并清缓慢）",
-							rollPayload.directionX(),
-							rollPayload.directionZ());
+					TkGun.LOGGER.info("[mechaniciancombat] 专注闪避侦测窗满未按 Z -> 发出常规翻滚 方向=({}, {})",
+							latchedRoll.directionX(), latchedRoll.directionZ());
 				}
 			}
 		}

@@ -33,7 +33,8 @@ public final class KineticSwordEnergyItemLayer
 		}
 		int colour = KineticSwordEnergyEffect.colorFor(player,
 				com.tk.gun.client.KineticSwordFirstPersonState
-						.animationName(), partialTick);
+						.animationName(),
+				KineticSwordFpaItem.lastIntegratedTick() / 20.0D);
 		if ((colour >>> 24) == 0) {
 			return;
 		}

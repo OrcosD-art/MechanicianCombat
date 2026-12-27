@@ -108,6 +108,8 @@ public final class GunClientState {
 		public int localFocusPendingUntil;
 		/** Client-side deadline of the roll movement bonus, used only for Alt prediction. */
 		public int dashUntil;
+		/** Client-tracked baseline duration (ticks) of the current timed post-dodge sprint. */
+		public int dashMaxTicks;
 		/** Full-suit armor acceleration remains active until explicitly interrupted. */
 		public boolean armorDodgeActive;
 		/** Local grace window suppressing stale in-flight packets right after cancel. */
@@ -171,6 +173,7 @@ public final class GunClientState {
 			localSlidePendingUntil = 0;
 			localFocusPendingUntil = 0;
 			dashUntil = 0;
+			dashMaxTicks = 0;
 			localDodgeLockUntil = 0;
 		}
 	}
@@ -315,8 +318,24 @@ public final class GunClientState {
 			e.kineticSwordLandingIdleUntil = 0;
 			e.kineticSwordLandingFromRunJump = false;
 		}
+		int previousDashRemaining = Math.max(0, e.dashUntil - ticks);
 		e.dashUntil = !cancelGrace && payload.dashTicks() > 0
 				? ticks + payload.dashTicks() : 0;
+		if (e.dashUntil <= 0) {
+			e.dashMaxTicks = 0;
+		} else if (!SoulAnchorSkillClientState.active(payload.playerId())) {
+			int defaultMax = TkGun.definition(player).id()
+					.equals(TkGun.id("veritas_et_justitia"))
+					? (int) Math.round(com.tk.gun.GunStateMachine.DASH_TICKS
+							* com.tk.gun.GunStateMachine.VERITAS_DASH_DURATION_MULTIPLIER)
+					: com.tk.gun.GunStateMachine.DASH_TICKS;
+			if (e.dashMaxTicks <= 0
+					|| payload.dashTicks() > previousDashRemaining + 4) {
+				e.dashMaxTicks = Math.max(defaultMax, payload.dashTicks());
+			} else if (payload.dashTicks() > e.dashMaxTicks) {
+				e.dashMaxTicks = payload.dashTicks();
+			}
+		}
 		e.armorDodgeActive = payload.armorDodgeActive()
 				&& ticks >= e.localArmorDodgeCancelUntil;
 		e.magAmmo = payload.magAmmo();
@@ -545,6 +564,7 @@ public final class GunClientState {
 		e.meleeHoldOver = false;
 		e.dashUntil = 0;
 		e.state = TkGun.State.ROLL;
+		e.shotIndex = veritasDashCancel ? TkGun.VERITAS_ROLL_LOOP_SHOT_INDEX : 0;
 		e.total = CombatRollHook.ROLL_STATE_TICKS;
 		e.elapsed = 0;
 		e.predictedRoll = true;
@@ -574,6 +594,12 @@ public final class GunClientState {
 				return;
 			}
 			if (e.active()) {
+				boolean hitstopFrozen = e.state == TkGun.State.MELEE
+						&& !e.meleeReturning && !e.thunderHammerExHolding
+						&& MeleeImpactClientState.hitstopActive(entityId);
+				if (hitstopFrozen) {
+					return;
+				}
 				if (e.state == TkGun.State.MELEE) {
 					e.effectElapsed++;
 				}
@@ -714,7 +740,8 @@ public final class GunClientState {
 			case AIM_SLIDE:
 				return "sliding_fast_ready";
 			case AIM_ROLL:
-				return "rolling_fast_ready";
+				return e.shotIndex == TkGun.AIM_ROLL_SETTLE_SHOT_INDEX
+						? "rolling_fast_ready_settle" : "rolling_fast_ready";
 			case AIM_HOLD:
 				// 打完保持：客户端其实用 CONTINUE 什么都不换（就停在射击动画尾帧），
 				// 这里返回名字只是为了让日志/演示截图上的状态名好看、可读。
@@ -889,6 +916,29 @@ public final class GunClientState {
 				|| e.dashing && ticks < e.dashUntil);
 	}
 
+	/** True while the post-dodge sprint is condition-driven (melee or full-suit non-gun) rather than countdown-based. */
+	public static boolean isConditionDrivenDash(int entityId) {
+		Entry e = ENTRIES.get(entityId);
+		return e != null && (e.armorDodgeActive || e.kineticSwordBoost);
+	}
+
+	/** Sub-tick remaining duration of a timed post-dodge sprint window (0 when inactive or condition-driven). */
+	public static float timedDashRemainingTicks(int entityId, float tickDelta) {
+		Entry e = ENTRIES.get(entityId);
+		if (e == null || !e.dashing || e.dashUntil <= ticks) {
+			return 0.0F;
+		}
+		float clampedDelta = net.minecraft.util.math.MathHelper.clamp(
+				tickDelta, 0.0F, 1.0F);
+		return Math.max(0.0F, (e.dashUntil - ticks) - clampedDelta);
+	}
+
+	/** Baseline total ticks of the current timed post-dodge sprint window. */
+	public static int timedDashMaxTicks(int entityId) {
+		Entry e = ENTRIES.get(entityId);
+		return e == null ? 0 : e.dashMaxTicks;
+	}
+
 	public static boolean armorDodgeBoostActive(int entityId) {
 		Entry e = ENTRIES.get(entityId);
 		return e != null && e.armorDodgeActive;
@@ -903,6 +953,7 @@ public final class GunClientState {
 		e.armorDodgeActive = false;
 		e.dashing = false;
 		e.dashUntil = 0;
+		e.dashMaxTicks = 0;
 		e.localArmorDodgeCancelUntil = ticks + 4;
 	}
 
@@ -915,6 +966,7 @@ public final class GunClientState {
 		e.kineticSwordBoost = false;
 		e.dashing = false;
 		e.dashUntil = 0;
+		e.dashMaxTicks = 0;
 		e.localMeleeDodgeCancelUntil = ticks + 4;
 	}
 

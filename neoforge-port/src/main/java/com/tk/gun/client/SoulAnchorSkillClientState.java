@@ -249,6 +249,17 @@ public final class SoulAnchorSkillClientState {
 								== SoulAnchorSkillPayload.GUN_DRAG_ENTITY);
 	}
 
+	public static double readySeconds(int playerId, float tickDelta) {
+		Entry entry = ENTRIES.get(playerId);
+		if (entry == null || entry.phase() != SoulAnchorSkillPayload.READY) {
+			return 0.0D;
+		}
+		return Math.max(0.0D,
+				ticks - entry.startedAt()
+						+ net.minecraft.util.math.MathHelper.clamp(
+								tickDelta, 0.0F, 1.0F)) / 20.0D;
+	}
+
 	public static long elapsedTicks(int playerId) {
 		Entry entry = ENTRIES.get(playerId);
 		return entry == null ? Long.MAX_VALUE : ticks - entry.startedAt();
@@ -274,7 +285,10 @@ public final class SoulAnchorSkillClientState {
 							: entry.readyFromRun()
 									? "chain_run_ready_sword"
 									: "chain_ready_sword"
-					: entry.gunHeld() ? "chain_ready_gun_upper" : "chain_ready";
+					: entry.gunHeld()
+							? "chain_ready_gun_upper"
+							: (elapsedTicks(playerId) >= 3L
+									? "chain_ready2" : "chain_ready");
 			case SoulAnchorSkillPayload.RECALL -> "chain_drag_entity";
 			case SoulAnchorSkillPayload.GUN_RECALL ->
 					entry.swordSkill() ? "chain_drag_entity"

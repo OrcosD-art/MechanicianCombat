@@ -127,6 +127,11 @@ public final class GunStateMachine {
 			// Preserve authored slide-to-focus forward glide inertia.
 			return false;
 		}
+		if (st.state == TkGun.State.AIM_ROLL) {
+			// Preserve full natural roll glide distance (matching normal ROLL)
+			// while FocusMovementLockMixin keeps WASD input locked.
+			return false;
+		}
 		if (st.state.isRolling() || st.state.isSliding()) {
 			return false;
 		}

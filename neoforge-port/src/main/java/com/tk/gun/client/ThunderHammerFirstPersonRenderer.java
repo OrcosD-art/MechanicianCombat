@@ -150,13 +150,30 @@ public final class ThunderHammerFirstPersonRenderer
 			RenderLayer renderType, VertexConsumerProvider consumers,
 			VertexConsumer buffer, boolean isReRender, float tickDelta,
 			int packedLight, int packedOverlay, int colour) {
+		net.minecraft.entity.Entity fpPlayer =
+				net.minecraft.client.MinecraftClient.getInstance().player;
 		ThunderHammerEffect.apply(bone,
-				net.minecraft.client.MinecraftClient.getInstance().player,
+				fpPlayer,
 				ThunderHammerFirstPersonState.animationName(), tickDelta);
+		boolean hitstopJitterAdjusted = false;
+		float savedHitstopRotX = bone.getRotX();
+		float savedHitstopRotZ = bone.getRotZ();
+		if (!isReRender && "Great_hammer".equals(bone.getName())
+				&& MeleeImpactClientState.hitstopActive(fpPlayer)) {
+			float jitter = MeleeImpactClientState
+					.hitstopJitterRad(fpPlayer, tickDelta);
+			bone.setRotX(savedHitstopRotX + jitter);
+			bone.setRotZ(savedHitstopRotZ + jitter * 0.6F);
+			hitstopJitterAdjusted = true;
+		}
 		super.renderRecursively(matrices, animatable, bone, renderType,
 				consumers, buffer, isReRender, tickDelta,
 				LightmapTextureManager.MAX_LIGHT_COORDINATE,
 				packedOverlay, colour);
+		if (hitstopJitterAdjusted) {
+			bone.setRotX(savedHitstopRotX);
+			bone.setRotZ(savedHitstopRotZ);
+		}
 		if (!isReRender && net.minecraft.client.MinecraftClient
 				.getInstance().player != null
 				&& ("effects".equals(bone.getName())

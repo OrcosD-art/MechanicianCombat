@@ -93,6 +93,13 @@ public final class PlayerStateLifecycle {
 		st.rollRequestX = 0.0D;
 		st.rollRequestZ = 0.0D;
 		st.rollRequestBackward = false;
+		st.veritasRollLoop = false;
+		st.aimRollGlideActive = false;
+		st.aimRollGlideDirX = 0.0D;
+		st.aimRollGlideDirZ = 0.0D;
+		st.aimRollGlideFromX = 0.0D;
+		st.aimRollGlideFromZ = 0.0D;
+		st.aimRollGlideTargetDistance = 0.0D;
 	}
 
 	public static void resetSlideFastFocusInertia(TkGunServer.PState st) {
@@ -134,6 +141,7 @@ public final class PlayerStateLifecycle {
 		st.meleeInputPressedAt = 0L;
 		st.veritasStandingPressAt = 0L;
 		st.veritasRollDashQueued = false;
+		st.veritasRollLoop = false;
 		st.veritasRollDashActive = false;
 		st.veritasRollDashStillTicks = 0;
 		st.veritasDashDodgeQueued = false;
@@ -176,6 +184,8 @@ public final class PlayerStateLifecycle {
 		st.kineticSwordRunJump = false;
 		st.kineticSwordMoveInput = false;
 		st.kineticSwordBackwardInput = false;
+		st.kineticSwordForwardInput = false;
+		st.basicCombatFirstPerson = false;
 		st.kineticSwordAttack = false;
 		st.kineticSwordReturn = false;
 		st.kineticSwordQueued = false;
@@ -212,6 +222,8 @@ public final class PlayerStateLifecycle {
 		st.thunderHammerFallAttackDamage = 0.0F;
 		st.thunderHammerFallAttackSlamScale = 1.15F;
 		st.thunderHammerHitIndex = 0;
+		st.meleeHitstopTicks = 0;
+		st.meleeHitstopClaimedMask = 0;
 		st.thunderHammerMoveDistance = 0.0D;
 		st.thunderHammerMoveTraveled = 0.0D;
 		st.thunderHammerCarryVx = 0.0D;

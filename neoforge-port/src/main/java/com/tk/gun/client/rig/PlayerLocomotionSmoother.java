@@ -47,6 +47,17 @@ public final class PlayerLocomotionSmoother {
 			WEAPON_STATES.remove(player.getUuid());
 			return raw;
 		}
+		if (com.tk.gun.client.MeleeImpactClientState
+				.hitstopActive(player)) {
+			// Bypass exponential low-pass lag during hitstop so 3rd-person
+			// body and arms lock dead still on the exact impact pose.
+			State state = WEAPON_STATES.computeIfAbsent(
+					player.getUuid(), ignored -> new State());
+			state.pose.clear();
+			state.pose.putAll(raw);
+			state.output = Map.copyOf(raw);
+			return raw;
+		}
 		return smooth(WEAPON_STATES, player, raw, tickDelta,
 				secondaryMotion, false);
 	}

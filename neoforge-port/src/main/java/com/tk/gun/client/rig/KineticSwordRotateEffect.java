@@ -9,16 +9,25 @@ import software.bernie.geckolib.cache.object.GeoBone;
 
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** Independent-clock sampling for the Kinetic Sword rotate effect groups. */
+/**
+ * Live-clock sampling for the Kinetic Sword rotate effect planes.
+ *
+ * <p>Driven directly from the active GeckoLib controller's {@code integratedTick}
+ * so hitstop freezes ({@code 0.0x}) and follow-through snaps ({@code 1.15x})
+ * stay locked 1:1 with the sword geometry, while strict per-frame mutual
+ * exclusion guarantees at most one {@code ATK_*} plane is visible per frame.</p>
+ */
 public final class KineticSwordRotateEffect {
 	private static final Identifier ANIMATION =
 			TkGun.id("animations/entity/kinetic_sword_rig.animation.json");
-	private static final Map<String, Map<String, BoneChannels>> CACHE =
-			new HashMap<>();
+	private static final Map<String, ClipData> CACHE = new HashMap<>();
 	private static final Vec3 ZERO = new Vec3(0.0F, 0.0F, 0.0F);
 	private static final Vec3 ONE = new Vec3(1.0F, 1.0F, 1.0F);
 
@@ -27,41 +36,30 @@ public final class KineticSwordRotateEffect {
 				|| name.matches("ATK_[1-8](-2)?"));
 	}
 
-	public static boolean isVisible(Entity entity, String animation,
-			float partialTick) {
+	/**
+	 * True across the entire continuous active slash span (from first {@code ATK_*}
+	 * onset to last {@code ATK_*} end) so {@link KineticSwordEnergyEffect} stays
+	 * suppressed during inter-slash gaps and hitstop boundaries.
+	 */
+	public static boolean isInActiveSlashSpan(Entity entity, String animation,
+			double animationSeconds) {
 		GunClientState.Entry entry = entity == null ? null
 				: GunClientState.get(entity.getId());
 		if (entry == null || entry.state != TkGun.State.MELEE
 				|| entry.meleeReturning || animation == null) {
 			return false;
 		}
-		double speed = entry.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX
-				&& entry.kineticSwordExHit
-				? TkGun.KINETIC_SWORD_EX_HIT_ANIM_SPEED : 1.0D;
-		double seconds = (GunClientState.effectElapsed(entity.getId())
-				+ partialTick) * speed / 20.0D;
-		Map<String, BoneChannels> bones = load().get(animation);
-		if (bones == null) {
+		ClipData clip = load().get(animation);
+		if (clip == null || !clip.hasSlashSpan()) {
 			return false;
 		}
-		for (String bone : bones.keySet()) {
-			if (!bone.startsWith("ATK_")) {
-				continue;
-			}
-			BoneChannels channels = channels(animation, bone);
-			Vec3 scale = sample(channels == null ? null
-					: channels.scale(), seconds);
-			if (scale != null && Math.abs(scale.x()) > 1.0E-4F
-					&& Math.abs(scale.y()) > 1.0E-4F
-					&& Math.abs(scale.z()) > 1.0E-4F) {
-				return true;
-			}
-		}
-		return false;
+		double seconds = Math.max(0.0D, animationSeconds);
+		return seconds >= clip.firstAtkStart() - 1.0E-4D
+				&& seconds <= clip.lastAtkEnd() + 1.0E-4D;
 	}
 
 	public static void apply(GeoBone bone, Entity entity, String animation,
-			float partialTick) {
+			double animationSeconds) {
 		if (!isEffectBone(bone.getName())) {
 			return;
 		}
@@ -72,12 +70,21 @@ public final class KineticSwordRotateEffect {
 			hide(bone);
 			return;
 		}
-		BoneChannels channels = channels(animation, bone.getName());
-		double speed = entry.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX
-				&& entry.kineticSwordExHit
-				? TkGun.KINETIC_SWORD_EX_HIT_ANIM_SPEED : 1.0D;
-		double seconds = (GunClientState.effectElapsed(entity.getId())
-				+ partialTick) * speed / 20.0D;
+		ClipData clip = load().get(animation);
+		if (clip == null) {
+			hide(bone);
+			return;
+		}
+		double seconds = Math.max(0.0D, animationSeconds);
+		String boneName = bone.getName();
+		if (!"EFFECT".equals(boneName)) {
+			String activeBone = resolveActiveStepBone(clip, seconds);
+			if (!boneName.equals(activeBone)) {
+				hide(bone);
+				return;
+			}
+		}
+		BoneChannels channels = clip.bones().get(boneName);
 		Vec3 rotation = sample(channels == null ? null
 				: channels.rotation(), seconds);
 		if (rotation != null) {
@@ -95,8 +102,28 @@ public final class KineticSwordRotateEffect {
 		Vec3 scale = sample(channels == null ? null
 				: channels.scale(), seconds);
 		setScale(bone, scale == null
-				? ("EFFECT".equals(bone.getName()) ? ONE : ZERO)
+				? ("EFFECT".equals(boneName) ? ONE : ZERO)
 				: scale);
+	}
+
+	/** Strict single-bone mutual exclusion: selects at most one visible ATK_* bone. */
+	private static String resolveActiveStepBone(ClipData clip, double seconds) {
+		for (String bone : clip.stepBones()) {
+			BoneChannels channels = clip.bones().get(bone);
+			Vec3 scale = sample(channels == null ? null
+					: channels.scale(), seconds);
+			if (isNonZeroScale(scale)) {
+				return bone;
+			}
+		}
+		return null;
+	}
+
+	private static boolean isNonZeroScale(Vec3 scale) {
+		return scale != null
+				&& Math.abs(scale.x()) > 1.0E-4F
+				&& Math.abs(scale.y()) > 1.0E-4F
+				&& Math.abs(scale.z()) > 1.0E-4F;
 	}
 
 	private static void setScale(GeoBone bone, Vec3 scale) {
@@ -109,23 +136,18 @@ public final class KineticSwordRotateEffect {
 		setScale(bone, ZERO);
 	}
 
-	private static BoneChannels channels(String animation, String bone) {
-		Map<String, BoneChannels> bones = load().get(animation);
-		return bones == null ? null : bones.get(bone);
-	}
-
 	public static void clearCache() {
 		CACHE.clear();
 	}
 
-	private static Map<String, Map<String, BoneChannels>> load() {
+	private static Map<String, ClipData> load() {
 		if (!CACHE.isEmpty()) {
 			return CACHE;
 		}
 		try (var stream = MinecraftClient.getInstance().getResourceManager()
 				.getResource(ANIMATION).orElseThrow().getInputStream();
 			 var reader = new InputStreamReader(stream,
-						StandardCharsets.UTF_8)) {
+					 StandardCharsets.UTF_8)) {
 			var animations = com.google.gson.JsonParser.parseReader(reader)
 					.getAsJsonObject().getAsJsonObject("animations");
 			for (String animationName : animations.keySet()) {
@@ -133,19 +155,49 @@ public final class KineticSwordRotateEffect {
 				if (animation == null || !animation.has("bones")) {
 					continue;
 				}
+				double clipLength = animation.has("animation_length")
+						? animation.get("animation_length").getAsDouble()
+						: 1.0D;
 				var bones = animation.getAsJsonObject("bones");
 				Map<String, BoneChannels> parsed = new HashMap<>();
+				List<String> stepBones = new ArrayList<>();
+				double firstStart = Double.POSITIVE_INFINITY;
+				double lastEnd = Double.NEGATIVE_INFINITY;
 				for (String boneName : bones.keySet()) {
 					if (!isEffectBone(boneName)) {
 						continue;
 					}
 					var bone = bones.getAsJsonObject(boneName);
+					TreeMap<Double, Vec3> scaleMap = channel(bone.get("scale"));
 					parsed.put(boneName, new BoneChannels(
 							channel(bone.get("rotation")),
 							channel(bone.get("position")),
-							channel(bone.get("scale"))));
+							scaleMap));
+					if (boneName.startsWith("ATK_")) {
+						stepBones.add(boneName);
+						if (scaleMap != null) {
+							boolean active = false;
+							for (var entry : scaleMap.entrySet()) {
+								boolean vis = isNonZeroScale(entry.getValue());
+								if (vis && !active) {
+									firstStart = Math.min(firstStart, entry.getKey());
+									active = true;
+								} else if (!vis && active) {
+									lastEnd = Math.max(lastEnd, entry.getKey());
+									active = false;
+								}
+							}
+							if (active) {
+								lastEnd = Math.max(lastEnd, clipLength);
+							}
+						}
+					}
 				}
-				CACHE.put(animationName, Map.copyOf(parsed));
+				stepBones.sort(Comparator.naturalOrder());
+				CACHE.put(animationName, new ClipData(
+						Map.copyOf(parsed),
+						List.copyOf(stepBones),
+						firstStart, lastEnd));
 			}
 		} catch (Exception exception) {
 			TkGun.LOGGER.error(
@@ -221,6 +273,16 @@ public final class KineticSwordRotateEffect {
 		var frame = frames.floorEntry(seconds);
 		return frame == null ? frames.firstEntry().getValue()
 				: frame.getValue();
+	}
+
+	private record ClipData(Map<String, BoneChannels> bones,
+			List<String> stepBones,
+			double firstAtkStart, double lastAtkEnd) {
+		private boolean hasSlashSpan() {
+			return Double.isFinite(firstAtkStart)
+					&& Double.isFinite(lastAtkEnd)
+					&& lastAtkEnd > firstAtkStart;
+		}
 	}
 
 	private record BoneChannels(TreeMap<Double, Vec3> rotation,

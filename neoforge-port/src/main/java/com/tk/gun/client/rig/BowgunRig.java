@@ -42,6 +42,11 @@ public final class BowgunRig implements GeoReplacedEntity {
 
 	private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 	private final AbstractClientPlayerEntity player;
+	private double rigIntegratedTick = 0.0D;
+
+	public double rigIntegratedTick() {
+		return rigIntegratedTick;
+	}
 
 	public BowgunRig(AbstractClientPlayerEntity player) {
 		this.player = player;
@@ -76,17 +81,20 @@ public final class BowgunRig implements GeoReplacedEntity {
 					this.shouldResetTick = false;
 					this.lastRawTick = tick;
 					this.integratedTick = 0.0D;
+					rigIntegratedTick = 0.0D;
 					return 0.0D;
 				}
 				double speed = Math.max(0.0D, getAnimationSpeed());
 				if (Double.isNaN(this.lastRawTick) || tick < this.lastRawTick) {
 					this.lastRawTick = tick;
 					this.integratedTick = Math.max(0.0D, tick - this.tickOffset) * speed;
+					rigIntegratedTick = this.integratedTick;
 					return this.integratedTick;
 				}
 				double dt = tick - this.lastRawTick;
 				this.lastRawTick = tick;
 				this.integratedTick += dt * speed;
+				rigIntegratedTick = this.integratedTick;
 				return this.integratedTick;
 			}
 		}
@@ -103,8 +111,34 @@ public final class BowgunRig implements GeoReplacedEntity {
 		// GeckoLib 4.8 的多控制器语义：所有控制器都往同一批骨骼上写，后注册的覆盖先注册的；
 		// 最后统一把"这一帧没有任何动画碰过的骨骼"拉回绑定姿势（见 AnimationProcessor#tickAnimation）。
 		// 所以上层只写上半身、下层照旧写全身，合并出来的就是"边走边打"。
-		registrar.add(new AnimationController<>(this, "upper", 1, this::pickUpper)
-				.setAnimationSpeedHandler(rig -> 1.0D)
+		registrar.add(new AnimationController<>(this, "upper", 1, this::pickUpper) {
+			private double lastRawTick = Double.NaN;
+			private double integratedTick = 0.0D;
+
+			@Override
+			protected double adjustTick(double tick) {
+				if (this.shouldResetTick) {
+					if (getAnimationState() != State.STOPPED) {
+						this.tickOffset = tick;
+					}
+					this.shouldResetTick = false;
+					this.lastRawTick = tick;
+					this.integratedTick = 0.0D;
+					return 0.0D;
+				}
+				double speed = Math.max(0.0D, getAnimationSpeed());
+				if (Double.isNaN(this.lastRawTick) || tick < this.lastRawTick) {
+					this.lastRawTick = tick;
+					this.integratedTick = Math.max(0.0D, tick - this.tickOffset) * speed;
+					return this.integratedTick;
+				}
+				double dt = tick - this.lastRawTick;
+				this.lastRawTick = tick;
+				this.integratedTick += dt * speed;
+				return this.integratedTick;
+			}
+		}
+				.setAnimationSpeedHandler(rig -> upperAnimationSpeed())
 				// 上半身动画是从完整动画派生的，仍带有原动画的声音/timeline/粒子标记。
 				// 这些事件由主 rig 控制器或服务端处理；这里显式吸收，避免重复播放和日志刷屏。
 				.setSoundKeyframeHandler(this::onUpperSoundKeyframe)
@@ -139,8 +173,34 @@ public final class BowgunRig implements GeoReplacedEntity {
 		}
 		// Close-combat effect planes use their own controller and effect clock.
 		registrar.add(new AnimationController<BowgunRig>(this, "close_effects", 0,
-				this::pickCloseCombatEffects)
-				.setAnimationSpeedHandler(rig -> 1.0D)
+				this::pickCloseCombatEffects) {
+			private double lastRawTick = Double.NaN;
+			private double integratedTick = 0.0D;
+
+			@Override
+			protected double adjustTick(double tick) {
+				if (this.shouldResetTick) {
+					if (getAnimationState() != State.STOPPED) {
+						this.tickOffset = tick;
+					}
+					this.shouldResetTick = false;
+					this.lastRawTick = tick;
+					this.integratedTick = 0.0D;
+					return 0.0D;
+				}
+				double speed = Math.max(0.0D, getAnimationSpeed());
+				if (Double.isNaN(this.lastRawTick) || tick < this.lastRawTick) {
+					this.lastRawTick = tick;
+					this.integratedTick = Math.max(0.0D, tick - this.tickOffset) * speed;
+					return this.integratedTick;
+				}
+				double dt = tick - this.lastRawTick;
+				this.lastRawTick = tick;
+				this.integratedTick += dt * speed;
+				return this.integratedTick;
+			}
+		}
+				.setAnimationSpeedHandler(rig -> closeEffectAnimationSpeed())
 				.setSoundKeyframeHandler(event -> { })
 				.setCustomInstructionKeyframeHandler(event -> { })
 				.setParticleKeyframeHandler(event -> { }));
@@ -178,7 +238,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if (active.endsWith("_upper")) {
 			active = active.substring(0, active.length() - "_upper".length());
 		}
-		boolean veritasRollEffect = "roll".equals(active)
+		boolean veritasRollEffect = isRollClip(active)
 				&& effectEntity instanceof net.minecraft.entity.player.PlayerEntity p
 				&& TkGun.definition(p).id().equals(TkGun.id("veritas_et_justitia"));
 		if (!veritasRollEffect
@@ -404,7 +464,11 @@ public final class BowgunRig implements GeoReplacedEntity {
 			return;
 		}
 		switch (key) {
-				case "roll" -> TkGunClient.sendSoundKeyframe(key);
+				case "roll" -> {
+					if (!"rolling_fast_ready".equals(currentAnimationName)) {
+						TkGunClient.sendSoundKeyframe(key);
+					}
+				}
 				case "steam" -> TkGunClient.sendSoundKeyframe(key);
 			default -> {
 				if (VERBOSE_DEMO) {
@@ -458,8 +522,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 			"ATK_run_SP-Load", "roll_SP-Load", "ATK_1_SP-Load", "ATK_2_SP-Load",
 			"ATK_3_SP-Load", "ATK_EX-Strike_SP-Load",
 			"SP-Load_to_idle",
-			"ATK_SP", "ATK_SP2", "ATK_SP2_recover",
-			"ATK_SP2_chain", "ATK_SP_chain", "ATK_SP_to_idle");
+			"ATK_SP_windup", "ATK_SP2_chain", "ATK_SP_chain");
 
 	/** **专注那几段**（"照模型引用的音频放"的动画名，见 {@link #reportFocusSoundKeyframe}）。 */
 	private static final Set<String> FOCUS_SOUND_ANIMS = Set.of(
@@ -506,7 +569,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 		if ("bolt".equals(key)
 				&& ("Focus_ready".equals(currentAnimationName)
 						|| "sliding_fast_ready".equals(currentAnimationName)
-						|| "rolling_fast_ready".equals(currentAnimationName))) {
+						|| "rolling_fast_ready".equals(currentAnimationName)
+						|| "rolling_fast_ready_settle".equals(currentAnimationName))) {
 			// All focus-deploy clips (AIM / AIM_FAST / AIM_SLIDE / AIM_ROLL) and
 			// SLIDE_READY emit their deploy cue once from the authoritative server
 			// timeline (st.aimSoundAt / startSlideReady), including Quiet Storm's
@@ -1142,17 +1206,26 @@ public final class BowgunRig implements GeoReplacedEntity {
 						|| "veritas_accelerated_run".equals(currentAnimationName))) {
 			return TkGunClient.walkAnimationSpeed(player.getId());
 		}
+		double hitstopMult = TkGun.isHitstopEligibleMeleeAnimation(currentAnimationName)
+				? com.tk.gun.client.MeleeImpactClientState
+						.hitstopSpeedMultiplier(player)
+				: 1.0D;
+		if (hitstopMult <= 0.0D) {
+			return 0.0D;
+		}
 		if (TkGun.isKineticSword(player)
 				&& currentAnimationName != null
 				&& currentAnimationName.startsWith("GS_ATK_")) {
 			GunClientState.Entry sword = GunClientState.get(player.getId());
 			if (sword != null && sword.kineticSwordAccelerationAttack) {
-				return 1.0D;
+				return 1.0D * hitstopMult;
 			}
 			if (sword != null && sword.state == TkGun.State.MELEE
 					&& !sword.meleeReturning
 					&& sword.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX
 					&& sword.kineticSwordExHit) {
+				// GS_ATK_6_EX already accelerates to 1.25x on hit; do not stack
+				// HITSTOP_SNAP_SPEED (1.15x) on top to 1.4375x.
 				return TkGun.KINETIC_SWORD_EX_HIT_ANIM_SPEED;
 			}
 			if (sword != null && sword.state == TkGun.State.MELEE
@@ -1160,17 +1233,34 @@ public final class BowgunRig implements GeoReplacedEntity {
 					&& sword.shotIndex >= 2 && sword.shotIndex <= 5) {
 				int baseTicks = TkGun.KINETIC_SWORD_ATTACK_TICKS[
 						sword.shotIndex - 1];
-				return baseTicks / (double) Math.max(1, sword.total);
+				return (baseTicks / (double) Math.max(1, sword.total))
+						* hitstopMult;
 			}
 		}
-		if (TkGun.isThunderHammerSlamAnimation(currentAnimationName)
-				&& com.tk.gun.client.MeleeImpactClientState.thunderHammerHitstopActive()
-				&& ThunderHammerParticleEvents.isStage34ImpactReached(player)
-				&& player == net.minecraft.client.MinecraftClient.getInstance().player) {
-			return 0.08D;
-		}
 		// 架枪三档（慢/快/滑铲抢枪）都写在 GunClientState.speedFor 里，和 TkGun.AIM_TICKS_* 一套数
-		return GunClientState.speedFor(player.getId());
+		return GunClientState.speedFor(player.getId()) * hitstopMult;
+	}
+
+	private double upperAnimationSpeed() {
+		if (player == null
+				|| !TkGun.isHitstopEligibleMeleeAnimation(upperName)) {
+			return 1.0D;
+		}
+		return com.tk.gun.client.MeleeImpactClientState
+				.hitstopSpeedMultiplier(player);
+	}
+
+	private double closeEffectAnimationSpeed() {
+		if (player == null) {
+			return 1.0D;
+		}
+		String active = upperName != null && !upperName.isBlank()
+				? upperName : currentAnimationName;
+		if (!TkGun.isHitstopEligibleMeleeAnimation(active)) {
+			return 1.0D;
+		}
+		return com.tk.gun.client.MeleeImpactClientState
+				.hitstopSpeedMultiplier(player);
 	}
 
 	/**
@@ -1358,22 +1448,16 @@ public final class BowgunRig implements GeoReplacedEntity {
 			// handoff on exact pose boundaries to prevent Euler spin glitches.
 			boolean meleeReturnToIdleUpper = upperName != null
 					&& (upperName.endsWith("_to_idle") || upperName.endsWith("_to_idle_upper")
-							|| "ATK_SP".equals(upperName)
 							|| "ATK_SP_chain".equals(upperName))
 					&& "idle_upper".equals(play);
 			boolean meleeSpLoadToIdleUpper = upperName != null
 					&& upperName.endsWith("_SP-Load_upper")
 					&& ("SP-Load_to_idle_upper".equals(play)
-							|| "ATK_SP".equals(play)
-							|| "ATK_SP2".equals(play));
-			boolean meleeSpChainUpper = ("ATK_SP".equals(upperName)
-							&& "ATK_SP2_recover".equals(play))
-					|| (("ATK_SP2".equals(upperName)
-							|| "ATK_SP2_recover".equals(upperName)
+							|| "ATK_SP_windup".equals(play));
+			boolean meleeSpChainUpper = ("ATK_SP_windup".equals(upperName)
 							|| "ATK_SP2_chain".equals(upperName))
-							&& ("ATK_SP2_chain".equals(play)
-									|| "ATK_SP_chain".equals(play)
-									|| "ATK_SP_to_idle".equals(play)));
+					&& ("ATK_SP2_chain".equals(play)
+							|| "ATK_SP_chain".equals(play));
 			boolean meleeEulerWrapTransition = (("ATK_2".equals(upperName)
 					|| "ATK_3-2".equals(upperName))
 					&& "ATK_2_SP-Load_upper".equals(play))
@@ -1385,8 +1469,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 							&& "ATK_run_SP-Load_upper".equals(play))
 					|| (("veritas_accelerated_run".equals(currentAnimationName)
 							|| "veritas_accelerated_run".equals(previousAnimationName)
-							|| "roll".equals(currentAnimationName)
-							|| "roll".equals(previousAnimationName))
+							|| isRollClip(currentAnimationName)
+							|| isRollClip(previousAnimationName))
 							&& "roll_SP-Load_upper".equals(play))
 					|| ("ATK_3-2".equals(upperName) && "ATK_3".equals(play))
 					|| (("ATK_run".equals(currentAnimationName)
@@ -1421,6 +1505,9 @@ public final class BowgunRig implements GeoReplacedEntity {
 			upperName = play;
 			if ("ATK_SP2_chain".equals(play)) {
 				state.getController().transitionLength(0);
+			} else if ("ATK_SP_chain".equals(play)) {
+				// Late tap cancel inside ATK_SP_chain follow-through: smooth 2-tick blend back to ready pose.
+				state.getController().transitionLength(2);
 			}
 			// ⚠️⚠️ 2026-10-17 **这一步不能省**：GeckoLib 4.8 的 `AnimationController#setAnimation`
 			// 是**按 `RawAnimation.equals`（值比较）**判"还是不是同一段"的 —— 相等就直接 return，
@@ -1553,7 +1640,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 							.clearPostSwordDrag(player.getId());
 				} else {
 					String name = TkGun.isThunderHammer(player)
-							? "chain_drag_sword_hammer"
+							? "chain_drag_fall_hammer"
 							: player.getVelocity().y > 0.01D
 									? "chain_drag_sword"
 									: "chain_drag_sword_fall";
@@ -2040,6 +2127,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 		return "Focus_ready".equals(name)
 				|| "sliding_fast_ready".equals(name)
 				|| "rolling_fast_ready".equals(name)
+				|| "rolling_fast_ready_settle".equals(name)
 				|| "Focus_ready_quick".equals(name)
 				|| "Focus_hold".equals(name)
 				|| "Overheat".equals(name)
@@ -2156,9 +2244,9 @@ public final class BowgunRig implements GeoReplacedEntity {
 							? "fall" : "idle");
 		}
 		if (isVeritasAcceleratedRun(entity, e)) {
-			// New Veritas roll ends on the exact veritas_accelerated_run start
-			// pose, so hand off directly without crossfade pop.
-			if ("roll".equals(currentAnimationName)
+			// New Veritas roll / roll_loop ends on the exact veritas_accelerated_run
+			// start pose, so hand off directly without crossfade pop.
+			if (isRollClip(currentAnimationName)
 					|| "roll_to_idle".equals(currentAnimationName)
 					|| "sliding-run".equals(currentAnimationName)
 					|| "sliding-idle".equals(currentAnimationName)) {
@@ -2178,12 +2266,11 @@ public final class BowgunRig implements GeoReplacedEntity {
 				&& e.shotIndex == 2
 				&& e.total == TkGun.MELEE_DASH_TOTAL_TICKS;
 		if (isDashMelee) {
-			// Roll end aligns identically with ATK_run start (0 delta), so
-			// Smooth 2-tick blend from roll early-cancel (0.40 s) into ATK_run;
+			// Smooth 2-tick blend from roll / roll_loop early-cancel into ATK_run;
 			// 0-tick when already in ATK_run; 1-tick from locomotion.
 			state.getController().transitionLength(
 					"ATK_run".equals(currentAnimationName) ? 0
-							: ("roll".equals(currentAnimationName) ? 2 : 1));
+							: (isRollClip(currentAnimationName) ? 2 : 1));
 			e.lastMeleeAnimation = "ATK_run";
 			return play(state, "ATK_run");
 		}
@@ -2199,7 +2286,6 @@ public final class BowgunRig implements GeoReplacedEntity {
 			if (e != null && (e.state == TkGun.State.MELEE
 					|| GunClientState.meleeGraceActive(entity.getId()))) {
 				if (e.state == TkGun.State.MELEE && e.meleeReturning
-						&& e.shotIndex != TkGun.MELEE_SP_TO_IDLE_SHOT_INDEX
 						&& TkGunClient.isMoving(entity.getId())) {
 					return play(state, walkOrIdleLower(entity));
 				}
@@ -2222,7 +2308,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 								&& ("ATK_run-1_lower".equals(lowerMelee)
 										|| "ATK_run_SP-Load_lower".equals(lowerMelee)))
 						|| (("veritas_accelerated_run".equals(currentAnimationName)
-								|| "roll".equals(currentAnimationName))
+								|| isRollClip(currentAnimationName))
 								&& "roll_SP-Load_lower".equals(lowerMelee))
 						|| (("ATK_2_lower".equals(currentAnimationName)
 								|| "ATK_3-2_lower".equals(currentAnimationName))
@@ -2234,17 +2320,27 @@ public final class BowgunRig implements GeoReplacedEntity {
 						|| (currentAnimationName != null
 								&& currentAnimationName.endsWith("_SP-Load_lower")
 								&& ("SP-Load_to_idle_lower".equals(lowerMelee)
-										|| "ATK_SP_lower".equals(lowerMelee)
-										|| "ATK_SP2_lower".equals(lowerMelee)))
-						|| ("ATK_SP_lower".equals(currentAnimationName)
-								&& "ATK_SP2_recover_lower".equals(lowerMelee))
-						|| (("ATK_SP2_lower".equals(currentAnimationName)
-								|| "ATK_SP2_recover_lower".equals(currentAnimationName)
+										|| "ATK_SP_windup_lower".equals(lowerMelee)))
+						|| (("ATK_SP_windup_lower".equals(currentAnimationName)
 								|| "ATK_SP2_chain_lower".equals(currentAnimationName))
 								&& ("ATK_SP2_chain_lower".equals(lowerMelee)
-										|| "ATK_SP_chain_lower".equals(lowerMelee)
-										|| "ATK_SP_to_idle_lower".equals(lowerMelee)))) {
+										|| "ATK_SP_chain_lower".equals(lowerMelee)))) {
 					state.getController().transitionLength(0);
+				}
+				if (("ATK_SP2_chain_lower".equals(lowerMelee)
+						|| "ATK_SP_chain_lower".equals(lowerMelee))
+						&& lowerMelee.equals(currentAnimationName)
+						&& e.shotSeq != lastShotSeq) {
+					lastShotSeq = e.shotSeq;
+					state.getController().transitionLength(
+							"ATK_SP2_chain_lower".equals(lowerMelee) ? 0 : 2);
+					state.getController().forceAnimationReset();
+					return state.setAndContinue(
+							RawAnimation.begin().thenPlayAndHold(lowerMelee));
+				}
+				if ("ATK_SP2_chain_lower".equals(lowerMelee)
+						|| "ATK_SP_chain_lower".equals(lowerMelee)) {
+					lastShotSeq = e.shotSeq;
 				}
 				return play(state, lowerMelee);
 			}
@@ -2319,9 +2415,18 @@ public final class BowgunRig implements GeoReplacedEntity {
 				case AIM_SLIDE:
 					// Restore the original quick-deploy clip for every gun.
 					return play(state, "sliding_fast_ready");
-				case AIM_ROLL:
-					// Restore the original roll-deploy clip for every gun.
-					return play(state, "rolling_fast_ready");
+				case AIM_ROLL: {
+					boolean settle = e != null
+							&& e.shotIndex == TkGun.AIM_ROLL_SETTLE_SHOT_INDEX;
+					String rollFocusClip = settle
+							? "rolling_fast_ready_settle" : "rolling_fast_ready";
+					if (isVeritasFocusChange1WrapClip(currentAnimationName)
+							|| isRollClip(currentAnimationName)) {
+						// Avoid 360->0 Euler unwind on body.x (from roll) or Veritas change1 (from Focus).
+						state.getController().transitionLength(0);
+					}
+					return play(state, rollFocusClip);
+				}
 				case AIM_HOLD: {
 					// 打完一发的"保持"：**什么都不换**，停在上一段射击动画的最后一帧
 					// （用户 2026-10-13："射击完保持尾针，别做成收枪动作"）。
@@ -2333,10 +2438,13 @@ public final class BowgunRig implements GeoReplacedEntity {
 					// **架枪保持 = 播 `Focus` 循环**（2026-10-17 用户给了这段循环动画，专门用来防
 					// "专注姿势被 idle 之类顶掉"）。以前这里是 CONTINUE（保持上一发尾帧），
 					// 状态包稍有偏差就会掉回 idle。
-					// 从快速部署（sliding_fast_ready / rolling_fast_ready）切入蹲射保持时启用
-					// 3 tick 短融合，平滑消化俯仰 Molang、rolling 位移差与尾帧衔接；普通射击回保持维持 0。
-					if ("sliding_fast_ready".equals(currentAnimationName)
-							|| "rolling_fast_ready".equals(currentAnimationName)
+					// rolling_fast_ready ends at body.x = 360 deg (equivalent to Focus_hold 0 deg)
+					// and converges seamlessly onto Focus_hold@0; hand off at 0 ticks so GeckoLib
+					// never unwinds body.x backward by 360 deg. Keep 3-tick blend for sliding/mortar.
+					if ("rolling_fast_ready".equals(currentAnimationName)
+							|| "rolling_fast_ready_settle".equals(currentAnimationName)) {
+						fastFocusHoldBlendUntil = -1;
+					} else if ("sliding_fast_ready".equals(currentAnimationName)
 							|| "Mortar_to_Focus".equals(currentAnimationName)) {
 						fastFocusHoldBlendUntil =
 								TkGunClient.ticks() + FAST_FOCUS_TO_HOLD_BLEND_TICKS;
@@ -2427,7 +2535,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 					return play(state, TkGun.overShootingAnimation());
 				case SLIDE:
 					if ("veritas_accelerated_run".equals(currentAnimationName)
-							|| "roll".equals(currentAnimationName)
+							|| isRollClip(currentAnimationName)
 							|| isVeritasFocusChange1WrapClip(currentAnimationName)) {
 						// Veritas sliding@0 aligns identically with veritas_accelerated_run
 						// and roll end; 0-tick handoff prevents arms/gun crossfade smear
@@ -2444,9 +2552,17 @@ public final class BowgunRig implements GeoReplacedEntity {
 					state.getController().transitionLength(0);
 					return play(state, "sliding-run");
 				case ROLL: {
+					boolean veritasRollLoop = e.shotIndex == TkGun.VERITAS_ROLL_LOOP_SHOT_INDEX
+							&& entity instanceof net.minecraft.entity.player.PlayerEntity p
+							&& TkGun.definition(p).id().equals(TkGun.id("veritas_et_justitia"));
+					String rollClip = veritasRollLoop ? "roll_loop" : "roll";
 					if (isVeritasFocusChange1WrapClip(currentAnimationName)) {
 						// Avoid 360->0 change1 reverse spin when rolling out of Veritas Focus.
 						state.getController().transitionLength(0);
+					} else if (veritasRollLoop && "ATK_run".equals(currentAnimationName)) {
+						// roll_loop@0 matches ATK_run end (0.2083 s slice); short 2-tick blend absorbs
+						// the small delta when cancelling ATK_run at tick 8 (0.40 s).
+						state.getController().transitionLength(2);
 					} else if ("ATK_run".equals(currentAnimationName)
 							|| (currentAnimationName != null
 									&& (currentAnimationName.endsWith("_SP-Load_lower")
@@ -2458,7 +2574,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 											|| upperName.startsWith("ATK_SP")))) {
 						state.getController().transitionLength(3);
 					}
-					return play(state, "roll");
+					return play(state, rollClip);
 				}
 				case ROLL_TO_IDLE: {
 					String move = walkOrIdle(entity);
@@ -2546,7 +2662,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 			"idle", "run", "walk_front", "walk_back", "walk_left", "walk_right",
 			"GS_walk_front", "GS_walk_back", "GS_walk_left", "GS_walk_right",
 			"GS_run", "idle-gallop", "veritas_accelerated_run",
-			"Focus_hold", "idle_upper", "ATK_EX_hold"));
+			"Focus_hold", "idle_upper", "ATK_EX_hold", "chain_ready2"));
 	private static final Map<String, RawAnimation> RAW = new HashMap<>();
 
 	private static RawAnimation rawFor(String name) {
@@ -2600,6 +2716,10 @@ public final class BowgunRig implements GeoReplacedEntity {
 			return LOOPING.contains(base);
 		}
 		return LOOPING.contains(name);
+	}
+
+	private static boolean isRollClip(String name) {
+		return "roll".equals(name) || "roll_loop".equals(name);
 	}
 
 }

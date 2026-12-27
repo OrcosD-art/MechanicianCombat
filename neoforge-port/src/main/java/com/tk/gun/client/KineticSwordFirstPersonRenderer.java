@@ -153,21 +153,36 @@ public final class KineticSwordFirstPersonRenderer
 							new net.minecraft.util.math.Vec3d(
 									world.x, world.y, world.z));
 		}
+		net.minecraft.entity.Entity fpPlayer =
+				net.minecraft.client.MinecraftClient.getInstance().player;
+		double fpaSeconds = KineticSwordFpaItem.lastIntegratedTick() / 20.0D;
 		if (com.tk.gun.client.rig.KineticSwordEnergyEffect
-				.isEnergyBone(bone.getName())
-				&& net.minecraft.client.MinecraftClient.getInstance().player
-						!= null) {
+				.isEnergyBone(bone.getName()) && fpPlayer != null) {
 			com.tk.gun.client.rig.KineticSwordEnergyEffect.applyVisibility(
-					bone, net.minecraft.client.MinecraftClient
-							.getInstance().player,
-					KineticSwordFirstPersonState.animationName(), tickDelta);
+					bone, fpPlayer,
+					KineticSwordFirstPersonState.animationName(), fpaSeconds);
 		}
 		com.tk.gun.client.rig.KineticSwordRotateEffect.apply(
-				bone, net.minecraft.client.MinecraftClient.getInstance().player,
-				KineticSwordFirstPersonState.animationName(), tickDelta);
+				bone, fpPlayer,
+				KineticSwordFirstPersonState.animationName(), fpaSeconds);
+		boolean hitstopJitterAdjusted = false;
+		float savedHitstopRotX = bone.getRotX();
+		float savedHitstopRotZ = bone.getRotZ();
+		if (!isReRender && "Great_sword".equals(bone.getName())
+				&& MeleeImpactClientState.hitstopActive(fpPlayer)) {
+			float jitter = MeleeImpactClientState
+					.hitstopJitterRad(fpPlayer, tickDelta);
+			bone.setRotX(savedHitstopRotX + jitter);
+			bone.setRotZ(savedHitstopRotZ + jitter * 0.6F);
+			hitstopJitterAdjusted = true;
+		}
 		super.renderRecursively(matrices, animatable, bone, renderType,
 				consumers, buffer, isReRender, tickDelta,
 				LightmapTextureManager.MAX_LIGHT_COORDINATE,
 				packedOverlay, colour);
+		if (hitstopJitterAdjusted) {
+			bone.setRotX(savedHitstopRotX);
+			bone.setRotZ(savedHitstopRotZ);
+		}
 	}
 }

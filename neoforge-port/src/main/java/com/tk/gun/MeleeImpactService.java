@@ -138,23 +138,62 @@ public final class MeleeImpactService {
 						intensityScale, true, Math.max(0, hitstopTicks)));
 	}
 
+	public static void sendThunderHammerHitstop(ServerPlayerEntity player,
+			int shakeTicks, float intensityScale, boolean verticalSlam,
+			int hitstopTicks) {
+		if (player == null || (shakeTicks <= 0 && hitstopTicks <= 0)) {
+			return;
+		}
+		ServerPlayNetworking.send(player,
+				new CameraShakePayload(Math.max(0, shakeTicks),
+						hitstopTicks >= 3, intensityScale, verticalSlam,
+						Math.max(0, hitstopTicks)));
+	}
+
 	public static void sendGunShotShake(ServerPlayerEntity player) {
 		sendCameraShake(player, RANGED_IMPACT_TICKS, false,
 				GUN_SHOT_SHAKE_SCALE);
+	}
+
+	public static void broadcastAttackerHitstop(ServerPlayerEntity attacker,
+			int hitstopTicks) {
+		if (attacker == null || hitstopTicks <= 0
+				|| attacker.getServer() == null) {
+			return;
+		}
+		MeleeImpactPayload payload = new MeleeImpactPayload(
+				attacker.getId(), new int[0], new int[0],
+				0, false, false, hitstopTicks);
+		for (ServerPlayerEntity viewer :
+				attacker.getServerWorld().getPlayers()) {
+			if (viewer == attacker
+					|| viewer.squaredDistanceTo(attacker) <= 96.0D * 96.0D) {
+				ServerPlayNetworking.send(viewer, payload);
+			}
+		}
 	}
 
 	public static void apply(ServerPlayerEntity attacker,
 			List<Entity> targets, Vec3d forward, int baseTicks,
 			boolean critical, boolean cameraShake) {
 		apply(attacker, targets, forward, baseTicks, critical, cameraShake,
-				true);
+				true, 0);
 	}
 
 	public static void apply(ServerPlayerEntity attacker,
 			List<Entity> targets, Vec3d forward, int baseTicks,
 			boolean critical, boolean cameraShake, boolean applyKnockback) {
 		apply(attacker, targets, forward, baseTicks, critical, cameraShake,
-				applyKnockback, TkGun.SND_MELEE_HIT, 2.0F, 2.0F);
+				applyKnockback, 0);
+	}
+
+	public static void apply(ServerPlayerEntity attacker,
+			List<Entity> targets, Vec3d forward, int baseTicks,
+			boolean critical, boolean cameraShake, boolean applyKnockback,
+			int hitstopTicks) {
+		applyInternal(attacker, targets, forward, baseTicks, critical,
+				cameraShake, applyKnockback, TkGun.SND_MELEE_HIT, 2.0F, 2.0F,
+				true, hitstopTicks);
 	}
 
 	public static void apply(ServerPlayerEntity attacker,
@@ -163,20 +202,21 @@ public final class MeleeImpactService {
 			Identifier impactSound, float impactVolume, float impactPitch) {
 		applyInternal(attacker, targets, forward, baseTicks, critical,
 				cameraShake, applyKnockback, impactSound, impactVolume,
-				impactPitch, true);
+				impactPitch, true, 0);
 	}
 
 	public static void applyThunderHammer(ServerPlayerEntity attacker,
-			List<Entity> targets, Vec3d forward, int baseTicks) {
+			List<Entity> targets, Vec3d forward, int baseTicks,
+			int hitstopTicks) {
 		applyInternal(attacker, targets, forward, baseTicks, false, false,
-				true, TkGun.SND_HAMMER_HIT, 1.75F, 1.0F, false);
+				true, TkGun.SND_HAMMER_HIT, 1.75F, 1.0F, false, hitstopTicks);
 	}
 
 	private static void applyInternal(ServerPlayerEntity attacker,
 			List<Entity> targets, Vec3d forward, int baseTicks,
 			boolean critical, boolean cameraShake, boolean applyKnockback,
 			Identifier impactSound, float impactVolume, float impactPitch,
-			boolean slashHitEffects) {
+			boolean slashHitEffects, int hitstopTicks) {
 		if (attacker.getServer() == null || targets == null
 				|| targets.isEmpty()) {
 			return;
@@ -227,17 +267,27 @@ public final class MeleeImpactService {
 				TkGunServer.sendHitConfirmation(attacker, false,
 						impactSound, 1.0F, impactPitch);
 			}
-			if (applyKnockback && target instanceof LivingEntity living) {
-				// LivingEntity#takeKnockback subtracts this vector, so pass the
-				// negative attack direction to push the target forward once.
-				living.takeKnockback(KNOCKBACK_STRENGTH,
-						-attackBack.x, -attackBack.z);
+			if (target instanceof LivingEntity living) {
+				if (hitstopTicks > 0) {
+					if (applyKnockback) {
+						HitstopTargetService.freezeKnockback(living,
+								hitstopTicks, KNOCKBACK_STRENGTH,
+								-attackBack.x, -attackBack.z);
+					} else {
+						HitstopTargetService.freezeOnly(living, hitstopTicks);
+					}
+				} else if (applyKnockback) {
+					// LivingEntity#takeKnockback subtracts this vector, so pass the
+					// negative attack direction to push the target forward once.
+					living.takeKnockback(KNOCKBACK_STRENGTH,
+							-attackBack.x, -attackBack.z);
+				}
 			}
 		}
 
 		MeleeImpactPayload payload = new MeleeImpactPayload(
 				attacker.getId(), targetIds, effectIds, feedbackTicks,
-				critical, cameraShake);
+				critical, cameraShake, Math.max(0, hitstopTicks));
 		for (ServerPlayerEntity viewer :
 				attacker.getServerWorld().getPlayers()) {
 			if (viewer == attacker

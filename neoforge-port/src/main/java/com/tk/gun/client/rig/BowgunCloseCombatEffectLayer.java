@@ -38,7 +38,7 @@ public final class BowgunCloseCombatEffectLayer
 			"effect_2", "2_1", "2_2", "2_3", "2_4");
 	private static final Set<String> EFFECT_ANIMATIONS = Set.of(
 			"ATK_1", "ATK_1_upper", "ATK_2", "ATK_3", "ATK_3-2",
-			"ATK_run", "ATK_run-1", "ATK_EX-Strike", "roll");
+			"ATK_run", "ATK_run-1", "ATK_EX-Strike", "roll", "roll_loop");
 	private static final Identifier TEXTURE =
 			TkGun.id("textures/entity/close_combat_effect-sheet.png");
 	private static final Identifier TEXTURE_2 =
@@ -52,63 +52,6 @@ public final class BowgunCloseCombatEffectLayer
 			"2_2", TEXTURE_2,
 			"2_3", TEXTURE_2,
 			"2_4", TEXTURE_2);
-	private static final Map<String, Float> EFFECT_START_SECONDS = Map.ofEntries(
-			// ATK1 wind-up: the earliest authored effect starts at 0.1667 s.
-			// This gate also prevents GeckoLib's bind-scale fallback from
-			// exposing a plane during the first transition frame.
-			Map.entry("ATK_1/1_1", 0.25F),
-			Map.entry("ATK_1/1_2", 0.29167F),
-			Map.entry("ATK_1/1_3", 0.33333F),
-			Map.entry("ATK_1/1_4", 0.375F),
-			Map.entry("ATK_1_upper/1_1", 0.25F),
-			Map.entry("ATK_1_upper/1_2", 0.29167F),
-			Map.entry("ATK_1_upper/1_3", 0.33333F),
-			Map.entry("ATK_1_upper/1_4", 0.375F),
-			// The other melee clips use the same defensive timing guard.
-			Map.entry("ATK_2/1_1", 0.58333F),
-			Map.entry("ATK_2/1_2", 0.625F),
-			Map.entry("ATK_2/1_3", 0.66667F),
-			Map.entry("ATK_2/1_4", 0.70833F),
-			Map.entry("ATK_2/2_1", 0.25F),
-			Map.entry("ATK_2/2_2", 0.41667F),
-			Map.entry("ATK_2/2_3", 0.5F),
-			Map.entry("ATK_2/2_4", 0.54167F),
-			Map.entry("ATK_3/1_1", 0.08333F),
-			Map.entry("ATK_3/1_2", 0.125F),
-			Map.entry("ATK_3/1_3", 0.16667F),
-			Map.entry("ATK_3/1_4", 0.20833F),
-			Map.entry("ATK_3/2_1", 0.5F),
-			Map.entry("ATK_3/2_2", 0.58333F),
-			Map.entry("ATK_3/2_3", 0.66667F),
-			Map.entry("ATK_3/2_4", 0.70833F),
-			Map.entry("ATK_3-2/1_1", 0.66667F),
-			Map.entry("ATK_3-2/1_2", 0.70833F),
-			Map.entry("ATK_3-2/1_3", 0.75F),
-			Map.entry("ATK_3-2/1_4", 0.79167F),
-			Map.entry("ATK_3-2/2_1", 0.33333F),
-			Map.entry("ATK_3-2/2_2", 0.5F),
-			Map.entry("ATK_3-2/2_3", 0.58333F),
-			Map.entry("ATK_3-2/2_4", 0.625F),
-			Map.entry("ATK_EX-Strike/1_1", 0.70833F),
-			Map.entry("ATK_EX-Strike/1_2", 0.75F),
-			Map.entry("ATK_EX-Strike/1_3", 0.83333F),
-			Map.entry("ATK_EX-Strike/1_4", 0.91667F),
-			Map.entry("ATK_EX-Strike/2_1", 0.25F),
-			Map.entry("ATK_EX-Strike/2_2", 0.29167F),
-			Map.entry("ATK_EX-Strike/2_3", 0.375F),
-			Map.entry("ATK_EX-Strike/2_4", 0.45833F),
-			Map.entry("ATK_run/2_1", 0.25F),
-			Map.entry("ATK_run/2_2", 0.29167F),
-			Map.entry("ATK_run/2_3", 0.375F),
-			Map.entry("ATK_run/2_4", 0.45833F),
-			Map.entry("ATK_run-1/1_1", 0.125F),
-			Map.entry("ATK_run-1/1_2", 0.16667F),
-			Map.entry("ATK_run-1/1_3", 0.20833F),
-			Map.entry("ATK_run-1/1_4", 0.25F),
-			Map.entry("roll/2_1", 0.25F),
-			Map.entry("roll/2_2", 0.33333F),
-			Map.entry("roll/2_3", 0.41667F),
-			Map.entry("roll/2_4", 0.45833F));
 	private static final Map<String, EffectWindow> EFFECT_WINDOWS =
 			Map.ofEntries(
 					entry("ATK_1", "1_1", 0.25F, 0.29167F),
@@ -147,18 +90,22 @@ public final class BowgunCloseCombatEffectLayer
 					entry("ATK_EX-Strike", "1_2", 0.75F, 0.79167F),
 					entry("ATK_EX-Strike", "1_3", 0.83333F, 0.875F),
 					entry("ATK_EX-Strike", "1_4", 0.91667F, 0.95833F),
-					entry("ATK_run", "2_1", 0.25F, 0.29167F),
-					entry("ATK_run", "2_2", 0.29167F, 0.33333F),
-					entry("ATK_run", "2_3", 0.375F, 0.41667F),
-					entry("ATK_run", "2_4", 0.45833F, 0.5F),
+					entry("ATK_run", "2_1", 0.16667F, 0.20833F),
+					entry("ATK_run", "2_2", 0.20833F, 0.25F),
+					entry("ATK_run", "2_3", 0.29167F, 0.33333F),
+					entry("ATK_run", "2_4", 0.375F, 0.41667F),
 					entry("ATK_run-1", "1_1", 0.125F, 0.16667F),
 					entry("ATK_run-1", "1_2", 0.16667F, 0.20833F),
 					entry("ATK_run-1", "1_3", 0.20833F, 0.25F),
 					entry("ATK_run-1", "1_4", 0.25F, 0.29167F),
-					entry("roll", "2_1", 0.25F, 0.29167F),
-					entry("roll", "2_2", 0.33333F, 0.375F),
-					entry("roll", "2_3", 0.41667F, 0.45833F),
-					entry("roll", "2_4", 0.45833F, 0.5F));
+					entry("roll", "2_1", 0.375F, 0.41667F),
+					entry("roll", "2_2", 0.41667F, 0.45833F),
+					entry("roll", "2_3", 0.5F, 0.54167F),
+					entry("roll", "2_4", 0.58333F, 0.625F),
+					entry("roll_loop", "2_1", 0.16667F, 0.20833F),
+					entry("roll_loop", "2_2", 0.20833F, 0.25F),
+					entry("roll_loop", "2_3", 0.29167F, 0.33333F),
+					entry("roll_loop", "2_4", 0.375F, 0.41667F));
 	private static final float VISIBLE_EPSILON = 1.0E-4F;
 
 	public BowgunCloseCombatEffectLayer(GeoRenderer<BowgunRig> renderer) {
@@ -190,10 +137,14 @@ public final class BowgunCloseCombatEffectLayer
 			return;
 		}
 		String animation = veritasRoll
-				? "roll"
+				? (entry.shotIndex == TkGun.VERITAS_ROLL_LOOP_SHOT_INDEX
+						? "roll_loop" : "roll")
 				: normalizedEffectAnimation(upperAnimation, currentAnimation);
+		float effectivePartial = !veritasRoll
+				&& com.tk.gun.client.MeleeImpactClientState.hitstopActive(entity)
+				? 0.0F : partialTick;
 		double seconds = ((veritasRoll ? entry.elapsed : GunClientState.effectElapsed(entity.getId()))
-				+ partialTick) / 20.0D;
+				+ effectivePartial) / 20.0D;
 		String boneName = bone.getName();
 		if ("effect_1".equals(boneName) || "effect_2".equals(boneName)) {
 			String prefix = "effect_1".equals(boneName) ? "1_" : "2_";
@@ -210,11 +161,6 @@ public final class BowgunCloseCombatEffectLayer
 					break;
 				}
 			}
-			if ("effect_2".equals(boneName) && "ATK_run".equals(animation)
-					&& seconds + 1.0E-4D >= 0.58333D
-					&& seconds < 0.625D - 1.0E-4D) {
-				visible = true;
-			}
 			setScale(bone, visible ? 1.0F : 0.0F);
 			return;
 		}
@@ -222,11 +168,6 @@ public final class BowgunCloseCombatEffectLayer
 		boolean visible = window != null
 				&& seconds + 1.0E-4D >= window.start()
 				&& seconds < window.end() - 1.0E-4D;
-		if ("ATK_run".equals(animation) && "2_4".equals(boneName)
-				&& seconds + 1.0E-4D >= 0.58333D
-				&& seconds < 0.625D - 1.0E-4D) {
-			visible = true;
-		}
 		setScale(bone, visible ? 1.0F : 0.0F);
 	}
 
@@ -349,10 +290,7 @@ public final class BowgunCloseCombatEffectLayer
 	private boolean isAfterAuthoredStart(String boneName,
 			float partialTick, String upperAnimation,
 			String currentAnimation) {
-		String animation = activeEffectAnimation(
-				upperAnimation, currentAnimation);
-		Float start = EFFECT_START_SECONDS.get(animation + "/" + boneName);
-		if (start == null || !(this.renderer instanceof BowgunRigRenderer rig)) {
+		if (!(this.renderer instanceof BowgunRigRenderer rig)) {
 			return true;
 		}
 		Entity entity = rig.getCurrentEntity();
@@ -361,10 +299,21 @@ public final class BowgunCloseCombatEffectLayer
 		if (entry == null) {
 			return true;
 		}
-		double elapsedSeconds = ((entry.state == com.tk.gun.TkGun.State.ROLL
+		boolean veritasRoll = entry.state == com.tk.gun.TkGun.State.ROLL
+				&& entity instanceof net.minecraft.entity.player.PlayerEntity p
+				&& TkGun.definition(p).id().equals(TkGun.id("veritas_et_justitia"));
+		String animation = veritasRoll
+				? (entry.shotIndex == TkGun.VERITAS_ROLL_LOOP_SHOT_INDEX
+						? "roll_loop" : "roll")
+				: normalizedEffectAnimation(upperAnimation, currentAnimation);
+		EffectWindow window = EFFECT_WINDOWS.get(animation + "/" + boneName);
+		if (window == null) {
+			return true;
+		}
+		double elapsedSeconds = ((veritasRoll
 				? entry.elapsed
 				: GunClientState.effectElapsed(entity.getId())) + partialTick) / 20.0D;
-		return elapsedSeconds + 1.0E-4D >= start;
+		return elapsedSeconds + 1.0E-4D >= window.start();
 	}
 
 	private static String activeEffectAnimation(String upperAnimation,

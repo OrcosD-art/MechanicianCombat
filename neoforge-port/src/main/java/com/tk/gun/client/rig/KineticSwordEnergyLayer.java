@@ -31,7 +31,8 @@ public final class KineticSwordEnergyLayer
 		}
 		Entity entity = rig.getCurrentEntity();
 		int colour = KineticSwordEnergyEffect.colorFor(entity,
-				animatable.currentAnimation(), partialTick);
+				animatable.currentAnimation(),
+				animatable.rigIntegratedTick() / 20.0D);
 		if ((colour >>> 24) == 0) {
 			return;
 		}

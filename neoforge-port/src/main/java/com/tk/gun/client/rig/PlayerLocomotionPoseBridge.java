@@ -2,6 +2,7 @@ package com.tk.gun.client.rig;
 
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
+import net.minecraft.client.render.entity.model.BipedEntityModel;
 import net.minecraft.client.render.entity.model.PlayerEntityModel;
 
 import java.util.HashMap;
@@ -98,18 +99,26 @@ public final class PlayerLocomotionPoseBridge {
 		Set<String> channels = snapshot.jumpBackpackActive()
 				? CHANNELS_WITH_HEAD_ROT : CHANNELS_BASE;
 		Map<String, BowgunPlayerAnimatorPose.BonePose> bones = snapshot.bones();
-		BowgunPlayerAnimatorPose.applyPathToPart(
-				model.body, BowgunPlayerAnimatorPose.pathFor("torso"),
-				bones, channels, true, true);
-		BowgunPlayerAnimatorPose.applyPathToPart(
-				model.head, BowgunPlayerAnimatorPose.pathFor("head"),
-				bones, channels, true, snapshot.jumpBackpackActive());
-		BowgunPlayerAnimatorPose.applyPathToPart(
-				model.leftArm, BowgunPlayerAnimatorPose.pathFor("leftArm"),
-				bones, channels, true, true);
-		BowgunPlayerAnimatorPose.applyPathToPart(
-				model.rightArm, BowgunPlayerAnimatorPose.pathFor("rightArm"),
-				bones, channels, true, true);
+		boolean yieldUpperBody = !snapshot.fixedIdlePreview()
+				&& !snapshot.jumpBackpackActive()
+				&& (player.handSwinging
+						|| player.isUsingItem()
+						|| isVanillaInteractiveArmPose(model.leftArmPose)
+						|| isVanillaInteractiveArmPose(model.rightArmPose));
+		if (!yieldUpperBody) {
+			BowgunPlayerAnimatorPose.applyPathToPart(
+					model.body, BowgunPlayerAnimatorPose.pathFor("torso"),
+					bones, channels, true, true);
+			BowgunPlayerAnimatorPose.applyPathToPart(
+					model.head, BowgunPlayerAnimatorPose.pathFor("head"),
+					bones, channels, true, snapshot.jumpBackpackActive());
+			BowgunPlayerAnimatorPose.applyPathToPart(
+					model.leftArm, BowgunPlayerAnimatorPose.pathFor("leftArm"),
+					bones, channels, true, true);
+			BowgunPlayerAnimatorPose.applyPathToPart(
+					model.rightArm, BowgunPlayerAnimatorPose.pathFor("rightArm"),
+					bones, channels, true, true);
+		}
 		BowgunPlayerAnimatorPose.applyPathToPart(
 				model.leftLeg, BowgunPlayerAnimatorPose.pathFor("leftLeg"),
 				bones, channels, true, true);
@@ -117,6 +126,13 @@ public final class PlayerLocomotionPoseBridge {
 				model.rightLeg, BowgunPlayerAnimatorPose.pathFor("rightLeg"),
 				bones, channels, true, true);
 		return true;
+	}
+
+	private static boolean isVanillaInteractiveArmPose(
+			BipedEntityModel.ArmPose pose) {
+		return pose != null
+				&& pose != BipedEntityModel.ArmPose.EMPTY
+				&& pose != BipedEntityModel.ArmPose.ITEM;
 	}
 
 	static void applyLegsOnly(AbstractClientPlayerEntity player,

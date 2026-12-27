@@ -142,6 +142,7 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 			BowgunRig animatable) {
 		super(context, new BowgunRigModel(), animatable);
 		addRenderLayer(new BowgunGunLayer(this));
+		addRenderLayer(new SoulAnchorReadyHookLayer(this));
 		addRenderLayer(new BowgunCloseCombatEffectLayer(this));
 		addRenderLayer(new BowgunEffectSkillLayer(this));
 		addRenderLayer(new KineticSwordEnergyLayer(this));
@@ -206,13 +207,14 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 			bone.setRotZ(0.0F);
 		}
 		Entity renderedEntity = getCurrentEntity();
+		double rigSeconds = animatable.rigIntegratedTick() / 20.0D;
 		KineticSwordRotateEffect.apply(bone, renderedEntity,
-				animatable.currentAnimation(), partialTick);
+				animatable.currentAnimation(), rigSeconds);
 		ThunderHammerEffect.apply(bone, renderedEntity,
 				animatable.currentAnimation(), partialTick);
 		if (KineticSwordEnergyEffect.isEnergyBone(name)) {
 			KineticSwordEnergyEffect.applyVisibility(bone, renderedEntity,
-					animatable.currentAnimation(), partialTick);
+					animatable.currentAnimation(), rigSeconds);
 		}
 		boolean currentFrame = !isReRender && renderedEntity != null;
 		boolean local = currentFrame && renderedEntity == MinecraftClient.getInstance().player;
@@ -522,6 +524,21 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		boolean coupledStrafeAdjusted = false;
 		float savedStrafeRotY = bone.getRotY();
 		float savedStrafeRotZ = bone.getRotZ();
+		boolean hitstopJitterAdjusted = false;
+		float savedHitstopRotX = bone.getRotX();
+		float savedHitstopRotZ = bone.getRotZ();
+		if (currentFrame
+				&& ("Great_hammer".equals(name)
+						|| "Great_sword".equals(name)
+						|| "gun".equals(name))
+				&& com.tk.gun.client.MeleeImpactClientState
+						.hitstopActive(renderedEntity)) {
+			float jitter = com.tk.gun.client.MeleeImpactClientState
+					.hitstopJitterRad(renderedEntity, partialTick);
+			bone.setRotX(savedHitstopRotX + jitter);
+			bone.setRotZ(savedHitstopRotZ + jitter * 0.6F);
+			hitstopJitterAdjusted = true;
+		}
 		if (currentFrame && renderedEntity != null) {
 			int eid = renderedEntity.getId();
 			float strafeYawRad = TkGunClient.coupledSprintYawRad(eid, partialTick);
@@ -594,6 +611,10 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		if (coupledStrafeAdjusted) {
 			bone.setRotY(savedStrafeRotY);
 			bone.setRotZ(savedStrafeRotZ);
+		}
+		if (hitstopJitterAdjusted) {
+			bone.setRotX(savedHitstopRotX);
+			bone.setRotZ(savedHitstopRotZ);
 		}
 		if (magBoneAdjusted) {
 			bone.setPosX(savedMagPosX);

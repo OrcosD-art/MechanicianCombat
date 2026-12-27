@@ -44,7 +44,7 @@ public final class ThunderHammerFirstPersonState {
 			if (player.isOnGround()) {
 				SoulAnchorSkillClientState.clearPostSwordDrag(id);
 			} else {
-				String name = "chain_drag_sword_hammer";
+				String name = "chain_drag_fall_hammer";
 				resetRunBridges();
 				return new Snapshot(name, gun == null ? 0L : gun.shotSeq,
 						1.0D);
@@ -181,10 +181,9 @@ public final class ThunderHammerFirstPersonState {
 		double speed = name.startsWith("GS_walk_")
 				|| "GS_run".equals(name)
 				? TkGunClient.walkAnimationSpeed(id)
-				: (TkGun.isThunderHammerSlamAnimation(name)
-						&& MeleeImpactClientState.thunderHammerHitstopActive()
-						&& ThunderHammerParticleEvents.isStage34ImpactReached(player)
-						? 0.08D : 1.0D);
+				: (TkGun.isHitstopEligibleMeleeAnimation(name)
+						? MeleeImpactClientState.hitstopSpeedMultiplier(player)
+						: 1.0D);
 		return new Snapshot(name, revision, speed);
 	}
 
