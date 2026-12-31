@@ -143,7 +143,9 @@ public final class KineticSwordEnergyEffect {
 
 	private static boolean isAttackState(int playerId) {
 		GunClientState.Entry entry = GunClientState.get(playerId);
-		return entry != null && entry.state == TkGun.State.MELEE;
+		return entry != null && (entry.state == TkGun.State.MELEE
+				|| (entry.state == TkGun.State.ROLL
+						&& GunClientState.dashing(playerId)));
 	}
 
 	private record State(long startedAt, long lastAttackAt) {

@@ -46,8 +46,25 @@ public final class BowgunRig implements GeoReplacedEntity {
 	private double closeEffectIntegratedTick = 0.0D;
 
 	public double rigIntegratedTick() {
-		return rigIntegratedTick;
+		return fullBodyAnimationName != null
+				? fullBodyIntegratedTick : rigIntegratedTick;
 	}
+
+	private double fullBodyIntegratedTick = 0.0D;
+	private String activeLowerClip;
+	private String defaultUpperClip;
+	private String fullBodyAnimationName;
+	private String lastFullBodyPlayed;
+	private int pendingControllerTransition = 1;
+	private int fullBodyTransitionTicks = 0;
+	private int fullBodyResetSeq = 0;
+	private int appliedFullBodyResetSeq = 0;
+
+	/** Grounded locomotion clips that execute orthogonally on Layer 1 (lower) + Layer 2 (upper). */
+	private static final Set<String> SPLIT_LOCOMOTION_BASES = Set.of(
+			"idle", "idle-gallop",
+			"walk_front", "walk_back", "walk_left", "walk_right", "run",
+			"GS_walk_front", "GS_walk_back", "GS_walk_left", "GS_walk_right", "GS_run");
 
 	public double closeEffectIntegratedTick() {
 		return closeEffectIntegratedTick;
@@ -73,9 +90,18 @@ public final class BowgunRig implements GeoReplacedEntity {
 
 	@Override
 	public void registerControllers(AnimatableManager.ControllerRegistrar registrar) {
+		// Layer 1 (lower): Permanent lower-body locomotion (body + leg_left + leg_right).
+		// Evaluates frame intent once; split locomotion runs on Layer 1 + Layer 2,
+		// while true full-body states hand off exclusively to Layer 3 (fullbody).
 		registrar.add(new AnimationController<>(this, "rig", 1, this::pick) {
 			private double lastRawTick = Double.NaN;
 			private double integratedTick = 0.0D;
+
+			@Override
+			public AnimationController<BowgunRig> transitionLength(int transitionLength) {
+				pendingControllerTransition = transitionLength;
+				return super.transitionLength(transitionLength);
+			}
 
 			@Override
 			protected double adjustTick(double tick) {
@@ -104,18 +130,19 @@ public final class BowgunRig implements GeoReplacedEntity {
 			}
 		}
 				.setAnimationSpeedHandler(rig -> {
-					double speed = animationSpeed();
-					logSwitch(currentAnimationName, speed);
+					double speed = lowerAnimationSpeed();
+					if (fullBodyAnimationName == null) {
+						logSwitch(currentAnimationName, speed);
+					}
 					return speed;
 				})
-				.setSoundKeyframeHandler(this::onSoundKeyframe)
-				.setCustomInstructionKeyframeHandler(this::onCustomKeyframe)
-				.setParticleKeyframeHandler(this::onParticleKeyframe));
-		// **第二条控制器：只做"移动开火"的上半身**（作者的 `stand_shooting` 里**没有**腿和躯干的通道，
-		// 就是给"腿在走路、上半身在开火"这种叠层用的 —— 2026-10-14 用户点名要的"移动开火"）。
-		// GeckoLib 4.8 的多控制器语义：所有控制器都往同一批骨骼上写，后注册的覆盖先注册的；
-		// 最后统一把"这一帧没有任何动画碰过的骨骼"拉回绑定姿势（见 AnimationProcessor#tickAnimation）。
-		// 所以上层只写上半身、下层照旧写全身，合并出来的就是"边走边打"。
+				.setSoundKeyframeHandler(event -> { })
+				.setCustomInstructionKeyframeHandler(event -> { })
+				.setParticleKeyframeHandler(event -> { }));
+		// Layer 2 (upper): Permanent upper-body pose layer (chest + head + arms + weapon).
+		// Never STOPs during split locomotion (falls back to *_upper / idle_upper),
+		// eliminating GeckoLib STOP bone-reset artifacts; yields cleanly only when
+		// Layer 3 (fullbody) or Soul Anchor takes full-body ownership.
 		registrar.add(new AnimationController<>(this, "upper", 1, this::pickUpper) {
 			private double lastRawTick = Double.NaN;
 			private double integratedTick = 0.0D;
@@ -144,10 +171,51 @@ public final class BowgunRig implements GeoReplacedEntity {
 			}
 		}
 				.setAnimationSpeedHandler(rig -> upperAnimationSpeed())
-				// 上半身动画是从完整动画派生的，仍带有原动画的声音/timeline/粒子标记。
-				// 这些事件由主 rig 控制器或服务端处理；这里显式吸收，避免重复播放和日志刷屏。
 				.setSoundKeyframeHandler(this::onUpperSoundKeyframe)
 				.setCustomInstructionKeyframeHandler(event -> { })
+				.setParticleKeyframeHandler(this::onParticleKeyframe));
+		// Layer 3 (fullbody): Registered AFTER lower + upper so full-body combat,
+		// melee combos, focus/overheat, rolls, slides, and airborne jumps/falls
+		// cleanly override the entire skeleton with unified hitstop & sound/FX clocks.
+		registrar.add(new AnimationController<>(this, "fullbody", 1, this::pickFullBody) {
+			private double lastRawTick = Double.NaN;
+			private double integratedTick = 0.0D;
+
+			@Override
+			protected double adjustTick(double tick) {
+				if (this.shouldResetTick) {
+					if (getAnimationState() != State.STOPPED) {
+						this.tickOffset = tick;
+					}
+					this.shouldResetTick = false;
+					this.lastRawTick = tick;
+					this.integratedTick = 0.0D;
+					fullBodyIntegratedTick = 0.0D;
+					return 0.0D;
+				}
+				double speed = Math.max(0.0D, getAnimationSpeed());
+				if (Double.isNaN(this.lastRawTick) || tick < this.lastRawTick) {
+					this.lastRawTick = tick;
+					this.integratedTick = Math.max(0.0D, tick - this.tickOffset) * speed;
+					fullBodyIntegratedTick = this.integratedTick;
+					return this.integratedTick;
+				}
+				double dt = tick - this.lastRawTick;
+				this.lastRawTick = tick;
+				this.integratedTick += dt * speed;
+				fullBodyIntegratedTick = this.integratedTick;
+				return this.integratedTick;
+			}
+		}
+				.setAnimationSpeedHandler(rig -> {
+					double speed = animationSpeed();
+					if (fullBodyAnimationName != null) {
+						logSwitch(fullBodyAnimationName, speed);
+					}
+					return speed;
+				})
+				.setSoundKeyframeHandler(this::onSoundKeyframe)
+				.setCustomInstructionKeyframeHandler(this::onCustomKeyframe)
 				.setParticleKeyframeHandler(this::onParticleKeyframe));
 		// New guns may only author deploy/stow clips for their own gun subtree. This
 		// overlay keeps the gun at the correct terminal pose while inherited body,
@@ -644,11 +712,17 @@ public final class BowgunRig implements GeoReplacedEntity {
 	/** Animation layers affecting the current player's body in this GeckoLib render pass. */
 	public java.util.Set<String> currentPlayerPoseAnimations() {
 		java.util.Set<String> names = new java.util.LinkedHashSet<>();
-		if (currentAnimationName != null && !currentAnimationName.isBlank()) {
-			names.add(currentAnimationName);
-		}
-		if (upperName != null && !upperName.isBlank()) {
-			names.add(upperName);
+		if (fullBodyAnimationName != null && !fullBodyAnimationName.isBlank()) {
+			names.add(fullBodyAnimationName);
+		} else {
+			if (activeLowerClip != null && !activeLowerClip.isBlank()) {
+				names.add(activeLowerClip);
+			} else if (currentAnimationName != null && !currentAnimationName.isBlank()) {
+				names.add(currentAnimationName);
+			}
+			if (upperName != null && !upperName.isBlank()) {
+				names.add(upperName);
+			}
 		}
 		if (soulAnchorSkillName != null && !soulAnchorSkillName.isBlank()) {
 			names.add(soulAnchorSkillName);
@@ -657,12 +731,15 @@ public final class BowgunRig implements GeoReplacedEntity {
 	}
 
 	public String currentUpperAnimation() {
-		return upperName;
+		return fullBodyAnimationName != null ? null : upperName;
 	}
 
 	public String activeAnimation() {
 		if (soulAnchorSkillName != null && !soulAnchorSkillName.isBlank()) {
 			return soulAnchorSkillName;
+		}
+		if (fullBodyAnimationName != null && !fullBodyAnimationName.isBlank()) {
+			return fullBodyAnimationName;
 		}
 		return upperName != null && !upperName.isBlank()
 				? upperName : currentAnimationName;
@@ -705,6 +782,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 	private int kineticRunStartTick = -1;
 	private int kineticRunBackIdleCooldownUntil = -1;
 	private int lastSkillJumpShotSeq = Integer.MIN_VALUE;
+	private int lastKineticRunEntrySeq = Integer.MIN_VALUE;
 	/** Blend window (ticks) when handing off from fast-focus deploy into Focus_hold. */
 	private static final int FAST_FOCUS_TO_HOLD_BLEND_TICKS = 3;
 	private int fastFocusHoldBlendUntil = -1;
@@ -776,9 +854,25 @@ public final class BowgunRig implements GeoReplacedEntity {
 				|| "idle-gallop".equals(name);
 	}
 
+	private static boolean isKineticSwordEulerWrapExit(String clip) {
+		return "GS_ATK_2_back-idle".equals(clip)
+				|| "GS_ATK_4_back-idle".equals(clip)
+				|| "GS_ATK_6_back-idle".equals(clip)
+				|| "run_fall_back-idle".equals(clip)
+				|| "GS_run_back-idle".equals(clip)
+				|| "idle_to_run".equals(clip)
+				|| "run_fall_back-run".equals(clip);
+	}
+
 	private int locomotionTransitionTicks(String next) {
 		if (next != null && next.equals(currentAnimationName)) {
 			return 0;
+		}
+		if (isKineticSwordEulerWrapExit(currentAnimationName)) {
+			return 0;
+		}
+		if ("fall_lower".equals(next) || "fall_lower".equals(currentAnimationName)) {
+			return 2;
 		}
 		if (isMovingLocomotion(next) && isRecoveryAnimation(currentAnimationName)) {
 			return RECOVERY_TO_MOVE_BLEND_TICKS;
@@ -800,15 +894,74 @@ public final class BowgunRig implements GeoReplacedEntity {
 		return TkGunClient.hasMovementInput(id) || TkGunClient.isMoving(id);
 	}
 
-	/** 播动画的统一入口（顺便记下名字给日志）。 */
+	private static String defaultUpperForBase(String base) {
+		if (base == null) {
+			return "idle_upper";
+		}
+		if (base.startsWith("walk_")) {
+			return "idle_upper";
+		}
+		return base + "_upper";
+	}
+
+	private void requestFullBodyReset() {
+		fullBodyResetSeq++;
+	}
+
+	/**
+	 * 3-Layer Orthogonal router:
+	 * - Grounded locomotion bases & explicit {@code *_lower} clips run on Layer 1 ({@code rig})
+	 *   paired with permanent Layer 2 ({@code upper}), while Layer 3 ({@code fullbody}) yields.
+	 * - All true full-body combat/air/focus/roll/slide clips hand off exclusively to Layer 3.
+	 */
 	private PlayState play(AnimationState<BowgunRig> state, String name) {
 		if (!name.equals(currentAnimationName)) {
 			previousAnimationName = currentAnimationName;
 		}
 		currentAnimationName = name;
-		// ⚠️ 这里必须是 setAndContinue，别写成 play(...)：2026-10-12 批量替换把这一行也替换掉了，
-		// 结果 play() 自己调自己 → 客户端一进服 StackOverflow 崩服（20:06~20:26 所有"进不去"都是它）。
-		return state.setAndContinue(rawFor(name));
+		if (SPLIT_LOCOMOTION_BASES.contains(name)) {
+			fullBodyAnimationName = null;
+			activeLowerClip = name + "_lower";
+			defaultUpperClip = defaultUpperForBase(name);
+			return state.setAndContinue(rawFor(activeLowerClip));
+		}
+		if (name.endsWith("_lower")) {
+			fullBodyAnimationName = null;
+			activeLowerClip = name;
+			defaultUpperClip = "idle_upper";
+			return state.setAndContinue(rawFor(name));
+		}
+		activeLowerClip = null;
+		defaultUpperClip = null;
+		fullBodyAnimationName = name;
+		fullBodyTransitionTicks = pendingControllerTransition;
+		return PlayState.STOP;
+	}
+
+	/** Layer 3 exclusive full-body controller (registered after Layer 1 lower + Layer 2 upper). */
+	private PlayState pickFullBody(AnimationState<BowgunRig> state) {
+		recoverStoppedController(state);
+		String clip = fullBodyAnimationName;
+		if (clip == null || clip.isBlank()) {
+			lastFullBodyPlayed = null;
+			return PlayState.STOP;
+		}
+		AnimationController<BowgunRig> controller = state.getController();
+		boolean resetRequested = appliedFullBodyResetSeq != fullBodyResetSeq;
+		boolean changed = !clip.equals(lastFullBodyPlayed);
+		boolean waking = lastFullBodyPlayed == null
+				|| controller.getAnimationState() == AnimationController.State.STOPPED;
+		controller.transitionLength(waking ? 0 : fullBodyTransitionTicks);
+		if (resetRequested) {
+			appliedFullBodyResetSeq = fullBodyResetSeq;
+			lastFullBodyPlayed = clip;
+			controller.forceAnimationReset();
+			return state.setAndContinue(RawAnimation.begin().thenPlayAndHold(clip));
+		}
+		if (changed) {
+			lastFullBodyPlayed = clip;
+		}
+		return state.setAndContinue(rawFor(clip));
 	}
 
 	private PlayState pickKineticSword(AnimationState<BowgunRig> state,
@@ -827,6 +980,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 			resetKineticRunAnimationBridges(entry.kineticSwordRunJump);
 			if (entry.shotSeq != lastSkillJumpShotSeq) {
 				lastSkillJumpShotSeq = entry.shotSeq;
+				requestFullBodyReset();
 				state.getController().forceAnimationReset();
 			}
 			state.getController().transitionLength(0);
@@ -865,26 +1019,50 @@ public final class BowgunRig implements GeoReplacedEntity {
 							name, entry.shotSeq, player.getName().getString());
 				}
 				entry.lastMeleeAnimation = name;
-				state.getController().transitionLength(
-						enteringBackIdle ? 1 : 0);
+				// Every Kinetic Sword *_back-idle@0 matches its attack tail to 0.00 deg
+				// in 3D space (some across a 360-deg Z branch); always use 0-tick handoff
+				// to prevent 1-tick Euler unwind spins on GS_ATK_1/3/5_back-idle.
+				state.getController().transitionLength(0);
 				return play(state, name);
 			}
+		}
+		if (entry != null && entry.state == TkGun.State.ROLL
+				&& GunClientState.dashing(entity.getId())) {
+			resetKineticRunAnimationBridges(true);
+			if (entry.shotSeq != lastKineticRunEntrySeq) {
+				lastKineticRunEntrySeq = entry.shotSeq;
+				requestFullBodyReset();
+				state.getController().forceAnimationReset();
+			}
+			state.getController().transitionLength(0);
+			return play(state, "idle_to_run");
 		}
 		if (entry != null && entry.state == TkGun.State.IDLE
 				&& player.isOnGround()
 				&& TkGunClient.ticks() < entry.kineticSwordLandingIdleUntil) {
-			boolean earlyExitLanding =
-					entry.kineticSwordLandingIdleUntil - TkGunClient.ticks()
+			GunClientState.meleeAirborneDescent(entity.getId(), 0.0D, true);
+			boolean keepRunning = entry.kineticSwordLandingFromRunJump
+					&& (TkGunClient.hasMovementInput(entity.getId())
+							|| player.isSprinting()
+							|| GunClientState.dashing(entity.getId()));
+			boolean earlyExitLanding = !keepRunning
+					&& entry.kineticSwordLandingIdleUntil - TkGunClient.ticks()
 							<= RECOVERY_EARLY_EXIT_TAIL_TICKS
 					&& (TkGunClient.hasMovementInput(entity.getId())
 							|| TkGunClient.isMoving(entity.getId()));
 			if (!earlyExitLanding) {
 				resetKineticRunAnimationBridges(entry.kineticSwordLandingFromRunJump);
 				state.getController().transitionLength(0);
-				return play(state, entry.kineticSwordLandingFromRunJump
-						? "run_fall_back-idle" : "fall_back-idle");
+				String landClip = keepRunning
+						? "run_fall_back-run"
+						: entry.kineticSwordLandingFromRunJump
+								? "run_fall_back-idle" : "fall_back-idle";
+				return play(state, landClip);
 			}
 			resetKineticRunAnimationBridges(entry.kineticSwordLandingFromRunJump);
+		}
+		if (player.isOnGround()) {
+			GunClientState.meleeAirborneDescent(entity.getId(), 0.0D, true);
 		}
 		if (!player.isOnGround()) {
 			boolean boostedAir = entry != null
@@ -929,7 +1107,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 		int nowTicks = TkGunClient.ticks();
 		if (running && !kineticWasRunning) {
 			kineticRunStartTick = nowTicks;
-			kineticRunTransitionUntil = nowTicks + 2;
+			kineticRunTransitionUntil = -1;
 			kineticRunBackIdleUntil = -1;
 		}
 		if (!running && kineticWasRunning) {
@@ -960,7 +1138,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 					locomotionTransitionTicks(directional));
 			return play(state, directional);
 		}
-		state.getController().transitionLength(1);
+		state.getController().transitionLength(
+				isKineticSwordEulerWrapExit(currentAnimationName) ? 0 : 1);
 		return play(state, "idle");
 	}
 
@@ -994,7 +1173,10 @@ public final class BowgunRig implements GeoReplacedEntity {
 							: "GH_ATK_" + step;
 				}
 				entry.lastMeleeAnimation = name;
-				state.getController().transitionLength(0);
+				boolean fromFallAttack = "GH-EX_ATK_fall_slam".equals(name)
+						&& ("fall-attack".equals(currentAnimationName)
+								|| "GS_run_fall-attack".equals(currentAnimationName));
+				state.getController().transitionLength(fromFallAttack ? 2 : 0);
 				return play(state, name);
 			}
 		}
@@ -1002,13 +1184,16 @@ public final class BowgunRig implements GeoReplacedEntity {
 			resetKineticRunAnimationBridges(entry.kineticSwordRunJump);
 			if (player.isOnGround()
 					&& !GunClientState.isMeleeJumpThrusterActive(entity.getId())) {
-				// 0-tick client local touchdown pre-switch: start GH-EX_ATK_fall_slam
-				// immediately on ground contact without waiting for server MELEE RTT.
-				state.getController().transitionLength(0);
+				// 2-tick blend into GH-EX_ATK_fall_slam smooths the leg delta from
+				// fall-attack / GS_run_fall-attack while keeping the matching upper pose.
+				boolean fromFallAttack = "fall-attack".equals(currentAnimationName)
+						|| "GS_run_fall-attack".equals(currentAnimationName);
+				state.getController().transitionLength(fromFallAttack ? 2 : 0);
 				return play(state, "GH-EX_ATK_fall_slam");
 			}
 			if (entry.shotSeq != lastSkillJumpShotSeq) {
 				lastSkillJumpShotSeq = entry.shotSeq;
+				requestFullBodyReset();
 				state.getController().forceAnimationReset();
 			}
 			state.getController().transitionLength(0);
@@ -1020,6 +1205,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 			resetKineticRunAnimationBridges(entry.kineticSwordRunJump);
 			if (entry.shotSeq != lastSkillJumpShotSeq) {
 				lastSkillJumpShotSeq = entry.shotSeq;
+				requestFullBodyReset();
 				state.getController().forceAnimationReset();
 			}
 			state.getController().transitionLength(0);
@@ -1031,17 +1217,29 @@ public final class BowgunRig implements GeoReplacedEntity {
 				&& player.isOnGround()
 				&& TkGunClient.ticks()
 						< entry.kineticSwordLandingIdleUntil) {
-			boolean earlyExitLanding =
-					entry.kineticSwordLandingIdleUntil - TkGunClient.ticks()
+			GunClientState.meleeAirborneDescent(entity.getId(), 0.0D, true);
+			boolean keepRunning = entry.kineticSwordLandingFromRunJump
+					&& (TkGunClient.hasMovementInput(entity.getId())
+							|| player.isSprinting()
+							|| GunClientState.dashing(entity.getId()));
+			boolean earlyExitLanding = !keepRunning
+					&& entry.kineticSwordLandingIdleUntil - TkGunClient.ticks()
 							<= RECOVERY_EARLY_EXIT_TAIL_TICKS
 					&& (TkGunClient.hasMovementInput(entity.getId())
 							|| TkGunClient.isMoving(entity.getId()));
 			if (!earlyExitLanding) {
 				resetKineticRunAnimationBridges(entry.kineticSwordLandingFromRunJump);
 				state.getController().transitionLength(0);
-				return play(state, "fall_back-idle");
+				String landClip = keepRunning
+						? "run_fall_back-run"
+						: entry.kineticSwordLandingFromRunJump
+								? "run_fall_back-idle" : "fall_back-idle";
+				return play(state, landClip);
 			}
 			resetKineticRunAnimationBridges(entry.kineticSwordLandingFromRunJump);
+		}
+		if (player.isOnGround()) {
+			GunClientState.meleeAirborneDescent(entity.getId(), 0.0D, true);
 		}
 		if (!player.isOnGround()) {
 			boolean runJump = player.isSprinting()
@@ -1049,7 +1247,9 @@ public final class BowgunRig implements GeoReplacedEntity {
 					|| TkGunClient.hasMovementInput(entity.getId())
 							&& player.getVelocity().horizontalLength() >= 0.2D;
 			resetKineticRunAnimationBridges(runJump);
-			String name = player.getVelocity().y > 0.01D
+			boolean descending = GunClientState.meleeAirborneDescent(
+					entity.getId(), player.getVelocity().y, false);
+			String name = !descending
 					? runJump ? "GS_run_jump" : "jump"
 					: runJump ? "GS_run_fall" : "fall";
 			state.getController().transitionLength(0);
@@ -1178,7 +1378,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 			state.getController().transitionLength(0);
 			return play(state, "GS_run_back-idle");
 		}
-		state.getController().transitionLength(1);
+		state.getController().transitionLength(
+				isKineticSwordEulerWrapExit(currentAnimationName) ? 0 : 1);
 		return play(state, "idle");
 	}
 
@@ -1249,9 +1450,40 @@ public final class BowgunRig implements GeoReplacedEntity {
 		return GunClientState.speedFor(player.getId()) * hitstopMult;
 	}
 
+	private double lowerAnimationSpeed() {
+		if (player == null || activeLowerClip == null) {
+			return 1.0D;
+		}
+		if (WarBannerSkillClientState.isActive(player.getId())) {
+			return 1.0D;
+		}
+		if (activeLowerClip.startsWith("walk_")
+				|| activeLowerClip.startsWith("GS_walk_")
+				|| "run_lower".equals(activeLowerClip)
+				|| "GS_run_lower".equals(activeLowerClip)) {
+			return TkGunClient.walkAnimationSpeed(player.getId());
+		}
+		if (activeLowerClip.endsWith("_lower")) {
+			String base = activeLowerClip.substring(
+					0, activeLowerClip.length() - "_lower".length());
+			if (TkGun.isHitstopEligibleMeleeAnimation(base)) {
+				return com.tk.gun.client.MeleeImpactClientState
+						.hitstopSpeedMultiplier(player, base);
+			}
+		}
+		return 1.0D;
+	}
+
 	private double upperAnimationSpeed() {
-		if (player == null
-				|| !TkGun.isHitstopEligibleMeleeAnimation(upperName)) {
+		if (player == null || upperName == null) {
+			return 1.0D;
+		}
+		if (upperName.startsWith("GS_walk_")
+				|| "GS_run_upper".equals(upperName)
+				|| "run_upper".equals(upperName)) {
+			return TkGunClient.walkAnimationSpeed(player.getId());
+		}
+		if (!TkGun.isHitstopEligibleMeleeAnimation(upperName)) {
 			return 1.0D;
 		}
 		return com.tk.gun.client.MeleeImpactClientState
@@ -1308,9 +1540,11 @@ public final class BowgunRig implements GeoReplacedEntity {
 	private PlayState pickUpper(AnimationState<BowgunRig> state) {
 		recoverStoppedController(state);
 		Entity entity = entityOf(state);
-		if (entity != null
-				&& com.tk.gun.client.SoulAnchorSkillClientState
-						.active(entity.getId())) {
+		// Yield cleanly whenever Layer 3 (fullbody) or Soul Anchor owns the full body.
+		if (fullBodyAnimationName != null
+				|| entity != null
+						&& com.tk.gun.client.SoulAnchorSkillClientState
+								.active(entity.getId())) {
 			upperName = null;
 			return PlayState.STOP;
 		}
@@ -1323,63 +1557,31 @@ public final class BowgunRig implements GeoReplacedEntity {
 		}
 		if (entity instanceof net.minecraft.entity.player.PlayerEntity player
 				&& TkGun.isMeleeWeapon(player)) {
-			GunClientState.Entry swordState = GunClientState.get(entity.getId());
-			if (!player.isOnGround()
-					|| swordState != null
-							&& (swordState.state == TkGun.State.SKILL_JUMP
-									|| swordState.state == TkGun.State.FALL_ATTACK
-									|| swordState.state == TkGun.State.IDLE
-											&& player.isOnGround()
-											&& TkGunClient.ticks()
-													< swordState.kineticSwordLandingIdleUntil)) {
-				boolean keepSprint = swordState != null
-						&& (swordState.kineticSwordRunJump
-								|| swordState.kineticSwordLandingFromRunJump
-								|| !player.isOnGround()
-										&& GunClientState.dashing(entity.getId()));
-				resetKineticRunAnimationBridges(keepSprint);
-				upperName = null;
-				return PlayState.STOP;
-			}
-			if (swordState != null
-					&& swordState.state == TkGun.State.MELEE) {
-				resetKineticRunAnimationBridges();
-				upperName = null;
-				return PlayState.STOP;
-			}
 			if (TkGun.isThunderHammer(player)) {
 				String gallopTransition =
 						thunderHammerGallopUpperAnimation();
 				if (gallopTransition != null) {
-					// idle-gallop bobs the Great_hammer position; the bridge's
-					// first key is a fixed midpoint, so blend into it instead of
-					// snapping the hammer from the current gallop phase.
 					upperName = gallopTransition;
 					state.getController().transitionLength(1);
-					return state.setAndContinue(
-							rawFor(gallopTransition));
+					return state.setAndContinue(rawFor(gallopTransition));
 				}
-				// Thunder Hammer plays idle_to_run and GS_run_back-idle on the
-				// main controller; do not duplicate/replay them on upper.
-				upperName = null;
-				return PlayState.STOP;
+			} else {
+				boolean running = kineticWasRunning;
+				if (!running
+						&& TkGunClient.ticks() < kineticRunBackIdleUntil) {
+					upperName = "GS_run_back-idle";
+					state.getController().transitionLength(0);
+					return state.setAndContinue(rawFor("GS_run_back-idle"));
+				}
 			}
-			// Share the exact same hysteresis running flag computed by pickKineticSword
-			// so main & upper controllers never disagree and replay GS_run_back-idle.
-			boolean running = kineticWasRunning;
-			if (running && TkGunClient.ticks() < kineticRunTransitionUntil) {
-				upperName = "idle_to_run";
-				state.getController().transitionLength(0);
-				return state.setAndContinue(rawFor("idle_to_run"));
-			}
-			if (!running
-					&& TkGunClient.ticks() < kineticRunBackIdleUntil) {
-				upperName = "GS_run_back-idle";
-				state.getController().transitionLength(0);
-				return state.setAndContinue(rawFor("GS_run_back-idle"));
-			}
-			upperName = null;
-			return PlayState.STOP;
+			// Permanent Layer 2 upper gait (never STOP while grounded!)
+			String gaitUpper = defaultUpperClip != null ? defaultUpperClip : "idle_upper";
+			boolean waking = upperName == null;
+			boolean wrapExit = "GS_run_back-idle".equals(upperName);
+			boolean changed = !gaitUpper.equals(upperName);
+			upperName = gaitUpper;
+			state.getController().transitionLength(!waking && !wrapExit && changed ? 1 : 0);
+			return state.setAndContinue(rawFor(gaitUpper));
 		}
 		String name = entity == null ? null : upperAnimationFor(entity);
 		String hipPoseName = entity == null ? null
@@ -1387,6 +1589,10 @@ public final class BowgunRig implements GeoReplacedEntity {
 						GunClientState.get(entity.getId()));
 		if (hipPoseName != null) {
 			name = hipPoseName;
+		}
+		if (name == null && defaultUpperClip != null) {
+			// Permanent Layer 2 upper pose (e.g. run_upper / idle_upper) — never STOP in split mode!
+			name = defaultUpperClip;
 		}
 		// 诊断（用户 2026-10-17："蹲射结束 / 冲刺窗口 + 疾跑 + 装填时上半身换弹动作不完整"）：
 		// 换弹还没结束时上层就离开 `reload_upper` = 动画被切断。正常这段里名字应该一直是它。
@@ -1442,7 +1648,7 @@ public final class BowgunRig implements GeoReplacedEntity {
 			// instead of crossfading arms and gun through the bind pose.
 			boolean wakingFromStop = upperName == null;
 			boolean reloadToIdleUpper = "reload_upper".equals(upperName)
-					&& "idle_upper".equals(play);
+					&& ("idle_upper".equals(play) || "run_upper".equals(play));
 			boolean equipEntry = "equip_upper".equals(play);
 			boolean equipToIdleUpper = "equip_upper".equals(upperName)
 					&& "idle_upper".equals(play);
@@ -2065,8 +2271,14 @@ public final class BowgunRig implements GeoReplacedEntity {
 	// (chest.rotation.x = -query.body_x_rotation / 3, GeckoLib evaluates it).
 	// The old "pick a tier + lift the chest bone" block was deleted here.
 
-	/** 走路时该播哪一段（四方向走动 / 跑）；没在动就给待机。 */
+	/** 走路时该播哪一段（四方向走动 / 跑）；非专注普通离地切 fall_lower 防空中踏步；没在动就给待机。 */
 	private static String walkOrIdle(Entity entity) {
+		if (entity instanceof net.minecraft.entity.player.PlayerEntity p
+				&& !TkGun.isMeleeWeapon(p)
+				&& !GunClientState.focusish(entity.getId())
+				&& com.tk.gun.GunAirborneRules.isOrdinaryAirborne(p)) {
+			return "fall_lower";
+		}
 		String walk = TkGunClient.walkAnimation(entity.getId());
 		if (walk != null) {
 			return walk;
@@ -2084,6 +2296,11 @@ public final class BowgunRig implements GeoReplacedEntity {
 	 * 两条控制器各管各的骨头，叠层的动作必然可见。`*_lower` 由导出脚本 `derive_lower_variants()` 生成。
 	 */
 	private static String walkOrIdleLower(Entity entity) {
+		if (entity instanceof net.minecraft.entity.player.PlayerEntity p
+				&& !TkGun.isMeleeWeapon(p)
+				&& com.tk.gun.GunAirborneRules.isOrdinaryAirborne(p)) {
+			return "fall_lower";
+		}
 		String walk = TkGunClient.walkAnimation(entity.getId());
 		return (walk == null ? "idle" : walk) + "_lower";
 	}
@@ -2198,20 +2415,23 @@ public final class BowgunRig implements GeoReplacedEntity {
 						.gunSlidingToRun(entity.getId())) {
 			// Chain-slide owns both upper and lower body. Stop locomotion so a
 			// residual run/walk controller cannot replace its authored legs.
+			fullBodyAnimationName = null;
+			activeLowerClip = null;
+			defaultUpperClip = null;
 			state.getController().transitionLength(0);
 			return PlayState.STOP;
 		}
 		if (com.tk.gun.client.SoulAnchorSkillClientState
 				.playerDragging(entity.getId())) {
 			// Pulling owns the complete player pose. Driving this clip through
-			// the base controller also neutralizes bones omitted by the author
-			// instead of letting locomotion or another action leak through.
+			// Layer 3 fullbody also neutralizes omitted bones cleanly.
 			com.tk.gun.client.SoulAnchorSkillClientState.Entry soulAnchor =
 					com.tk.gun.client.SoulAnchorSkillClientState
 							.get(entity.getId());
 			if (soulAnchor != null
 					&& soulAnchor.revision() != baseAnchorRevision) {
 				baseAnchorRevision = soulAnchor.revision();
+				requestFullBodyReset();
 				state.getController().forceAnimationReset();
 			}
 			if (soulAnchor != null && soulAnchor.swordSkill()) {
@@ -2338,6 +2558,9 @@ public final class BowgunRig implements GeoReplacedEntity {
 						&& lowerMelee.equals(currentAnimationName)
 						&& e.shotSeq != lastShotSeq) {
 					lastShotSeq = e.shotSeq;
+					fullBodyAnimationName = null;
+					activeLowerClip = lowerMelee;
+					defaultUpperClip = "idle_upper";
 					state.getController().transitionLength(
 							"ATK_SP2_chain_lower".equals(lowerMelee) ? 0 : 2);
 					state.getController().forceAnimationReset();
@@ -2405,13 +2628,8 @@ public final class BowgunRig implements GeoReplacedEntity {
 					if (e.shotSeq != lastShotSeq) {
 						lastShotSeq = e.shotSeq;
 						fastFocusHoldBlendUntil = -1;
-						currentAnimationName = name;
-						// ⚠️ 前 3 发都叫 `Focus_shooting_extra`；GeckoLib 的
-						// `setAnimation` 按 RawAnimation 值比较，换成新对象并不等于重播。
-						// 不显式复位时，第 2/3 发会继续停在上一发的时间轴，看起来就是“动画缺失”。
-						state.getController().forceAnimationReset();
-						return state.setAndContinue(
-								software.bernie.geckolib.animation.RawAnimation.begin().thenPlayAndHold(name));
+						requestFullBodyReset();
+						return play(state, name);
 					}
 					return play(state, name);
 				}
@@ -2719,6 +2937,10 @@ public final class BowgunRig implements GeoReplacedEntity {
 	private static boolean isLooping(String name) {
 		if (name.endsWith("_lower")) {
 			String base = name.substring(0, name.length() - "_lower".length());
+			return LOOPING.contains(base);
+		}
+		if (name.endsWith("_upper")) {
+			String base = name.substring(0, name.length() - "_upper".length());
 			return LOOPING.contains(base);
 		}
 		return LOOPING.contains(name);

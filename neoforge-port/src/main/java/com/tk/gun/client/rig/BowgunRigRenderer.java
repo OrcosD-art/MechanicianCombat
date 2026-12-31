@@ -221,10 +221,9 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		if ("body".equals(name)
 				&& renderedEntity instanceof net.minecraft.entity.player.PlayerEntity) {
 			// GeckoLib preserves bones/channels omitted by the next animation.
-			// Reset root translation/rotation only when neither the base clip nor
-			// the upper clip owns that channel. This prevents sliding/landing Y
-			// offsets and run pitch from leaking into idle without flattening
-			// authored crouch, jump or airborne poses.
+			// Reset root/chest/head translation/rotation only when neither the base clip
+			// nor the upper clip owns that channel. This prevents sliding/landing/idle Y
+			// offsets and run pitch from leaking across clips.
 			if (!animationOwnsBodyChannel(
 					renderedEntity, animatable, "body.position")) {
 				bone.setPosX(0.0F);
@@ -236,6 +235,22 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 				bone.setRotX(0.0F);
 				bone.setRotY(0.0F);
 				bone.setRotZ(0.0F);
+			}
+			if (!animationOwnsBodyChannel(
+					renderedEntity, animatable, "chest.position")) {
+				getGeoModel().getBone(CHEST_BONE).ifPresent(chest -> {
+					chest.setPosX(0.0F);
+					chest.setPosY(0.0F);
+					chest.setPosZ(0.0F);
+				});
+			}
+			if (!animationOwnsBodyChannel(
+					renderedEntity, animatable, "head.position")) {
+				getGeoModel().getBone("head").ifPresent(head -> {
+					head.setPosX(0.0F);
+					head.setPosY(0.0F);
+					head.setPosZ(0.0F);
+				});
 			}
 		}
 		BowgunCloseCombatEffectLayer.applyScheduledVisibility(
@@ -518,9 +533,10 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 			}
 		}
 
+		Map<String, BowgunPlayerAnimatorPose.BonePose> savedRawSmoothingPose = null;
 		if (currentFrame && ROOT_BONE.equals(name)
 				&& renderedEntity instanceof AbstractClientPlayerEntity player) {
-			applyWeaponPoseSmoothing(player, partialTick);
+			savedRawSmoothingPose = applyWeaponPoseSmoothing(player, partialTick);
 		}
 		boolean coupledStrafeAdjusted = false;
 		float savedStrafeRotY = bone.getRotY();
@@ -631,6 +647,9 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 			BowgunPlayerAnimatorPose.capture(
 					renderedEntity.getId(), animationResource, playerPose,
 					animatable.currentPlayerPoseAnimations());
+		}
+		if (savedRawSmoothingPose != null) {
+			restoreWeaponPoseSmoothing(savedRawSmoothingPose);
 		}
 		if (chestBobTransform) {
 			poseStack.pop();
@@ -786,7 +805,7 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 		return v0 + (v1 - v0) * ((t - t0) / (t1 - t0));
 	}
 
-	private void applyWeaponPoseSmoothing(
+	private Map<String, BowgunPlayerAnimatorPose.BonePose> applyWeaponPoseSmoothing(
 			AbstractClientPlayerEntity player, float partialTick) {
 		Map<String, BowgunPlayerAnimatorPose.BonePose> raw = new HashMap<>();
 		for (String boneName : POSE_BONES) {
@@ -808,6 +827,28 @@ public class BowgunRigRenderer extends GeoReplacedEntityRenderer<AbstractClientP
 						player, raw, partialTick, secondaryMotion);
 		for (Map.Entry<String, BowgunPlayerAnimatorPose.BonePose> pose
 				: smoothed.entrySet()) {
+			getGeoModel().getBone(pose.getKey()).ifPresent(bone -> {
+				BowgunPlayerAnimatorPose.BonePose value = pose.getValue();
+				bone.setPosX(value.x());
+				bone.setPosY(value.y());
+				bone.setPosZ(value.z());
+				bone.setRotX(value.rotX());
+				bone.setRotY(value.rotY());
+				bone.setRotZ(value.rotZ());
+			});
+		}
+		return raw;
+	}
+
+	/**
+	 * Restores the un-smoothed GeckoLib bone transforms after the current render
+	 * pass so secondary offsets (chestBob / head strafe / body bank) can never
+	 * feed back into the next frame on clips that omit a position/rotation channel.
+	 */
+	private void restoreWeaponPoseSmoothing(
+			Map<String, BowgunPlayerAnimatorPose.BonePose> raw) {
+		for (Map.Entry<String, BowgunPlayerAnimatorPose.BonePose> pose
+				: raw.entrySet()) {
 			getGeoModel().getBone(pose.getKey()).ifPresent(bone -> {
 				BowgunPlayerAnimatorPose.BonePose value = pose.getValue();
 				bone.setPosX(value.x());

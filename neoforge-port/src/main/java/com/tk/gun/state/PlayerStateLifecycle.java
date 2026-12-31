@@ -201,6 +201,7 @@ public final class PlayerStateLifecycle {
 		st.kineticSwordExLaunched = false;
 		st.kineticSwordExApexReached = false;
 		st.kineticSwordExHitDealt = false;
+		st.kineticSwordExNoAscentBoost = false;
 		st.kineticSwordEx3ImpactDone = false;
 	}
 
@@ -256,6 +257,9 @@ public final class PlayerStateLifecycle {
 		st.basicCombatFallAttackOriginX = 0.0D;
 		st.basicCombatFallAttackOriginZ = 0.0D;
 		st.basicCombatFallAttackPeakY = 0.0D;
+		st.basicCombatFallAttackPathDist = 0.0D;
+		st.basicCombatFallAttackLastX = 0.0D;
+		st.basicCombatFallAttackLastZ = 0.0D;
 		st.silentStormLastGroundedAt = 0L;
 		st.silentStormJumpBufferUntil = 0L;
 		st.skillFallAttackQueued = false;

@@ -82,7 +82,7 @@ public final class SoulAnchorFirstPersonRenderer
 					mode, seconds, item);
 		}
 		try {
-			instance.renderByItem(stack,
+			com.tk.gun.neoforge.PlatformCompat.renderGeoItem(instance, stack,
 					ModelTransformationMode.FIRST_PERSON_RIGHT_HAND,
 					matrices, consumers, light, OverlayTexture.DEFAULT_UV);
 			if (consumers instanceof VertexConsumerProvider.Immediate immediate) {

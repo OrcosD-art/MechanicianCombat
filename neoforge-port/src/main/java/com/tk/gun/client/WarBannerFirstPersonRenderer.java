@@ -62,7 +62,7 @@ public final class WarBannerFirstPersonRenderer
 		seconds = WarBannerSkillClientState.animationSeconds(
 				player.getId(), player.getWorld().getTime(), tickDelta);
 		try {
-			instance.renderByItem(renderStack,
+			com.tk.gun.neoforge.PlatformCompat.renderGeoItem(instance, renderStack,
 					ModelTransformationMode.FIRST_PERSON_RIGHT_HAND,
 					matrices, consumers, light, OverlayTexture.DEFAULT_UV);
 			if (consumers instanceof VertexConsumerProvider.Immediate immediate) {

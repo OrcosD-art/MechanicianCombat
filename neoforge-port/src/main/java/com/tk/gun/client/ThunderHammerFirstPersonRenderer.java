@@ -110,8 +110,8 @@ public final class ThunderHammerFirstPersonRenderer
 		matrices.push();
 		try {
 			matrices.translate(FPA_OFFSET_X, FPA_OFFSET_Y, FPA_OFFSET_Z);
-			instance.renderByItem(stack, mode, matrices, consumers, light,
-					OverlayTexture.DEFAULT_UV);
+			com.tk.gun.neoforge.PlatformCompat.renderGeoItem(instance, stack, mode,
+					matrices, consumers, light, OverlayTexture.DEFAULT_UV);
 		} finally {
 			matrices.pop();
 		}

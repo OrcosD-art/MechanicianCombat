@@ -19,6 +19,14 @@ public abstract class HelmetScreenHudMixin {
 	private void mechaniciancombat$renderHelmetScreenOverlay(
 			DrawContext context, RenderTickCounter tickCounter,
 			CallbackInfo callback) {
-		// Handled at the end of NeoForgeClientBootstrap#renderGui.
+		// On NeoForge this runs at the end of NeoForgeClientBootstrap#renderGui.
+		if (!com.tk.gun.neoforge.PlatformCompat.isNeoForge()) {
+			net.minecraft.client.MinecraftClient client =
+					net.minecraft.client.MinecraftClient.getInstance();
+			if (client.currentScreen == null) {
+				com.tk.gun.client.HelmetScreenCoverAnimation.render(
+						context, tickCounter.getTickDelta(false));
+			}
+		}
 	}
 }

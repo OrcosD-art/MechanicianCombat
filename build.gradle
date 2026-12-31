@@ -1,0 +1,528 @@
+import groovy.json.JsonSlurper
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.jar.JarEntry
+import java.util.jar.JarFile
+import java.util.jar.JarOutputStream
+import java.util.jar.Manifest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+plugins {
+    id 'base'
+}
+
+group = 'com.tk.gun'
+version = project.property('mod_version')
+
+repositories {
+    mavenCentral()
+    maven { name = 'FabricMC'; url = 'https://maven.fabricmc.net/' }
+    maven { name = 'NeoForged'; url = 'https://maven.neoforged.net/releases/' }
+    maven { name = 'GeckoLib'; url = 'https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/' }
+    maven { name = 'WispForest'; url = 'https://maven.wispforest.io/releases/' }
+    maven { name = 'Modrinth'; url = 'https://api.modrinth.com/maven/' }
+    maven { name = 'Mojang'; url = 'https://libraries.minecraft.net/' }
+}
+
+configurations {
+    tooling
+    yarnMapping { transitive = false }
+    intermediaryMapping { transitive = false }
+    neoforgeUniversal { transitive = false }
+    neoforgeCompileLibs {
+        transitive = true
+        attributes {
+            attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.EXTERNAL))
+        }
+    }
+    neoforgeModDeps { transitive = false }
+    fabricCompileLibs {
+        transitive = true
+        attributes {
+            attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.EXTERNAL))
+        }
+    }
+    fabricModDeps { transitive = false }
+}
+
+dependencies {
+    tooling 'net.fabricmc:tiny-remapper:0.10.4:fat'
+    tooling 'net.fabricmc:mapping-io:0.6.1'
+    tooling 'org.ow2.asm:asm:9.8'
+    tooling 'org.ow2.asm:asm-tree:9.8'
+    tooling 'org.ow2.asm:asm-commons:9.8'
+
+    yarnMapping "net.fabricmc:yarn:${yarn_version}:v2"
+    intermediaryMapping "net.fabricmc:intermediary:${minecraft_version}:v2"
+
+    // NeoForge 1.21.1 compile & remap dependencies
+    neoforgeUniversal "net.neoforged:neoforge:${neoforge_version}:universal"
+    neoforgeCompileLibs('net.neoforged.fancymodloader:loader:4.0.42') { exclude group: 'net.neoforged', module: 'neoform' }
+    neoforgeCompileLibs 'net.neoforged.fancymodloader:earlydisplay:4.0.42'
+    neoforgeCompileLibs 'net.neoforged:bus:8.0.5'
+    neoforgeCompileLibs 'cpw.mods:modlauncher:11.0.5'
+    neoforgeCompileLibs 'cpw.mods:securejarhandler:3.0.8'
+    neoforgeCompileLibs('net.fabricmc:sponge-mixin:0.15.2+mixin.0.8.7') {
+        exclude group: 'com.google.code.gson'
+        exclude group: 'com.google.guava'
+    }
+    neoforgeCompileLibs 'io.github.llamalad7:mixinextras-neoforge:0.5.3'
+    neoforgeCompileLibs 'com.electronwill.night-config:core:3.8.3'
+    neoforgeCompileLibs 'com.electronwill.night-config:toml:3.8.3'
+    neoforgeCompileLibs 'org.ow2.asm:asm:9.8'
+    neoforgeCompileLibs 'org.ow2.asm:asm-tree:9.8'
+    neoforgeCompileLibs 'org.ow2.asm:asm-commons:9.8'
+
+    neoforgeModDeps "software.bernie.geckolib:geckolib-neoforge-${minecraft_version}:${geckolib_version}"
+    neoforgeModDeps "io.wispforest:accessories-neoforge:${accessories_version}"
+    neoforgeModDeps "io.wispforest:owo-lib-neoforge:${owo_neoforge_version}"
+    neoforgeModDeps "maven.modrinth:combat-roll:${combat_roll_version}-neoforge"
+    neoforgeModDeps "maven.modrinth:shoulder-surfing-reloaded:${shouldersurfing_version}+neoforge"
+
+    // Fabric 1.21.1 compile & remap dependencies
+    fabricCompileLibs "net.fabricmc:fabric-loader:${fabric_loader_version}"
+    fabricCompileLibs('net.fabricmc:sponge-mixin:0.15.2+mixin.0.8.7') {
+        exclude group: 'com.google.code.gson'
+        exclude group: 'com.google.guava'
+    }
+    fabricCompileLibs 'org.ow2.asm:asm:9.8'
+    fabricCompileLibs 'org.ow2.asm:asm-tree:9.8'
+    fabricCompileLibs 'org.ow2.asm:asm-commons:9.8'
+
+    fabricModDeps "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+    fabricModDeps "software.bernie.geckolib:geckolib-fabric-${minecraft_version}:${geckolib_version}"
+    fabricModDeps "io.wispforest:accessories-fabric:${accessories_version}"
+    fabricModDeps "io.wispforest:owo-lib:${owo_fabric_version}"
+    fabricModDeps "maven.modrinth:combat-roll:${combat_roll_version}-fabric"
+    fabricModDeps "maven.modrinth:shoulder-surfing-reloaded:${shouldersurfing_version}+fabric"
+}
+
+def srcRoot = file('neoforge-port')
+def mcCacheDir = layout.buildDirectory.dir('mc-cache').get().asFile
+def mcLibsDir = new File(mcCacheDir, 'libs')
+def mcClientJar = new File(mcCacheDir, "client-${minecraft_version}.jar")
+def mcMappingsTxt = new File(mcCacheDir, "client-${minecraft_version}.txt")
+def toolsClassesDir = layout.buildDirectory.dir('tools-classes').get().asFile
+def mappingsDir = layout.buildDirectory.dir('generated-mappings').get().asFile
+def remappedDir = layout.buildDirectory.dir('remapped').get().asFile
+def mcIntermJar = new File(remappedDir, 'mc-intermediary.jar')
+def mcYarnJar = new File(remappedDir, 'mc-yarn.jar')
+def mcMojmapJar = new File(remappedDir, 'mc-mojmap.jar')
+def nfRemappedDepsJar = new File(remappedDir, 'neoforge-deps-yarn.jar')
+def fabRemappedDepsJar = new File(remappedDir, 'fabric-deps-yarn.jar')
+def outLibsDir = layout.buildDirectory.dir('libs').get().asFile
+
+def javaBin = { String tool ->
+    def home = System.getProperty('java.home')
+    def exe = System.getProperty('os.name').toLowerCase().contains('win') ? "${tool}.exe" : tool
+    def f = new File(home, "bin/${exe}")
+    return f.exists() ? f.absolutePath : exe
+}
+
+def downloadFile = { String urlStr, File dest ->
+    if (dest.exists() && dest.length() > 0) return
+    dest.parentFile.mkdirs()
+    def tmp = new File(dest.parentFile, dest.name + '.tmp')
+    def conn = (HttpURLConnection) new URI(urlStr).toURL().openConnection()
+    conn.setConnectTimeout(15000)
+    conn.setReadTimeout(60000)
+    conn.setRequestProperty('User-Agent', 'MechanicianCombat-GradleBuild/1.0')
+    if (conn.responseCode != 200) {
+        throw new GradleException("Failed to download ${urlStr}: HTTP ${conn.responseCode}")
+    }
+    conn.inputStream.withCloseable { input ->
+        tmp.withOutputStream { output -> output << input }
+    }
+    if (dest.exists()) dest.delete()
+    if (!tmp.renameTo(dest)) {
+        dest.bytes = tmp.bytes
+        tmp.delete()
+    }
+}
+
+def runProcess = { List<String> cmd, String label ->
+    def pb = new ProcessBuilder(cmd)
+    pb.redirectErrorStream(true)
+    def proc = pb.start()
+    def out = new StringBuilder()
+    proc.inputStream.eachLine('UTF-8') { line -> out.append(line).append('\n') }
+    int code = proc.waitFor()
+    if (code != 0) {
+        throw new GradleException("${label} failed (exit ${code}):\n${out}")
+    }
+    return out.toString()
+}
+
+def tinyRemap = { File inputJar, File outputJar, File mappingTiny, String fromNs, String toNs, Collection<File> classpathJars ->
+    if (outputJar.exists() && outputJar.length() > 0 && outputJar.lastModified() >= inputJar.lastModified() && outputJar.lastModified() >= mappingTiny.lastModified()) {
+        return
+    }
+    outputJar.parentFile.mkdirs()
+    def remapperJar = configurations.tooling.files.find { it.name.contains('tiny-remapper') }
+    if (!remapperJar) throw new GradleException('tiny-remapper fat jar not found in tooling configuration')
+    def cmd = [
+        javaBin('java'), '-Xmx2G', '-jar', remapperJar.absolutePath,
+        inputJar.absolutePath, outputJar.absolutePath,
+        mappingTiny.absolutePath, fromNs, toNs,
+        '--ignoreConflicts'
+    ]
+    classpathJars.each { f ->
+        if (f != null && f.exists() && f.name.endsWith('.jar') && f.canonicalFile != inputJar.canonicalFile) {
+            cmd.add(f.absolutePath)
+        }
+    }
+    runProcess(cmd, "tiny-remapper (${inputJar.name} ${fromNs}->${toNs})")
+}
+
+def extractNestedJars = { Collection<File> sourceJars, File destDir ->
+    destDir.mkdirs()
+    def collected = new LinkedHashSet<File>()
+    def queue = new ArrayDeque<File>(sourceJars)
+    def seen = new HashSet<String>()
+    while (!queue.isEmpty()) {
+        File jar = queue.poll()
+        if (!jar.exists() || !jar.name.endsWith('.jar') || !seen.add(jar.canonicalPath)) continue
+        collected.add(jar)
+        try (ZipFile zip = new ZipFile(jar)) {
+            def entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                ZipEntry e = entries.nextElement()
+                if (!e.directory && e.name.startsWith('META-INF/jars/') && e.name.endsWith('.jar')) {
+                    String safeName = e.name.substring('META-INF/jars/'.length()).replace('/', '_')
+                    File nested = new File(destDir, safeName)
+                    if (!nested.exists() || nested.length() == 0) {
+                        zip.getInputStream(e).withCloseable { inp ->
+                            nested.withOutputStream { out -> out << inp }
+                        }
+                    }
+                    queue.add(nested)
+                }
+            }
+        }
+    }
+    return collected
+}
+
+def mergeClassJars = { Collection<File> jars, File outJar ->
+    if (outJar.exists() && outJar.length() > 0 && jars.every { !it.exists() || outJar.lastModified() >= it.lastModified() }) {
+        return
+    }
+    outJar.parentFile.mkdirs()
+    if (outJar.exists()) outJar.delete()
+    def seen = new HashSet<String>()
+    try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(outJar))) {
+        jars.each { f ->
+            if (!f.exists() || !f.name.endsWith('.jar')) return
+            try (ZipFile zip = new ZipFile(f)) {
+                def entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    ZipEntry e = entries.nextElement()
+                    if (e.directory || !e.name.endsWith('.class')) continue
+                    if (e.name.startsWith('META-INF/versions/')) continue
+                    if (!seen.add(e.name)) continue
+                    def outE = new ZipEntry(e.name)
+                    outE.setTime(0L)
+                    zos.putNextEntry(outE)
+                    zip.getInputStream(e).withCloseable { inp -> zos << inp }
+                    zos.closeEntry()
+                }
+            }
+        }
+    }
+}
+
+def runJavac = { Collection<File> sourceFiles, Collection<File> classpathJars, File outDir, String label ->
+    if (outDir.exists()) outDir.deleteDir()
+    outDir.mkdirs()
+    def argFile = new File(outDir.parentFile, "${label}-javac.args")
+    def cpStr = classpathJars.findAll { it.exists() && it.name.endsWith('.jar') }
+        .collect { it.absolutePath.replace('\\', '/') }
+        .unique()
+        .join(File.pathSeparator)
+    def lines = [
+        '-proc:none',
+        '-encoding', 'UTF-8',
+        '--release', '21',
+        '-nowarn',
+        '-Xmaxerrs', '100',
+        '-cp', '"' + cpStr + '"',
+        '-d', '"' + outDir.absolutePath.replace('\\', '/') + '"'
+    ]
+    sourceFiles.sort { it.absolutePath }.each { sf ->
+        lines.add('"' + sf.absolutePath.replace('\\', '/') + '"')
+    }
+    argFile.setText(lines.join('\n') + '\n', 'UTF-8')
+    runProcess([javaBin('javac'), '@' + argFile.absolutePath], label)
+}
+
+def packDirToJar = { File srcDir, File destJar, Manifest mf = null ->
+    destJar.parentFile.mkdirs()
+    if (destJar.exists()) destJar.delete()
+    try (JarOutputStream jos = mf != null
+            ? new JarOutputStream(new FileOutputStream(destJar), mf)
+            : new JarOutputStream(new FileOutputStream(destJar))) {
+        def rootPath = srcDir.toPath()
+        srcDir.eachFileRecurse { f ->
+            if (f.isFile()) {
+                def rel = rootPath.relativize(f.toPath()).toString().replace('\\', '/')
+                if (mf != null && rel.equalsIgnoreCase('META-INF/MANIFEST.MF')) return
+                def entry = new JarEntry(rel)
+                entry.setTime(0L)
+                jos.putNextEntry(entry)
+                f.withInputStream { jos << it }
+                jos.closeEntry()
+            }
+        }
+    }
+}
+
+def sha256Hex = { File f ->
+    MessageDigest md = MessageDigest.getInstance('SHA-256')
+    f.withInputStream { inp ->
+        byte[] buf = new byte[8192]
+        int n
+        while ((n = inp.read(buf)) > 0) md.update(buf, 0, n)
+    }
+    return md.digest().collect { String.format('%02x', it) }.join('')
+}
+
+tasks.register('fetchMinecraft') {
+    group = 'mechanician'
+    description = "Downloads official Minecraft ${minecraft_version} client jar, Mojang mappings, and libraries."
+    doLast {
+        mcCacheDir.mkdirs()
+        mcLibsDir.mkdirs()
+        def manifestFile = new File(mcCacheDir, 'version_manifest_v2.json')
+        downloadFile('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json', manifestFile)
+        def manifestJson = new JsonSlurper().parse(manifestFile)
+        def verEntry = manifestJson.versions.find { it.id == minecraft_version }
+        if (!verEntry) throw new GradleException("Minecraft ${minecraft_version} not found in Mojang manifest")
+
+        def verJsonFile = new File(mcCacheDir, "${minecraft_version}.json")
+        downloadFile(verEntry.url as String, verJsonFile)
+        def verJson = new JsonSlurper().parse(verJsonFile)
+
+        downloadFile(verJson.downloads.client.url as String, mcClientJar)
+        downloadFile(verJson.downloads.client_mappings.url as String, mcMappingsTxt)
+
+        int libCount = 0
+        verJson.libraries.each { lib ->
+            def artifact = lib.downloads?.artifact
+            if (artifact?.url && artifact?.path) {
+                // Skip platform-specific native jars; we only need Java compile-time libraries
+                if ((artifact.path as String).contains('-natives-')) return
+                def target = new File(mcLibsDir, (artifact.path as String).replace('/', '_'))
+                downloadFile(artifact.url as String, target)
+                libCount++
+            }
+        }
+        logger.lifecycle("Minecraft ${minecraft_version} cache ready (${libCount} libraries).")
+    }
+}
+
+tasks.register('compileBuildTools') {
+    group = 'mechanician'
+    description = 'Compiles BuildMappingsTool and PostRemapFixer.'
+    doLast {
+        def toolSources = [
+            new File(srcRoot, 'src/tools/BuildMappingsTool.java'),
+            new File(srcRoot, 'src/tools/PostRemapFixer.java')
+        ]
+        runJavac(toolSources, configurations.tooling.files, toolsClassesDir, 'build-tools')
+    }
+}
+
+tasks.register('generateMappings') {
+    group = 'mechanician'
+    description = 'Generates Tiny v2 mappings and PostRemapFixer TSV lookups from official Mojang/Yarn/Intermediary mappings.'
+    dependsOn 'fetchMinecraft', 'compileBuildTools'
+    doLast {
+        def expected = [
+            'obf-mojmap.tiny', 'obf-intermediary.tiny', 'intermediary-yarn.tiny',
+            'yarn-intermediary.tiny', 'yarn-mojang.tiny', 'mojang-yarn.tiny',
+            'runtime-annotations.tsv', 'post-remap-members.tsv'
+        ]
+        if (expected.every { new File(mappingsDir, it).exists() && new File(mappingsDir, it).length() > 0 }) {
+            logger.lifecycle('Generated mappings already up to date.')
+            return
+        }
+        def cp = ([toolsClassesDir] + configurations.tooling.files.toList())
+            .collect { it.absolutePath }.join(File.pathSeparator)
+        runProcess([
+            javaBin('java'), '-Xmx2G', '-cp', cp, 'BuildMappingsTool',
+            mcMappingsTxt.absolutePath,
+            configurations.intermediaryMapping.singleFile.absolutePath,
+            configurations.yarnMapping.singleFile.absolutePath,
+            mappingsDir.absolutePath
+        ], 'BuildMappingsTool')
+    }
+}
+
+tasks.register('prepareMinecraftJars') {
+    group = 'mechanician'
+    description = 'Remaps Minecraft 1.21.1 client jar to intermediary, Yarn, and Mojmap.'
+    dependsOn 'generateMappings'
+    doLast {
+        def mcLibs = mcLibsDir.listFiles()?.findAll { it.name.endsWith('.jar') } ?: []
+        tinyRemap(mcClientJar, mcIntermJar, new File(mappingsDir, 'obf-intermediary.tiny'), 'official', 'intermediary', mcLibs)
+        tinyRemap(mcIntermJar, mcYarnJar, new File(mappingsDir, 'intermediary-yarn.tiny'), 'intermediary', 'named', mcLibs)
+        tinyRemap(mcClientJar, mcMojmapJar, new File(mappingsDir, 'obf-mojmap.tiny'), 'official', 'mojmap', mcLibs)
+    }
+}
+
+tasks.register('prepareNeoForgeDeps') {
+    group = 'mechanician'
+    description = 'Merges and remaps NeoForge universal and third-party NeoForge mod dependencies from Mojmap to Yarn in a single pass.'
+    dependsOn 'prepareMinecraftJars'
+    doLast {
+        def mcLibs = mcLibsDir.listFiles()?.findAll { it.name.endsWith('.jar') } ?: []
+        def extractedDir = new File(remappedDir, 'neoforge-extracted')
+        def rawToRemap = extractNestedJars(
+            configurations.neoforgeUniversal.files + configurations.neoforgeModDeps.files,
+            extractedDir
+        )
+        def mergedRaw = new File(remappedDir, 'neoforge-deps-mojmap.jar')
+        mergeClassJars(rawToRemap, mergedRaw)
+        def remapCp = ([mcMojmapJar] + configurations.neoforgeCompileLibs.files.toList() + mcLibs)
+        tinyRemap(mergedRaw, nfRemappedDepsJar, new File(mappingsDir, 'mojang-yarn.tiny'), 'official', 'named', remapCp)
+    }
+}
+
+tasks.register('buildNeoForge') {
+    group = 'mechanician'
+    description = 'Builds the NeoForge 1.21.1 mod JAR from source.'
+    dependsOn 'prepareNeoForgeDeps'
+    doLast {
+        def workDir = layout.buildDirectory.dir('neoforge').get().asFile
+        def classesDir = new File(workDir, 'classes')
+        def classesYarnJar = new File(workDir, 'classes-yarn.jar')
+        def classesMojmapJar = new File(workDir, 'classes-mojmap.jar')
+        def classesFixedJar = new File(workDir, 'classes-neoforge.jar')
+        def stageDir = new File(workDir, 'stage')
+        def outJar = new File(outLibsDir, "MechanicianCombat-${minecraft_version}-neoforge-${version}.jar")
+
+        def mcLibs = mcLibsDir.listFiles()?.findAll { it.name.endsWith('.jar') } ?: []
+        def cp = ([mcYarnJar, nfRemappedDepsJar] + mcLibs + configurations.neoforgeCompileLibs.files.toList())
+
+        def sources = []
+        fileTree(new File(srcRoot, 'src/main/java')).matching { include '**/*.java' }.each { sources.add(it) }
+        fileTree(new File(srcRoot, 'src/bridge/java')).matching { include '**/*.java' }.each { sources.add(it) }
+
+        logger.lifecycle("Compiling ${sources.size()} NeoForge Java sources...")
+        runJavac(sources, cp, classesDir, 'neoforge-compile')
+        packDirToJar(classesDir, classesYarnJar)
+
+        tinyRemap(classesYarnJar, classesMojmapJar, new File(mappingsDir, 'yarn-mojang.tiny'), 'named', 'official', cp)
+
+        def fixerCp = ([toolsClassesDir] + configurations.tooling.files.toList())
+            .collect { it.absolutePath }.join(File.pathSeparator)
+        def fixerOut = runProcess([
+            javaBin('java'), '-Xmx2G', '-cp', fixerCp, 'PostRemapFixer',
+            classesMojmapJar.absolutePath, classesFixedJar.absolutePath,
+            new File(mappingsDir, 'runtime-annotations.tsv').absolutePath,
+            new File(mappingsDir, 'post-remap-members.tsv').absolutePath,
+            mcMojmapJar.absolutePath,
+            configurations.neoforgeUniversal.singleFile.absolutePath
+        ], 'PostRemapFixer')
+        logger.lifecycle(fixerOut.trim())
+
+        if (stageDir.exists()) stageDir.deleteDir()
+        stageDir.mkdirs()
+        copy {
+            from zipTree(classesFixedJar)
+            into stageDir
+        }
+        copy {
+            from new File(srcRoot, 'src/main/resources')
+            exclude 'fabric.mod.json'
+            into stageDir
+        }
+
+        def mf = new Manifest()
+        mf.mainAttributes.putValue('Manifest-Version', '1.0')
+        mf.mainAttributes.putValue('Implementation-Title', 'Mechanician Combat NeoForge')
+        mf.mainAttributes.putValue('Implementation-Version', "${version}-neoforge")
+        mf.mainAttributes.putValue('Implementation-Vendor', 'OrcosD-art')
+        mf.mainAttributes.putValue('MixinConfigs', 'mechaniciancombat.mixins.json,mechaniciancombat.camera.mixins.json')
+        packDirToJar(stageDir, outJar, mf)
+
+        logger.lifecycle("Built NeoForge JAR: ${outJar.absolutePath} (${outJar.length()} bytes, sha256=${sha256Hex(outJar)})")
+    }
+}
+
+tasks.register('prepareFabricDeps') {
+    group = 'mechanician'
+    description = 'Extracts, merges, and remaps Fabric API and third-party Fabric mod dependencies from Intermediary to Yarn in a single pass.'
+    dependsOn 'prepareMinecraftJars'
+    doLast {
+        def mcLibs = mcLibsDir.listFiles()?.findAll { it.name.endsWith('.jar') } ?: []
+        def extractedDir = new File(remappedDir, 'fabric-extracted')
+        def rawToRemap = extractNestedJars(configurations.fabricModDeps.files, extractedDir)
+        def mergedRaw = new File(remappedDir, 'fabric-deps-intermediary.jar')
+        mergeClassJars(rawToRemap, mergedRaw)
+        def remapCp = ([mcIntermJar] + configurations.fabricCompileLibs.files.toList() + mcLibs)
+        tinyRemap(mergedRaw, fabRemappedDepsJar, new File(mappingsDir, 'intermediary-yarn.tiny'), 'intermediary', 'named', remapCp)
+    }
+}
+
+tasks.register('buildFabric') {
+    group = 'mechanician'
+    description = 'Builds the Fabric 1.21.1 mod JAR from the unified source tree.'
+    dependsOn 'prepareFabricDeps'
+    doLast {
+        def workDir = layout.buildDirectory.dir('fabric').get().asFile
+        def classesDir = new File(workDir, 'classes')
+        def classesYarnJar = new File(workDir, 'classes-yarn.jar')
+        def classesIntermJar = new File(workDir, 'classes-intermediary.jar')
+        def stageDir = new File(workDir, 'stage')
+        def outJar = new File(outLibsDir, "MechanicianCombat-${minecraft_version}-fabric-${version}.jar")
+
+        def mcLibs = mcLibsDir.listFiles()?.findAll { it.name.endsWith('.jar') } ?: []
+        def cp = ([mcYarnJar, fabRemappedDepsJar] + mcLibs + configurations.fabricCompileLibs.files.toList())
+
+        def sources = []
+        fileTree(new File(srcRoot, 'src/main/java')).matching {
+            include '**/*.java'
+            exclude 'com/tk/gun/neoforge/**'
+            exclude 'com/tk/gun/client/NeoMechanicianArmorRenderLayer.java'
+        }.each { sources.add(it) }
+        fileTree(new File(srcRoot, 'src/fabric/java')).matching { include '**/*.java' }.each { sources.add(it) }
+
+        logger.lifecycle("Compiling ${sources.size()} Fabric Java sources...")
+        runJavac(sources, cp, classesDir, 'fabric-compile')
+        packDirToJar(classesDir, classesYarnJar)
+
+        tinyRemap(classesYarnJar, classesIntermJar, new File(mappingsDir, 'yarn-intermediary.tiny'), 'named', 'intermediary', cp)
+
+        if (stageDir.exists()) stageDir.deleteDir()
+        stageDir.mkdirs()
+        copy {
+            from zipTree(classesIntermJar)
+            into stageDir
+        }
+        copy {
+            from new File(srcRoot, 'src/main/resources')
+            exclude 'META-INF/neoforge.mods.toml'
+            exclude 'fabric.mod.json'
+            into stageDir
+        }
+        def fmj = new File(srcRoot, 'src/main/resources/fabric.mod.json').getText('UTF-8')
+            .replace('${version}', "${version}-fabric")
+        new File(stageDir, 'fabric.mod.json').setText(fmj, 'UTF-8')
+
+        def mf = new Manifest()
+        mf.mainAttributes.putValue('Manifest-Version', '1.0')
+        mf.mainAttributes.putValue('Implementation-Title', 'Mechanician Combat Fabric')
+        mf.mainAttributes.putValue('Implementation-Version', "${version}-fabric")
+        mf.mainAttributes.putValue('Implementation-Vendor', 'OrcosD-art')
+        packDirToJar(stageDir, outJar, mf)
+
+        logger.lifecycle("Built Fabric JAR: ${outJar.absolutePath} (${outJar.length()} bytes, sha256=${sha256Hex(outJar)})")
+    }
+}
+
+tasks.named('build') {
+    dependsOn 'buildNeoForge', 'buildFabric'
+}

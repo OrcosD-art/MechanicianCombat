@@ -28,6 +28,9 @@ public abstract class MechanicianVanillaArmorLayerMixin {
 			VertexConsumerProvider consumers, LivingEntity entity,
 			EquipmentSlot slot, int light, BipedEntityModel<?> model,
 			CallbackInfo ci) {
+		if (!com.tk.gun.neoforge.PlatformCompat.isNeoForge()) {
+			return;
+		}
 		ItemStack stack = entity.getEquippedStack(slot);
 		if (stack.getItem() instanceof MechanicianArmorItem) {
 			ci.cancel();

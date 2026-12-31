@@ -315,6 +315,8 @@ public class TkGunClient implements ClientModInitializer {
 	private static final float NORMAL_WALK_ANIMATION_SPEED = 0.216F;
 	private static final float GUN_WALK_ANIMATION_SPEED =
 			NORMAL_WALK_ANIMATION_SPEED * GUN_WALK_SPEED_MULTIPLIER;
+	/** Moderate playback boost applied to walk_* cycles (sprint stays 1.30x). */
+	private static final float WALK_PLAYBACK_BOOST = 1.25F;
 
 	/** 某个玩家现在算不算"在走/在跑"（走路和疾跑共用 run 动画，见 BowgunRig.pick）。 */
 	public static boolean isMoving(int entityId) {
@@ -891,17 +893,24 @@ public class TkGunClient implements ClientModInitializer {
 						&& !modSprintInactive
 						&& (!soulAnchorReady || anchorDashSprint);
 				m.aiming = aiming;
+				String sampledWalk = walkAnimation(player.getId());
+				boolean sprintGait = "run".equals(sampledWalk);
 				float horizontalSpeed = (float) Math.sqrt(dx * dx + dz * dz);
 				float animationSpeedBase = isGunWalkSample(player, m.sprinting)
 						? GUN_WALK_ANIMATION_SPEED
 						: NORMAL_WALK_ANIMATION_SPEED;
-				m.walkAnimationSpeed = net.minecraft.util.math.MathHelper.clamp(
-						horizontalSpeed / animationSpeedBase, 0.55F, 1.35F);
+				m.walkAnimationSpeed = sprintGait
+						? net.minecraft.util.math.MathHelper.clamp(
+								horizontalSpeed / NORMAL_WALK_ANIMATION_SPEED,
+								0.55F, 1.35F)
+						: net.minecraft.util.math.MathHelper.clamp(
+								(horizontalSpeed / animationSpeedBase)
+										* WALK_PLAYBACK_BOOST,
+								0.65F, 1.50F);
 				m.walkPhase += 0.05F * m.walkAnimationSpeed;
 				if (m.walkPhase >= 1.0F) {
 					m.walkPhase -= 1.0F;
 				}
-				String sampledWalk = walkAnimation(player.getId());
 				m.walkBobWeight = sampledWalk != null
 						&& sampledWalk.startsWith("walk_") ? 1.0F : 0.0F;
 			} else if (ticks >= m.until) {
@@ -1320,6 +1329,7 @@ public class TkGunClient implements ClientModInitializer {
 			net.fabricmc.fabric.api.client.rendering.v1.BlockEntityRendererRegistry.register(
 					com.tk.gun.TkGunServer.ARMOR_DRESSING_STATION_BLOCK_ENTITY,
 					context -> new ArmorDressingStationRenderer());
+			com.tk.gun.neoforge.PlatformCompat.registerClientFeatureRenderers();
 		}
 		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
 				.register(com.tk.gun.TkGunParticles.HEAT_VENT, HeatVentParticle.Factory::new);
@@ -1333,6 +1343,12 @@ public class TkGunClient implements ClientModInitializer {
 		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
 				.register(com.tk.gun.TkGunParticles.EXPLOSIVE_BOLT_IMPACT,
 						EnergyParticle.HitFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.tk.gun.TkGunParticles.MORTAR_AIRBURST,
+						EnergyParticle.MortarAirburstFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.tk.gun.TkGunParticles.KINETIC_SWORD_EX3_DUST_PILLAR,
+						KineticSwordDustPillarParticle.Factory::new);
 		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
 				.register(com.tk.gun.TkGunParticles.MUZZLE_GLOW, MuzzleGlowParticle.Factory::new);
 		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
@@ -1349,6 +1365,8 @@ public class TkGunClient implements ClientModInitializer {
 				.register(com.tk.gun.TkGunParticles.SLASH_HIT_2, EnergyParticle.SlashHitFactory::new);
 		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
 				.register(com.tk.gun.TkGunParticles.SLASH_HIT_3, EnergyParticle.SlashHitFactory::new);
+		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
+				.register(com.tk.gun.TkGunParticles.KILL_SPARK, EnergyParticle.KillSparkFactory::new);
 		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
 				.register(com.tk.gun.TkGunParticles.ROSE_QUARTZ_IMPACT, EnergyParticle.RoseQuartzImpactFactory::new);
 		net.fabricmc.fabric.api.client.particle.v1.ParticleFactoryRegistry.getInstance()
@@ -2300,8 +2318,17 @@ public class TkGunClient implements ClientModInitializer {
 				&& (GunClientState.armorDodgeLocked(client.player.getId())
 						|| JumpBackpackClientState.consumesAirborneRollKey(client));
 		GunClientState.Entry silentStormRollCheck = GunClientState.get(client.player.getId());
+		boolean inThunderHammerFallCancel = TkGun.isThunderHammer(client.player)
+				&& !client.player.isOnGround()
+				&& silentStormRollCheck != null
+				&& silentStormRollCheck.state == TkGun.State.FALL_ATTACK;
 		boolean inSilentStormFall = silentStorm && silentStormRollCheck != null
 				&& silentStormRollCheck.state == TkGun.State.FALL_ATTACK;
+		if (rollDown && !rollKeyDown && inThunderHammerFallCancel) {
+			GunRollPayload rollPayload = rollDirectionPayload(client);
+			ClientPlayNetworking.send(rollPayload);
+			TkGun.LOGGER.info("[mechaniciancombat] 驱雷怒钢下坠/推进中按闪避 -> 请求空中取消");
+		}
 		if (!inSilentStormFall) {
 			silentStormFallDodgeSent = false;
 		} else if (rollDown && !silentStormFallDodgeSent
@@ -2331,6 +2358,7 @@ public class TkGunClient implements ClientModInitializer {
 			TkGun.LOGGER.info("[mechaniciancombat] 疾跑/闪避键按下 -> 关闭全套盔甲加速");
 		} else if (rollDown && !rollKeyDown
 				&& !inSilentStormFall
+				&& !inThunderHammerFallCancel
 				&& (holdingGunNow || armorDodge)
 				&& !armorDodgeLocked
 				&& !JumpBackpackClientState.consumesAirborneRollKey(client)

@@ -1,4 +1,5 @@
 # Generated builds and archives
+.gradle/
 build/
 build-r*/
 build-*/
@@ -21,6 +22,18 @@ launch_test.args
 *.orig
 __pycache__/
 *.pyc
+
+# Internal handoff docs, dev notes, and legacy single-loader duplicates
+AGENTS.md
+AGENT_HANDOFF.md
+ANTIGRAVITY_HANDOFF.md
+OPENCHAMBER_PROJECT1_HANDOFF.md
+ACCEPTANCE_MATRIX.md
+TRIAGE_CARD.md
+更新日志_*.txt
+SOURCE_BUILD.ps1
+mod/
+**/armor_integrated_hud_missing.txt
 
 # Local Blockbench installations, profiles, caches, and downloaded binaries
 bb5/

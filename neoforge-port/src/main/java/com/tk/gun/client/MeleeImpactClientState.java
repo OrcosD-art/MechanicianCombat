@@ -112,13 +112,21 @@ public final class MeleeImpactClientState {
 			return 1.0D;
 		}
 		if (state.remainingTicks > 0) {
-			if ("GH-EX_ATK_stage3/4".equals(animationName)
-					|| TkGun.isKineticSwordHitstopAnimation(animationName)) {
+			if (TkGun.isKineticSwordHitstopAnimation(animationName)) {
+				return state.totalTicks <= TkGun.KINETIC_SWORD_MULTI_LIGHT_HITSTOP_TICKS
+						? TkGun.KINETIC_SWORD_MULTI_LIGHT_HITSTOP_SPEED
+						: 0.0D;
+			}
+			if ("GH-EX_ATK_stage3/4".equals(animationName)) {
 				return 0.0D;
 			}
 			return TkGun.HITSTOP_SLOW_SPEED;
 		}
 		if (state.snapTicks > 0) {
+			if (TkGun.isKineticSwordHitstopAnimation(animationName)
+					&& state.totalTicks <= TkGun.KINETIC_SWORD_MULTI_LIGHT_HITSTOP_TICKS) {
+				return TkGun.KINETIC_SWORD_MULTI_LIGHT_SNAP_SPEED;
+			}
 			return TkGun.HITSTOP_SNAP_SPEED;
 		}
 		return 1.0D;

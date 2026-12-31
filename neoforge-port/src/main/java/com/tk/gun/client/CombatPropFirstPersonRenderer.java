@@ -153,7 +153,8 @@ public final class CombatPropFirstPersonRenderer
 		seconds = animationSeconds;
 		animationName = animation;
 		try {
-			renderByItem(stack, ModelTransformationMode.FIRST_PERSON_RIGHT_HAND,
+			com.tk.gun.neoforge.PlatformCompat.renderGeoItem(this, stack,
+					ModelTransformationMode.FIRST_PERSON_RIGHT_HAND,
 					matrices, consumers, light, OverlayTexture.DEFAULT_UV);
 			if (consumers instanceof VertexConsumerProvider.Immediate immediate) {
 				immediate.draw();

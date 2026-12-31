@@ -80,7 +80,7 @@ public final class RecipeEditorScreenHandler extends ScreenHandler {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
 	public static final ScreenHandlerType<RecipeEditorScreenHandler> TYPE =
-			ExtendedScreenHandlerType.create(
+			com.tk.gun.neoforge.PlatformCompat.createExtendedScreenHandlerType(
 					(syncId, inventory, data) ->
 							new RecipeEditorScreenHandler(syncId, inventory),
 					PacketCodec.of((value, buffer) -> { },

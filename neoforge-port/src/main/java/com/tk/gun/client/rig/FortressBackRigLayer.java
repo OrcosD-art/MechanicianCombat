@@ -36,12 +36,17 @@ public final class FortressBackRigLayer extends GeoRenderLayer<BowgunRig> {
 			// GeckoLib translates away from the chest bone's (0,12,0) pivot before
 			// invoking renderForBone; shift back up 12 px to align with waist y=12.
 			matrices.translate(0.0D, 12.0D / 16.0D, 0.0D);
-			// Counter-compensate 75% of the chest bone's running Y/Z twist.
+			// Counter-compensate 75% of the chest bone's running Y/Z twist,
+			// and include parent body forward pitch for gravity equilibrium.
 			double compYDeg = 0.75D * Math.toDegrees(bone.getRotY());
 			double compZDeg = -0.75D * Math.toDegrees(bone.getRotZ());
+			GeoBone parent = bone.getParent();
+			double combinedRotX = bone.getRotX()
+					+ (parent != null ? parent.getRotX() : 0.0D);
+			double torsoForwardPitchDeg = -Math.toDegrees(combinedRotX);
 			FortressBackGeoRenderer.renderAttached(
 					player, matrices, consumers, light, tickDelta,
-					compYDeg, compZDeg);
+					compYDeg, compZDeg, torsoForwardPitchDeg);
 		} finally {
 			matrices.pop();
 		}

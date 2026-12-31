@@ -59,6 +59,7 @@ public final class KineticSwordFirstPersonRenderer
 		boolean animationChanged = !snapshot.animation().equals(lastAnimation);
 		boolean actionClip = snapshot.animation().startsWith("GS_ATK_")
 				|| "GS_run_ATK".equals(snapshot.animation())
+				|| "idle_to_run".equals(snapshot.animation())
 				|| snapshot.animation().startsWith("chain_")
 				|| "jump".equals(snapshot.animation())
 				|| "GS_run_jump".equals(snapshot.animation());
@@ -66,13 +67,21 @@ public final class KineticSwordFirstPersonRenderer
 				|| (actionClip && snapshot.revision() != lastRevision)) {
 			String prevAnimation = lastAnimation;
 			String nextAnimation = snapshot.animation();
-			boolean blendRecovery = animationChanged
-					&& nextAnimation.endsWith("_back-idle");
+			// Every Kinetic Sword *_back-idle starts on an exact 3D pose match
+			// (several across +/-360 deg branches); use 0-tick entry/exit on wrap clips.
+			boolean blendRecovery = false;
+			boolean wrapExitPrev = "GS_ATK_2_back-idle".equals(prevAnimation)
+					|| "GS_ATK_4_back-idle".equals(prevAnimation)
+					|| "GS_ATK_6_back-idle".equals(prevAnimation)
+					|| "run_fall_back-idle".equals(prevAnimation)
+					|| "GS_run_back-idle".equals(prevAnimation)
+					|| "run_fall_back-run".equals(prevAnimation)
+					|| "idle_to_run".equals(prevAnimation);
 			boolean leavingRecoveryToMove = animationChanged
 					&& prevAnimation != null
+					&& !wrapExitPrev
 					&& (prevAnimation.endsWith("_back-idle")
-							|| "fall_back-idle".equals(prevAnimation)
-							|| "run_fall_back-idle".equals(prevAnimation))
+							|| "fall_back-idle".equals(prevAnimation))
 					&& (nextAnimation.startsWith("GS_walk_")
 							|| "GS_run".equals(nextAnimation)
 							|| "idle".equals(nextAnimation));
@@ -103,8 +112,8 @@ public final class KineticSwordFirstPersonRenderer
 		matrices.push();
 		try {
 			matrices.translate(FPA_OFFSET_X, FPA_OFFSET_Y, FPA_OFFSET_Z);
-			instance.renderByItem(stack, mode, matrices, consumers, light,
-					OverlayTexture.DEFAULT_UV);
+			com.tk.gun.neoforge.PlatformCompat.renderGeoItem(instance, stack, mode,
+					matrices, consumers, light, OverlayTexture.DEFAULT_UV);
 		} finally {
 			matrices.pop();
 		}

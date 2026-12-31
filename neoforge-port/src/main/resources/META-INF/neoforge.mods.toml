@@ -1,7 +1,7 @@
 modLoader = "javafml"
 loaderVersion = "[4,)"
 license = "MIT"
-issueTrackerURL = "https://github.com/3128194922/MechanicianCombat/issues"
+issueTrackerURL = "https://github.com/OrcosD-art/MechanicianCombat/issues"
 
 [[mods]]
 modId = "mechaniciancombat"

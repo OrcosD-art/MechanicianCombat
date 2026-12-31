@@ -47,7 +47,13 @@ public final class KineticSwordFirstPersonState {
 		boolean earlyExitMelee = gun != null && gun.state == TkGun.State.MELEE
 				&& gun.meleeReturning && movingInput
 				&& gun.total > 0 && gun.total - gun.elapsed <= 2;
-		boolean earlyExitLanding = gun != null && gun.state == TkGun.State.IDLE
+		boolean keepRunningLanding = gun != null && gun.state == TkGun.State.IDLE
+				&& gun.kineticSwordLandingFromRunJump
+				&& (TkGunClient.hasMovementInput(id)
+						|| player.isSprinting()
+						|| GunClientState.dashing(id));
+		boolean earlyExitLanding = !keepRunningLanding
+				&& gun != null && gun.state == TkGun.State.IDLE
 				&& movingInput
 				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
 				&& gun.kineticSwordLandingIdleUntil - TkGunClient.ticks() <= 2;
@@ -67,12 +73,17 @@ public final class KineticSwordFirstPersonState {
 									? TkGun.kineticSwordSpecialAnimation(
 											gun.kineticSwordSpecial)
 									: "GS_ATK_" + step;
+		} else if (gun != null && gun.state == TkGun.State.ROLL
+				&& GunClientState.dashing(id)) {
+			name = "idle_to_run";
 		} else if (gun != null && gun.state == TkGun.State.IDLE
 				&& player.isOnGround()
 				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
 				&& !earlyExitLanding) {
-			name = gun.kineticSwordLandingFromRunJump
-					? "run_fall_back-idle" : "fall_back-idle";
+			name = keepRunningLanding
+					? "run_fall_back-run"
+					: gun.kineticSwordLandingFromRunJump
+							? "run_fall_back-idle" : "fall_back-idle";
 		} else if (!player.isOnGround()) {
 			boolean boostedAir = gun != null
 					&& (gun.kineticSwordRunJump || GunClientState.dashing(id));

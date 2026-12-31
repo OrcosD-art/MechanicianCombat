@@ -36,6 +36,18 @@ public final class KineticSwordRotateEffect {
 				|| name.matches("ATK_[1-8](-2)?"));
 	}
 
+	private static boolean isSlashClipActive(GunClientState.Entry entry,
+			String animation) {
+		if (entry == null || animation == null) {
+			return false;
+		}
+		if (entry.state == TkGun.State.MELEE && !entry.meleeReturning) {
+			return true;
+		}
+		return entry.state == TkGun.State.ROLL
+				&& "idle_to_run".equals(animation);
+	}
+
 	/**
 	 * True across the entire continuous active slash span (from first {@code ATK_*}
 	 * onset to last {@code ATK_*} end) so {@link KineticSwordEnergyEffect} stays
@@ -45,8 +57,7 @@ public final class KineticSwordRotateEffect {
 			double animationSeconds) {
 		GunClientState.Entry entry = entity == null ? null
 				: GunClientState.get(entity.getId());
-		if (entry == null || entry.state != TkGun.State.MELEE
-				|| entry.meleeReturning || animation == null) {
+		if (!isSlashClipActive(entry, animation)) {
 			return false;
 		}
 		ClipData clip = load().get(animation);
@@ -65,8 +76,7 @@ public final class KineticSwordRotateEffect {
 		}
 		GunClientState.Entry entry = entity == null ? null
 				: GunClientState.get(entity.getId());
-		if (entry == null || entry.state != TkGun.State.MELEE
-				|| entry.meleeReturning || animation == null) {
+		if (!isSlashClipActive(entry, animation)) {
 			hide(bone);
 			return;
 		}

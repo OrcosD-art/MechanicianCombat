@@ -46,12 +46,14 @@ public final class FortressBackFeatureRenderer extends FeatureRenderer<
 			// align exactly with Bedrock chest-relative coordinates.
 			matrices.translate(0.0F, 12.0F / 16.0F, 0.0F);
 			matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(180.0F));
-			// Counter-compensate 75% of torso twist/roll during running animations.
+			// Counter-compensate 75% of torso twist/roll during running animations,
+			// and pass forward torso lean (positive = leaning forward) for gravity balance.
 			double compYDeg = -0.75D * Math.toDegrees(body.yaw);
 			double compZDeg = -0.75D * Math.toDegrees(body.roll);
+			double torsoForwardPitchDeg = Math.toDegrees(body.pitch);
 			FortressBackGeoRenderer.renderAttached(
 					player, matrices, consumers, light, tickDelta,
-					compYDeg, compZDeg);
+					compYDeg, compZDeg, torsoForwardPitchDeg);
 		} finally {
 			matrices.pop();
 		}

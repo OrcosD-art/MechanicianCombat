@@ -1,6 +1,0 @@
-{
-  "parent": "minecraft:item/generated",
-  "textures": {
-    "layer0": "mechaniciancombat:item/rose_alloy_cycle_battery"
-  }
-}

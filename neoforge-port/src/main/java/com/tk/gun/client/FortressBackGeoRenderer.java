@@ -105,12 +105,25 @@ public final class FortressBackGeoRenderer
 									  float tickDelta,
 									  double chestCompYDeg,
 									  double chestCompZDeg) {
+		renderAttached(player, matrices, consumers, light, tickDelta,
+				chestCompYDeg, chestCompZDeg, 0.0D);
+	}
+
+	public static void renderAttached(PlayerEntity player,
+									  MatrixStack matrices,
+									  VertexConsumerProvider consumers,
+									  int light,
+									  float tickDelta,
+									  double chestCompYDeg,
+									  double chestCompZDeg,
+									  double torsoForwardPitchDeg) {
 		ItemStack offhand = player.getOffHandStack();
 		Identifier gunId = TkGun.definition(offhand).id();
 		FortressBackGeoRenderer renderer = forGunId(gunId);
 		FortressBackAnimatable animatable =
 				FortressBackAnimatable.forPlayer(player);
-		animatable.updateMotion(player, gunId, chestCompYDeg, chestCompZDeg);
+		animatable.updateMotion(player, gunId, chestCompYDeg, chestCompZDeg,
+				torsoForwardPitchDeg);
 		RenderLayer layer = RenderLayer.getEntityCutoutNoCull(renderer.textureId);
 		renderer.render(matrices, animatable, consumers, layer, null,
 				light, tickDelta);

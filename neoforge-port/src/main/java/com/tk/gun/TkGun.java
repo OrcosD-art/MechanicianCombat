@@ -22,7 +22,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r1710-2026-12-27";
+	public static final String BUILD = "r1733-2026-12-30";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -336,12 +336,13 @@ public final class TkGun {
 	};
 	/**
 	 * Right-click branches begun from ATK1/2/3. Each clip starts from the next
-	 * authored swing and carries through ATK5.
+	 * authored swing and carries through ATK5, floored to blade-sweep mid-frames
+	 * so final-hit damage and 3-tick heavy hitstop land on the slash rather than tail settle.
 	 */
 	public static final int[][] KINETIC_SWORD_SPECIAL_DAMAGE_TICKS = {
-			{4, 10, 14, 19},
-			{5, 9, 14},
-			{4, 10}
+			{3, 9, 13, 18},
+			{4, 8, 13},
+			{3, 8}
 	};
 	/** One extra tick keeps the authored final pose visible before recovery. */
 	public static final int[] KINETIC_SWORD_ATTACK_TICKS = {
@@ -354,6 +355,15 @@ public final class TkGun {
 	/** Shared square hitbox dimensions; only the ATK6 finisher expands. */
 	public static final double KINETIC_SWORD_ATTACK_HALF_WIDTH = 1.5D;
 	public static final double KINETIC_SWORD_ATTACK_HALF_HEIGHT = 1.0D;
+
+	/**
+	 * Resolves Kinetic Sword oriented-box attack pitch: first-person preserves
+	 * full camera pitch, while third-person clamps downward pitch to 0 deg so
+	 * the box never sinks into the ground when angling the camera down.
+	 */
+	public static float kineticSwordAttackPitch(float rawPitch, boolean firstPerson) {
+		return firstPerson ? rawPitch : Math.min(0.0F, rawPitch);
+	}
 	public static final int KINETIC_SWORD_FINISHER_RANGE = 4;
 	public static final double KINETIC_SWORD_FINISHER_HALF_WIDTH = 2.0D;
 	/** Indexed by special start step - 2: ATK2-5, ATK3-5, ATK4-5. */
@@ -370,6 +380,14 @@ public final class TkGun {
 	/** Boost-consuming sprint attack using the authored GS_run_ATK clip (0.75 s = 15 ticks). */
 	public static final int KINETIC_SWORD_RUN_ATTACK_TICKS =
 			(int) Math.ceil(0.75D * 20.0D);
+	/** Authored Kinetic Sword idle_to_run dash-slash entry (0.375 s = 8 ticks). */
+	public static final int KINETIC_SWORD_IDLE_TO_RUN_TICKS =
+			(int) Math.ceil(0.375D * 20.0D);
+	/** Swept-sphere damage window for Kinetic Sword idle_to_run (0.25 s damage timeline..0.375 s). */
+	public static final int KINETIC_SWORD_IDLE_TO_RUN_HIT_START_TICK =
+			(int) Math.ceil(0.25D * 20.0D);
+	public static final int KINETIC_SWORD_IDLE_TO_RUN_HIT_END_TICK =
+			KINETIC_SWORD_IDLE_TO_RUN_TICKS;
 	/** Authored GS_run_ATK damage commands at 0.1667 s and 0.5417 s. */
 	public static final int[] KINETIC_SWORD_RUN_ATTACK_DAMAGE_TICKS = {
 			(int) Math.ceil(0.16667D * 20.0D),
@@ -430,6 +448,9 @@ public final class TkGun {
 			2, 3, 2, 3, 3, 3
 	};
 	public static final int KINETIC_SWORD_MULTI_LIGHT_HITSTOP_TICKS = 1;
+	/** Non-final multi-hit light hitstop uses 0.35x slow-mo (1t) + 1.325x snap (2t) = 3.000t exact zero-drift lockstep. */
+	public static final double KINETIC_SWORD_MULTI_LIGHT_HITSTOP_SPEED = 0.35D;
+	public static final double KINETIC_SWORD_MULTI_LIGHT_SNAP_SPEED = 1.325D;
 	public static final int KINETIC_SWORD_SPECIAL_HITSTOP_TICKS = 3;
 	public static final int KINETIC_SWORD_EX_HITSTOP_TICKS = 4;
 	public static final int VERITAS_NORMAL_HITSTOP_TICKS =
@@ -898,15 +919,29 @@ public final class TkGun {
 	public static final int KINETIC_SWORD_JUMP_MAX_TICKS = 30;
 	/** Continuous Space hold ticks during melee SKILL_JUMP before backpack thruster ignites. */
 	public static final int MELEE_THRUSTER_HOLD_IGNITE_TICKS = 5;
-	/** Overdrive energy drain multiplier (8x) for melee vertical/boosted jump thruster climbs. */
-	public static final int MELEE_THRUSTER_ENERGY_DRAIN_MULTIPLIER = 8;
-	/** Boosted melee jump thruster: constant forward burst speed + sustained upward climb. */
+	/** Overdrive energy drain multiplier (5x) for melee vertical/boosted jump thruster climbs. */
+	public static final int MELEE_THRUSTER_ENERGY_DRAIN_MULTIPLIER = 5;
+	/** Boosted melee jump thruster: constant forward burst speed + pitch-controlled climb/dive. */
 	public static final double MELEE_THRUSTER_GLIDE_GRAVITY_REDUCTION = 0.40D;
 	public static final double MELEE_THRUSTER_GLIDE_BOOT_GRAVITY_REDUCTION = 0.60D;
 	public static final double MELEE_THRUSTER_GLIDE_BURST_SPEED = 0.92D;
 	public static final double MELEE_THRUSTER_GLIDE_BASE_SPEED = 0.44D;
 	public static final double MELEE_THRUSTER_GLIDE_DECAY_RATE = 0.18D;
 	public static final double MELEE_THRUSTER_BOOSTED_CLIMB_VY = 0.28D;
+	/** Thunder Hammer pitch-controlled boosted flight vertical speed targets (up / level / dive). */
+	public static final double THUNDER_HAMMER_FALL_PITCH_CLIMB_VY = 0.25D;
+	public static final double THUNDER_HAMMER_FALL_PITCH_LEVEL_VY = 0.04D;
+	public static final double THUNDER_HAMMER_FALL_PITCH_DIVE_VY = -0.45D;
+	/** Decaying horizontal carry preserved through lookahead pre-trigger into slam impact. */
+	public static final double THUNDER_HAMMER_FALL_SLAM_CARRY_FACTOR = 0.55D;
+	public static final double THUNDER_HAMMER_FALL_SLAM_CARRY_MAX = 0.55D;
+	/** Max velocity-vector lookahead ray length & ground wait ticks to avoid mid-air shockwaves. */
+	public static final double THUNDER_HAMMER_FALL_LOOKAHEAD_MAX_RAY = 4.5D;
+	public static final int THUNDER_HAMMER_FALL_SLAM_GROUND_WAIT_TICKS = 2;
+	/** Heavy fall-slam scale threshold for graded 2..3 tick hitstop and thunder spark burst. */
+	public static final float THUNDER_HAMMER_FALL_HEAVY_HITSTOP_SCALE = 1.25F;
+	/** Fraction of backpack jump energy spent when cancelling fall-attack mid-air via Dodge. */
+	public static final double THUNDER_HAMMER_FALL_CANCEL_ENERGY_FRACTION = 0.15D;
 	/** Normal melee jump thruster vertical ascent: constant non-decaying upward rise + walk-speed horizontal cap. */
 	public static final double MELEE_THRUSTER_VERTICAL_BURST_RISE = 0.56D;
 	public static final double MELEE_THRUSTER_VERTICAL_BASE_RISE = 0.24D;
@@ -965,6 +1000,47 @@ public final class TkGun {
 		}
 		return (float) (THUNDER_HAMMER_DAMAGE + bonus);
 	}
+	/**
+	 * Maps player camera pitch (degrees: -90 up, 0 level, +90 down) to target
+	 * vertical velocity during boosted Thunder Hammer thruster flight.
+	 */
+	public static double thunderHammerBoostedFallTargetVy(float pitchDeg) {
+		if (pitchDeg <= -30.0F) {
+			return THUNDER_HAMMER_FALL_PITCH_CLIMB_VY;
+		}
+		if (pitchDeg <= 0.0F) {
+			double t = (pitchDeg + 30.0D) / 30.0D;
+			return THUNDER_HAMMER_FALL_PITCH_CLIMB_VY
+					+ (THUNDER_HAMMER_FALL_PITCH_LEVEL_VY - THUNDER_HAMMER_FALL_PITCH_CLIMB_VY) * t;
+		}
+		if (pitchDeg < 45.0F) {
+			double t = pitchDeg / 45.0D;
+			return THUNDER_HAMMER_FALL_PITCH_LEVEL_VY
+					+ (THUNDER_HAMMER_FALL_PITCH_DIVE_VY - THUNDER_HAMMER_FALL_PITCH_LEVEL_VY) * t;
+		}
+		return THUNDER_HAMMER_FALL_PITCH_DIVE_VY;
+	}
+
+	/**
+	 * Hybrid fall-attack damage combining vertical drop height with both straight
+	 * horizontal displacement and accumulated flight path length (so banking or
+	 * looping back to dive onto a target still rewards thruster travel).
+	 */
+	public static float thunderHammerCombinedFallDamage(boolean runJump,
+			double fallHeight, double straightHorizontal, double pathDistance) {
+		double effectiveHorizontal = Math.max(
+				Math.max(0.0D, straightHorizontal),
+				Math.max(0.0D, pathDistance) * 0.85D);
+		float verticalDamage = thunderHammerVerticalFallDamage(fallHeight);
+		float horizontalDamage = thunderHammerHorizontalFallDamage(effectiveHorizontal);
+		float primary = Math.max(verticalDamage, horizontalDamage);
+		float secondaryBonus = runJump
+				? 0.35F * Math.max(0.0F,
+						Math.min(verticalDamage, horizontalDamage) - THUNDER_HAMMER_DAMAGE)
+				: 0.0F;
+		return primary + secondaryBonus;
+	}
+
 	/** Jump thruster extends the gun slide to 10 blocks and doubles its duration. */
 	public static final double SLIDE_THRUSTER_DISTANCE = 10.0D;
 	public static final double SLIDE_THRUSTER_DISTANCE_MULTIPLIER =
@@ -1200,6 +1276,14 @@ public final class TkGun {
 	 * 那段 `change3` 从 x=-6/scale(0,1,1) 滑到 x=-1/scale(1,1,1) 正好是"插弹夹"）。
 	 */
 	public static final int RELOAD_TICKS = 34;
+	/** Authored Veritas et Justitia close-combat reload clip length (1.5 s = 30 ticks). */
+	public static final int VERITAS_RELOAD_TICKS = (int) Math.ceil(1.5D * 20.0D);
+
+	public static int reloadTicks(PlayerEntity player) {
+		return player != null && holdingGun(player)
+				&& definition(player).id().equals(id("veritas_et_justitia"))
+				? VERITAS_RELOAD_TICKS : RELOAD_TICKS;
+	}
 	public static final int SLIDE_TICKS = 16;         // 滑铲时长（越短越"唰"）
 	/**
 	 * 滑铲滑多远（格）+ 滑多久。用户 2026-10-12 二次要求："不够快也不够远"。
@@ -1686,6 +1770,8 @@ public final class TkGun {
 			Map.entry("3.mp3",
 					new KeyframeSound(SND_HUNTER_MECH3, 1.0F, 1.0F)),
 			Map.entry(".mp3",
+					new KeyframeSound(SND_VERITAS_FOCUS_EMPTY, 1.0F, 1.0F)),
+			Map.entry("veritas_focus_empty",
 					new KeyframeSound(SND_VERITAS_FOCUS_EMPTY, 1.0F, 1.0F)),
 			Map.entry("anchor_slam01",
 					new KeyframeSound(SND_ANCHOR_SLAM1, 1.0F, 1.0F)),

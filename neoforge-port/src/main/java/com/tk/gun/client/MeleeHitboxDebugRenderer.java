@@ -76,9 +76,16 @@ public final class MeleeHitboxDebugRenderer {
 				&& entry.elapsed <= TkGun.VERITAS_ROLL_HIT_END_TICK
 				&& TkGun.definition(client.player).id()
 						.equals(TkGun.id("veritas_et_justitia"));
+		boolean kineticSwordRunEntry = entry != null
+				&& entry.state == TkGun.State.ROLL
+				&& GunClientState.dashing(client.player.getId())
+				&& entry.elapsed >= TkGun.KINETIC_SWORD_IDLE_TO_RUN_HIT_START_TICK
+				&& entry.elapsed <= TkGun.KINETIC_SWORD_IDLE_TO_RUN_HIT_END_TICK
+				&& TkGun.isKineticSword(client.player);
 		if (entry == null
-				|| (!veritasRoll && (entry.state != TkGun.State.MELEE
-						|| entry.meleeReturning))) {
+				|| (!veritasRoll && !kineticSwordRunEntry
+						&& (entry.state != TkGun.State.MELEE
+								|| entry.meleeReturning))) {
 			DASH_SAMPLES.remove(client.player.getId());
 			return;
 		}
@@ -144,6 +151,17 @@ public final class MeleeHitboxDebugRenderer {
 		Vec3d feet = player.getLerpedPos(tickDelta);
 
 		if (TkGun.isKineticSword(player)) {
+			if (entry.state == TkGun.State.ROLL
+					&& GunClientState.dashing(player.getId())) {
+				double range = TkGun.MELEE_RANGE;
+				Vec3d origin = feet.add(0.0D, 0.9D, 0.0D);
+				return new HitVolume(Shape.SPHERE, origin,
+						new Vec3d(1.0D, 0.0D, 0.0D),
+						new Vec3d(0.0D, 1.0D, 0.0D),
+						new Vec3d(0.0D, 0.0D, 1.0D),
+						range, range, range,
+						"Kinetic Sword idle_to_run swept sphere R=" + range);
+			}
 			if (entry.kineticSwordSpecial == TkGun.KINETIC_SWORD_SPECIAL_EX2) {
 				return null;
 			}
@@ -186,11 +204,18 @@ public final class MeleeHitboxDebugRenderer {
 			double attackRange = finisher
 					? TkGun.KINETIC_SWORD_FINISHER_RANGE
 					: TkGun.kineticSwordAttackRange(step);
+			MinecraftClient mc = MinecraftClient.getInstance();
+			boolean firstPerson = mc.options != null
+					&& mc.options.getPerspective().isFirstPerson();
+			float swordPitch = TkGun.kineticSwordAttackPitch(pitch, firstPerson);
+			Vec3d swordForward = Vec3d.fromPolar(swordPitch, yawDegrees).normalize();
+			Vec3d swordUp = Vec3d.fromPolar(swordPitch + 90.0F, yawDegrees).normalize();
+			Vec3d swordRight = swordForward.crossProduct(swordUp).normalize();
 			Vec3d origin = feet.add(0.0D, 1.0D, 0.0D);
 			Vec3d center = origin.add(
-					forward.multiply(attackRange * 0.5D));
-			return new HitVolume(Shape.ORIENTED_BOX, center, right, up,
-					forward,
+					swordForward.multiply(attackRange * 0.5D));
+			return new HitVolume(Shape.ORIENTED_BOX, center, swordRight, swordUp,
+					swordForward,
 					finisher ? TkGun.KINETIC_SWORD_FINISHER_HALF_WIDTH
 							: TkGun.KINETIC_SWORD_ATTACK_HALF_WIDTH,
 					TkGun.KINETIC_SWORD_ATTACK_HALF_HEIGHT,

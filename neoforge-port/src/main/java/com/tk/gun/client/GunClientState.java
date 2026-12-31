@@ -66,6 +66,8 @@ public final class GunClientState {
 		public int kineticSwordLandingIdleUntil;
 		/** True when landing from a boosted sprint jump (selects run_fall_back-idle). */
 		public boolean kineticSwordLandingFromRunJump;
+		/** Hysteresis latch: once airborne descent starts, stay in fall until ground or strong upward boost. */
+		public boolean jumpEnteredFall;
 		public boolean dashMeleeActive;
 		public boolean meleeReturning;
 		public boolean dashMeleeReturn;
@@ -807,18 +809,50 @@ public final class GunClientState {
 						== com.tk.gun.net.CombatBackpackStatusPayload.PHASE_FLYING;
 	}
 
+	/**
+	 * Hysteresis-stabilized airborne descent detector for melee jumps:
+	 * enters descent only once {@code vy < -0.06} and stays in descent until
+	 * grounded or given a strong upward impulse ({@code vy > 0.18}), avoiding
+	 * jump/fall flicker on stair edges and low ceilings.
+	 */
+	public static boolean meleeAirborneDescent(int entityId, double vy,
+			boolean onGround) {
+		Entry entry = ENTRIES.get(entityId);
+		if (onGround) {
+			if (entry != null) {
+				entry.jumpEnteredFall = false;
+			}
+			return false;
+		}
+		if (entry == null) {
+			return vy <= -0.06D;
+		}
+		if (!entry.jumpEnteredFall) {
+			if (vy <= -0.06D) {
+				entry.jumpEnteredFall = true;
+			}
+		} else if (vy >= 0.18D) {
+			entry.jumpEnteredFall = false;
+		}
+		return entry.jumpEnteredFall;
+	}
+
 	/** The authored jump clip covers ascent; fall covers the descent. */
 	public static String skillJumpAnimation(int entityId) {
 		Entry entry = ENTRIES.get(entityId);
 		if (isMeleeJumpThrusterActive(entityId)) {
 			// Original Space-only jump thruster mode: boosted glide shows fall pose,
 			// vertical ascent stays in jump pose.
+			if (entry != null) {
+				entry.jumpEnteredFall = entry.kineticSwordRunJump;
+			}
 			return entry.kineticSwordRunJump ? "fall" : "jump";
 		}
 		// During the first 2 ticks after SKILL_JUMP starts, the upward velocity
 		// packet may still be in flight; never flash a falling pose on launch.
 		if (entry != null && entry.state == TkGun.State.SKILL_JUMP
 				&& entry.elapsed <= 2) {
+			entry.jumpEnteredFall = false;
 			return "jump";
 		}
 		net.minecraft.client.MinecraftClient client =
@@ -827,14 +861,32 @@ public final class GunClientState {
 			return "jump";
 		}
 		net.minecraft.entity.Entity entity = client.world.getEntityById(entityId);
+		if (entity == null) {
+			return "jump";
+		}
+		if (entity.isOnGround()) {
+			if (entry != null) {
+				entry.jumpEnteredFall = false;
+			}
+			return "jump";
+		}
+		double vy = entity.getVelocity().y;
 		if (entity instanceof net.minecraft.entity.player.PlayerEntity player
 				&& TkGun.holdingGun(player)
 				&& TkGun.definition(player).id().equals(TkGun.id("abyssal_ancient_cannon"))) {
 			// Silent Storm auto-chains into FALL_ATTACK at apex; avoid flashing a
 			// 1-2 tick "fall" frame around vy==0 before the server packet arrives.
-			return entity.getVelocity().y > -0.18D ? "jump" : "fall";
+			if (entry != null) {
+				if (!entry.jumpEnteredFall && vy <= -0.18D) {
+					entry.jumpEnteredFall = true;
+				} else if (entry.jumpEnteredFall && vy >= 0.18D) {
+					entry.jumpEnteredFall = false;
+				}
+				return entry.jumpEnteredFall ? "fall" : "jump";
+			}
+			return vy > -0.18D ? "jump" : "fall";
 		}
-		return entity != null && entity.getVelocity().y > 0.01D ? "jump" : "fall";
+		return meleeAirborneDescent(entityId, vy, false) ? "fall" : "jump";
 	}
 
 	/**

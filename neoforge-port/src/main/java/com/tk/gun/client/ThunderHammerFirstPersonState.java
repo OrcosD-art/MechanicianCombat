@@ -93,15 +93,27 @@ public final class ThunderHammerFirstPersonState {
 		} else if (gun != null && gun.state == TkGun.State.IDLE
 				&& player.isOnGround()
 				&& TkGunClient.ticks() < gun.kineticSwordLandingIdleUntil
-				&& !earlyExitLanding) {
+				&& !(earlyExitLanding && !(gun.kineticSwordLandingFromRunJump
+						&& (TkGunClient.hasMovementInput(id)
+								|| player.isSprinting()
+								|| GunClientState.dashing(id))))) {
 			resetRunBridges(gun.kineticSwordLandingFromRunJump);
-			name = "fall_back-idle";
+			boolean keepRunning = gun.kineticSwordLandingFromRunJump
+					&& (TkGunClient.hasMovementInput(id)
+							|| player.isSprinting()
+							|| GunClientState.dashing(id));
+			name = keepRunning
+					? "run_fall_back-run"
+					: gun.kineticSwordLandingFromRunJump
+							? "run_fall_back-idle" : "fall_back-idle";
 		} else if (!player.isOnGround()) {
 			boolean running = player.isSprinting()
 					|| GunClientState.dashing(id)
 					|| TkGunClient.hasMovementInput(id);
 			resetRunBridges(running);
-			name = player.getVelocity().y > 0.01D
+			boolean descending = GunClientState.meleeAirborneDescent(
+					id, player.getVelocity().y, false);
+			name = !descending
 					? running ? "GS_run_jump" : "jump"
 					: running ? "GS_run_fall" : "fall";
 		} else {

@@ -89,7 +89,7 @@ public final class CombatBackpackItem extends AccessoryItem implements GeoItem {
 				capability.getContainers().values()) {
 			var inventory = container.getAccessories();
 			for (int slot = 0; slot < container.getSize(); slot++) {
-				ItemStack stack = inventory.getItem(slot);
+				ItemStack stack = com.tk.gun.neoforge.PlatformCompat.getAccessoryStack(inventory, slot);
 				if (!stack.isEmpty()
 						&& stack.getItem() instanceof CombatBackpackItem) {
 					mutation.accept(stack);
@@ -122,10 +122,10 @@ public final class CombatBackpackItem extends AccessoryItem implements GeoItem {
 				capability.getContainers().values()) {
 			var inventory = container.getAccessories();
 			for (int slot = 0; slot < container.getSize(); slot++) {
-				ItemStack stack = inventory.getItem(slot);
+				ItemStack stack = com.tk.gun.neoforge.PlatformCompat.getAccessoryStack(inventory, slot);
 				if (isVirtualWardenStack(stack)) {
 					ItemStack removed = stack.copy();
-					inventory.setItem(slot, ItemStack.EMPTY);
+					com.tk.gun.neoforge.PlatformCompat.setAccessoryStack(inventory, slot, ItemStack.EMPTY);
 					container.markChanged();
 					return removed;
 				}
@@ -145,7 +145,7 @@ public final class CombatBackpackItem extends AccessoryItem implements GeoItem {
 				capability.getContainers().values()) {
 			var inventory = container.getAccessories();
 			for (int slot = 0; slot < container.getSize(); slot++) {
-				ItemStack stack = inventory.getItem(slot);
+				ItemStack stack = com.tk.gun.neoforge.PlatformCompat.getAccessoryStack(inventory, slot);
 				if (!stack.isEmpty()
 						&& stack.getItem() instanceof CombatBackpackItem) {
 					// Callers also persist component changes (stored ammunition,

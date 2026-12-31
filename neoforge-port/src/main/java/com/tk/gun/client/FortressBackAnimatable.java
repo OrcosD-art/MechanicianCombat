@@ -27,8 +27,9 @@ import java.util.UUID;
  *   <li>{@code back} (shoulder mounting brackets) stays bolted to the player's
  *       back without clipping or lifting.</li>
  *   <li>{@code sling_gun} drives the primary suspended pendulum around the
- *       shoulder anchor bar (up to 22.5 deg on ground, 135 deg in free-fall,
- *       with smooth landing ceiling and torso twist counter-compensation).</li>
+ *       shoulder anchor bar (up to 46 deg on ground to clear enlarged walking
+ *       strides, 135 deg in free-fall, with smooth landing ceiling and torso
+ *       twist counter-compensation).</li>
  *   <li>{@code gun} adds delayed heavy-cannon inertia rocking around its hook
  *       axis and subtle barrel seesaw lag.</li>
  *   <li>{@code left_chain_1..4} and {@code right_chain_1..6} solve exact 3D
@@ -50,7 +51,12 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 			TkGun.id("veritas_et_justitia");
 
 	private static final double LOD_MAX_DIST_SQ = 48.0D * 48.0D;
-	private static final double MAX_GROUND_PITCH_DEG = 22.5D;
+	private static final double MAX_GROUND_PITCH_DEG = 44.0D;
+	private static final double MAX_ROLL_SLIDE_PITCH_DEG = 16.0D;
+	private static final double MAX_ELYTRA_PITCH_DEG = 22.0D;
+	private static final double MAX_WATER_PITCH_DEG = 28.0D;
+	private static final double MAX_FLIGHT_PITCH_DEG = 36.0D;
+	private static final double MAX_CONTROLLED_FALL_PITCH_DEG = 62.0D;
 	private static final double MAX_FALL_PITCH_DEG = 135.0D;
 	private static final double MAX_ROLL_DEG = 12.0D;
 
@@ -147,12 +153,21 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 
 	// Motion tracking (primitives only: zero per-frame allocation)
 	private long lastSampleNanos;
+	private int lastPlayerAge = Integer.MIN_VALUE;
 	private double smoothedGroundSpeed;
-	private double prevSmoothedSpeed;
+	private double smoothedFwdSpeed;
+	private double smoothedRightSpeed;
+	private double prevTickFwdSpeed;
+	private double smoothedFwdAccel;
+	private double smoothedRightAccel;
+	private double prevTickRightSpeed;
 	private double stridePhase;
 	private float prevBodyYaw;
 	private double smoothedYawRate;
+	private double prevChestCompYDeg;
+	private double smoothedChestYawRate;
 	private boolean wasOnGround = true;
+	private boolean wasRollOrSlide;
 	private double peakAirFallSpeed;
 
 	// Primary pendulum spring states (sling_gun)
@@ -201,11 +216,20 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 							 Identifier gunId,
 							 double chestCompYDeg,
 							 double chestCompZDeg) {
+		updateMotion(player, gunId, chestCompYDeg, chestCompZDeg, 0.0D);
+	}
+
+	public void updateMotion(PlayerEntity player,
+							 Identifier gunId,
+							 double chestCompYDeg,
+							 double chestCompZDeg,
+							 double torsoForwardPitchDeg) {
 		GunProfile profile = GunProfile.forGunId(gunId);
 		long now = System.nanoTime();
 		if (isBeyondLod(player)) {
 			resetSprings();
 			lastSampleNanos = now;
+			lastPlayerAge = player.age;
 			prevBodyYaw = player.bodyYaw;
 			wasOnGround = player.isOnGround();
 			return;
@@ -216,16 +240,37 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 		double rawSpeed = Math.hypot(dx, dz) * 20.0D;
 		if (rawSpeed < 0.08D) {
 			rawSpeed = 0.0D;
+			dx = 0.0D;
+			dz = 0.0D;
 		}
 		double rawVy = dy * 20.0D;
+
+		// Project world displacement onto player bodyYaw forward & right axes
+		double bodyYawRad = Math.toRadians(player.bodyYaw);
+		double fx = -Math.sin(bodyYawRad);
+		double fz = Math.cos(bodyYawRad);
+		double rx = -Math.cos(bodyYawRad);
+		double rz = -Math.sin(bodyYawRad);
+		double rawFwdSpeed = (dx * fx + dz * fz) * 20.0D;
+		double rawRightSpeed = (dx * rx + dz * rz) * 20.0D;
+
 		if (lastSampleNanos == 0L || now - lastSampleNanos > 250_000_000L) {
 			smoothedGroundSpeed = rawSpeed;
-			prevSmoothedSpeed = rawSpeed;
+			smoothedFwdSpeed = rawFwdSpeed;
+			smoothedRightSpeed = rawRightSpeed;
+			prevTickFwdSpeed = rawFwdSpeed;
+			prevTickRightSpeed = rawRightSpeed;
+			smoothedFwdAccel = 0.0D;
+			smoothedRightAccel = 0.0D;
 			prevBodyYaw = player.bodyYaw;
 			smoothedYawRate = 0.0D;
+			prevChestCompYDeg = chestCompYDeg;
+			smoothedChestYawRate = 0.0D;
 			wasOnGround = player.isOnGround();
+			wasRollOrSlide = false;
 			peakAirFallSpeed = 0.0D;
 			lastSampleNanos = now;
+			lastPlayerAge = player.age;
 			double initCompWeight = MathHelper.clamp(
 					(smoothedGroundSpeed - 0.35D) / 3.8D, 0.0D, 1.0D);
 			outCompYDeg = MathHelper.clamp(
@@ -235,24 +280,106 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 			solveChains(profile);
 			return;
 		}
-		double dt = Math.max(1.0E-4D,
+		double rawDt = Math.max(1.0E-4D,
 				Math.min(0.05D, (now - lastSampleNanos) * 1.0E-9D));
 		lastSampleNanos = now;
 
-		// Smooth horizontal speed and acceleration
-		double speedAlpha = 1.0D - Math.exp(-dt * 14.0D);
-		prevSmoothedSpeed = smoothedGroundSpeed;
+		// 0. Sync melee hitstop freeze/slow-mo/snap so the heavy cannon freezes in
+		//    lockstep with the player & weapon on impact instead of drifting live.
+		double hitstopMult = MeleeImpactClientState.hitstopSpeedMultiplier(player);
+		if (hitstopMult <= 1.0E-4D) {
+			return;
+		}
+		double dt = Math.min(0.06D, rawDt * hitstopMult);
+
+		// Query active combat / flight / movement states
+		int entityId = player.getId();
+		GunClientState.Entry gunEntry = GunClientState.get(entityId);
+		TkGun.State gunState = gunEntry != null ? gunEntry.state : TkGun.State.IDLE;
+		boolean inMeleeSwing = gunEntry != null
+				&& gunState == TkGun.State.MELEE && !gunEntry.meleeReturning;
+		boolean inRoll = gunState == TkGun.State.ROLL
+				|| gunState == TkGun.State.ROLL_TO_IDLE
+				|| gunState == TkGun.State.ROLL_TO_RUN;
+		boolean inSlide = gunState == TkGun.State.SLIDE
+				|| gunState == TkGun.State.SLIDE_READY
+				|| gunState == TkGun.State.SLIDE_TO_IDLE
+				|| gunState == TkGun.State.SLIDE_TO_RUN
+				|| gunState == TkGun.State.AIM_SLIDE;
+		boolean inRollOrSlide = inRoll || inSlide;
+		JumpBackpackClientState.Phase jbPhase =
+				JumpBackpackClientState.phase(entityId);
+		boolean jbFlying = jbPhase == JumpBackpackClientState.Phase.READY_TO_FLY
+				|| jbPhase == JumpBackpackClientState.Phase.FLYING
+				|| jbPhase == JumpBackpackClientState.Phase.HOVERING;
+		boolean jbFalling = jbPhase == JumpBackpackClientState.Phase.FALLING;
+		boolean jbThruster = JumpBackpackClientState.isThrusterFiring(entityId);
+		boolean jbBackward = JumpBackpackClientState.isFlyingBackward(entityId);
+		boolean anchorDrag = SoulAnchorSkillClientState.playerDragging(entityId);
+		boolean elytraFlying = player.isFallFlying();
+		boolean inWater = player.isTouchingWater() || player.isSwimming();
+		boolean suppressGaitWaves = inMeleeSwing || inRollOrSlide || jbFlying
+				|| jbFalling || anchorDrag || elytraFlying || inWater;
+
+		// Tick-aligned acceleration sampling (avoids 20Hz stair-step spikes at high FPS)
+		if (player.age != lastPlayerAge) {
+			int tickSpan = Math.max(1, Math.min(4, player.age - lastPlayerAge));
+			double tickDt = tickSpan * 0.05D;
+			lastPlayerAge = player.age;
+			double rawFwdAccel = (rawFwdSpeed - prevTickFwdSpeed) / tickDt;
+			double rawRightAccel = (rawRightSpeed - prevTickRightSpeed) / tickDt;
+			prevTickFwdSpeed = rawFwdSpeed;
+			prevTickRightSpeed = rawRightSpeed;
+			smoothedFwdAccel += (rawFwdAccel - smoothedFwdAccel) * 0.65D;
+			smoothedRightAccel += (rawRightAccel - smoothedRightAccel) * 0.65D;
+			// Crisp heavy-steel braking impulse when coming to a sudden stop
+			if (!inRollOrSlide && !jbFlying && !elytraFlying && !inWater
+					&& rawFwdAccel < -10.0D && player.isOnGround() && pitchDeg > 4.0D) {
+				double brakeMag = MathHelper.clamp((-rawFwdAccel - 10.0D) / 32.0D,
+						0.0D, 1.2D);
+				pitchVel -= 29.0D * brakeMag;
+				gunRockVel -= 26.0D * brakeMag;
+				chainWhipVel += 38.0D * brakeMag;
+			}
+		} else {
+			double accelDecay = Math.exp(-dt * 7.0D);
+			smoothedFwdAccel *= accelDecay;
+			smoothedRightAccel *= accelDecay;
+		}
+
+		// Smooth directional horizontal speeds
+		double speedAlpha = 1.0D - Math.exp(-dt * 12.0D);
 		smoothedGroundSpeed += (rawSpeed - smoothedGroundSpeed) * speedAlpha;
+		smoothedFwdSpeed += (rawFwdSpeed - smoothedFwdSpeed) * speedAlpha;
+		smoothedRightSpeed += (rawRightSpeed - smoothedRightSpeed) * speedAlpha;
 		if (smoothedGroundSpeed < 0.02D) {
 			smoothedGroundSpeed = 0.0D;
+			smoothedFwdSpeed = 0.0D;
+			smoothedRightSpeed = 0.0D;
 		}
-		double accel = (smoothedGroundSpeed - prevSmoothedSpeed) / dt;
+
 		double speedNorm = MathHelper.clamp(smoothedGroundSpeed / 5.6D, 0.0D, 1.0D);
+		double fwdNorm = MathHelper.clamp(smoothedFwdSpeed / 4.32D, 0.0D, 1.0D);
+		double backNorm = MathHelper.clamp(-smoothedFwdSpeed / 4.32D, 0.0D, 1.0D);
+		double strafeNorm = MathHelper.clamp(smoothedRightSpeed / 4.32D, -1.0D, 1.0D);
+		double strafeOnly = Math.abs(strafeNorm) * (1.0D - Math.max(fwdNorm, backNorm));
+		double moveOn = MathHelper.clamp((smoothedGroundSpeed - 0.25D) / 1.8D,
+				0.0D, 1.0D);
+
+		// Track torso-twist angular velocity (captures rapid chest.rotY melee swings
+		// where player.bodyYaw barely changes).
+		double chestYawDelta = MathHelper.wrapDegrees(
+				(float) (chestCompYDeg - prevChestCompYDeg));
+		prevChestCompYDeg = chestCompYDeg;
+		double rawChestYawRate = chestYawDelta / dt;
+		double chestYawAlpha = 1.0D - Math.exp(-dt * 14.0D);
+		smoothedChestYawRate += (rawChestYawRate - smoothedChestYawRate) * chestYawAlpha;
 
 		// Only engage chest twist counter-compensation while moving/running;
-		// standing idle (especially sword/hammer battle stance) gets 0 compensation.
-		double moveCompWeight = MathHelper.clamp(
-				(smoothedGroundSpeed - 0.35D) / 3.8D, 0.0D, 1.0D);
+		// during active melee swings keep light 25% lag so the cannon swings with the slash.
+		double moveCompWeight = inMeleeSwing
+				? 0.25D
+				: MathHelper.clamp((smoothedGroundSpeed - 0.35D) / 3.8D, 0.0D, 1.0D);
 		outCompYDeg = MathHelper.clamp(
 				chestCompYDeg * moveCompWeight, -55.0D, 55.0D);
 		double clampedCompZ = MathHelper.clamp(
@@ -265,119 +392,257 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 		double yawAlpha = 1.0D - Math.exp(-dt * 12.0D);
 		smoothedYawRate += (rawYawRate - smoothedYawRate) * yawAlpha;
 
-		// Stride cadence scaled to speed (heavy cannon lower natural frequency)
-		if (smoothedGroundSpeed > 0.2D && player.isOnGround()) {
-			double hz = 1.35D + 0.18D * smoothedGroundSpeed;
-			stridePhase += dt * hz * Math.PI * 2.0D;
+		// Step-cadence phase locked directly to the active gait cycle & playback speed
+		boolean onGround = player.isOnGround();
+		String walkClip = TkGunClient.walkAnimation(entityId);
+		if (!suppressGaitWaves && smoothedGroundSpeed > 0.2D && onGround) {
+			float animSpeed = TkGunClient.walkAnimationSpeed(entityId);
+			double cycleSec = "run".equals(walkClip) ? 0.50D : 0.75D;
+			double stepHz = (2.0D / cycleSec) * MathHelper.clamp(animSpeed, 0.55F, 1.50F);
+			stridePhase += dt * stepHz * Math.PI * 2.0D;
 			if (stridePhase > Math.PI * 4.0D) {
 				stridePhase -= Math.PI * 4.0D;
 			}
 		}
 
-		// Jump takeoff & landing heavy shock impulses
-		boolean onGround = player.isOnGround();
+		// Subtle inertial release pulse when exiting roll/slide dodge
+		if (wasRollOrSlide && !inRollOrSlide && !inWater) {
+			pitchVel += 18.0D;
+			gunRockVel += 14.0D;
+			chainWhipVel += 22.0D;
+		}
+		wasRollOrSlide = inRollOrSlide;
+
+		// Jump takeoff & landing heavy shock impulses (damped in water/elytra/flight)
 		if (!onGround) {
-			if (rawVy < 0.0D) {
+			if (rawVy < 0.0D && !jbFlying && !elytraFlying && !inWater) {
 				peakAirFallSpeed = Math.max(peakAirFallSpeed, -rawVy);
 			}
-			if (wasOnGround && rawVy > 0.15D) {
-				pitchVel += 45.0D;
-				sagVel -= 3.5D;
-				gunRockVel += 42.0D;
-				chainWhipVel += 65.0D;
+			if (wasOnGround && rawVy > 0.15D && !inWater && !elytraFlying) {
+				pitchVel += jbThruster ? 24.0D : 48.0D;
+				sagVel -= jbThruster ? 8.5D : 5.0D;
+				gunRockVel += 40.0D;
+				chainWhipVel += 55.0D;
 			}
 		} else if (!wasOnGround) {
-			double impact = MathHelper.clamp(peakAirFallSpeed / 12.0D, 0.25D, 1.45D);
-			sagVel -= 15.0D * impact;
-			pitchVel -= 24.0D * impact;
-			gunRockVel -= 55.0D * impact;
-			chainWhipVel += 95.0D * impact;
+			if (!inWater) {
+				double impact = MathHelper.clamp(peakAirFallSpeed / 12.0D, 0.25D, 1.55D);
+				sagVel -= 16.0D * impact;
+				pitchVel -= 26.0D * impact;
+				gunRockVel -= 50.0D * impact;
+				chainWhipVel += 85.0D * impact;
+			}
 			peakAirFallSpeed = 0.0D;
 		}
 		wasOnGround = onGround;
 
-		// Dynamic pitch ceiling: 22.5 deg on ground -> up to 135 deg falling.
-		double fallFactor = !onGround && rawVy < -0.6D
+		// Dynamic pitch ceiling adapted to state (ground / roll-slide / flight / elytra / water / free-fall)
+		boolean allowFreeFallFlip = !onGround && !jbFlying && !jbFalling
+				&& !elytraFlying && !anchorDrag && !inWater && !inRollOrSlide;
+		double fallFactor = allowFreeFallFlip && rawVy < -0.6D
 				? MathHelper.clamp((-rawVy - 0.6D) / 14.0D, 0.0D, 1.0D)
 				: 0.0D;
-		double targetCeiling = MathHelper.lerp(fallFactor,
-				MAX_GROUND_PITCH_DEG, MAX_FALL_PITCH_DEG);
+		double targetCeiling;
+		if (inRoll) {
+			targetCeiling = 14.0D;
+		} else if (inSlide) {
+			targetCeiling = 18.0D;
+		} else if (elytraFlying) {
+			targetCeiling = MAX_ELYTRA_PITCH_DEG;
+		} else if (inWater) {
+			targetCeiling = MAX_WATER_PITCH_DEG;
+		} else if (jbFlying || anchorDrag) {
+			targetCeiling = MAX_FLIGHT_PITCH_DEG;
+		} else if (jbFalling) {
+			double descent = MathHelper.clamp((-rawVy - 0.6D) / 14.0D, 0.0D, 1.0D);
+			targetCeiling = MathHelper.lerp(descent,
+					MAX_FLIGHT_PITCH_DEG, MAX_CONTROLLED_FALL_PITCH_DEG);
+		} else {
+			targetCeiling = MathHelper.lerp(fallFactor,
+					MAX_GROUND_PITCH_DEG, MAX_FALL_PITCH_DEG);
+		}
 		if (targetCeiling >= smoothedPitchCeiling) {
 			double upAlpha = 1.0D - Math.exp(-dt * 14.0D);
 			smoothedPitchCeiling += (targetCeiling - smoothedPitchCeiling) * upAlpha;
 		} else {
 			double floorCap = Math.max(targetCeiling, pitchDeg * 1.05D);
-			double downAlpha = 1.0D - Math.exp(-dt * 8.0D);
+			double downAlpha = 1.0D - Math.exp(-dt * 10.0D);
 			smoothedPitchCeiling += (floorCap - smoothedPitchCeiling) * downAlpha;
 			if (smoothedPitchCeiling < targetCeiling) {
 				smoothedPitchCeiling = targetCeiling;
 			}
 		}
 
-		// 1. Primary pitch spring (outward swing from back)
-		double stridePulse = 0.5D + 0.5D * Math.sin(stridePhase);
-		double accelKick = MathHelper.clamp(accel * 0.55D, -4.5D, 7.0D);
-		double groundTarget = (12.0D * speedNorm)
-				+ (9.5D * speedNorm * stridePulse)
-				+ accelKick;
-		double fallTarget = fallFactor * 155.0D;
-		double pitchTarget = Math.max(groundTarget, fallTarget);
-		double pitchForce = (pitchTarget - pitchDeg) * 32.0D - pitchVel * 7.4D;
+		// Hydrodynamic & dodge spring modifiers
+		double springStiffScale = inWater ? 0.45D : (inRollOrSlide ? 1.35D : 1.0D);
+		double springDampScale = inWater ? 1.85D : (inRollOrSlide ? 1.65D : 1.0D);
+
+		// 1. Layer-1 Slow Heavy Inertial Pendulum (mode-aware target)
+		double torsoGravPull = Math.max(0.0D, torsoForwardPitchDeg) * 0.42D;
+		double accelKick = MathHelper.clamp(smoothedFwdAccel * 0.95D, -22.0D, 13.0D);
+		double pitchTarget;
+		if (inRollOrSlide) {
+			// Hug armor tightly during rolls/slides so the heavy cannon never clips ground
+			pitchTarget = MathHelper.clamp(
+					(inRoll ? 6.0D : 10.0D) + speedNorm * 4.0D - torsoGravPull * 0.3D,
+					0.0D, targetCeiling);
+		} else if (elytraFlying) {
+			// Streamlined aerodynamic trail along the gliding back (never flips vertical!)
+			pitchTarget = MathHelper.clamp(6.0D + smoothedGroundSpeed * 0.65D,
+					4.0D, 18.0D);
+		} else if (jbFlying) {
+			// Jetpack flight: backward flight presses cannon into back plate;
+			// forward flight trails sleekly behind without flipping overhead
+			if (jbBackward) {
+				pitchTarget = MathHelper.clamp(4.0D - Math.abs(smoothedFwdSpeed) * 0.4D,
+						0.0D, 5.0D);
+			} else {
+				pitchTarget = MathHelper.clamp(
+						10.0D + Math.max(0.0D, smoothedFwdSpeed) * 2.2D - torsoGravPull * 0.5D,
+						6.0D, 32.0D);
+			}
+		} else if (jbFalling) {
+			double descent = MathHelper.clamp((-rawVy - 0.6D) / 14.0D, 0.0D, 1.0D);
+			pitchTarget = Math.max(10.0D + Math.max(0.0D, smoothedFwdSpeed) * 1.5D,
+					descent * 68.0D);
+		} else if (anchorDrag) {
+			pitchTarget = MathHelper.clamp(12.0D + smoothedGroundSpeed * 1.4D,
+					12.0D, 32.0D);
+		} else if (inWater) {
+			pitchTarget = MathHelper.clamp(8.0D + smoothedGroundSpeed * 2.6D,
+					4.0D, 24.0D);
+		} else if (inMeleeSwing) {
+			// Melee swing: centrifugal outward swing driven by torso whip + lunge speed
+			double meleeCentrifugal = Math.min(18.0D,
+					Math.abs(smoothedChestYawRate) * 0.032D);
+			pitchTarget = Math.max(0.0D,
+					10.0D * fwdNorm + meleeCentrifugal - torsoGravPull + accelKick * 0.6D);
+		} else {
+			double basePitch = (24.5D * fwdNorm)
+					+ (14.0D * backNorm)
+					+ (10.5D * strafeOnly);
+			double groundBaseTarget = Math.max(0.0D, basePitch - torsoGravPull + accelKick);
+			double fallTarget = fallFactor * 155.0D;
+			pitchTarget = Math.max(groundBaseTarget, fallTarget);
+		}
+
+		double pitchForce = (pitchTarget - pitchDeg) * (22.0D * springStiffScale)
+				- pitchVel * (4.8D * springDampScale);
 		pitchVel += pitchForce * dt;
 		pitchDeg += pitchVel * dt;
 		if (pitchDeg < 0.0D) {
-			// Hard back-plate stop with muted steel rebound
+			// Hard armor back-plate stop with damped heavy-steel rebound
 			pitchDeg = 0.0D;
-			if (pitchVel < -6.0D) {
-				chainWhipVel += Math.min(80.0D, -pitchVel * 0.6D);
-				pitchVel = -pitchVel * 0.26D;
+			if (pitchVel < -4.0D && !inWater) {
+				double impactSpeed = -pitchVel;
+				chainWhipVel += Math.min(58.0D, impactSpeed * 0.48D);
+				gunRockVel -= Math.min(38.0D, impactSpeed * 0.45D);
+				sagVel -= Math.min(4.8D, impactSpeed * 0.07D);
+				pitchVel = impactSpeed * 0.25D;
 			} else {
 				pitchVel = 0.0D;
 			}
 		}
 
-		double tautScale = Math.max(1.0D, smoothedPitchCeiling * 0.78D);
-		double tautPitch = smoothedPitchCeiling * Math.tanh(pitchDeg / tautScale);
+		// Layer-2 Smooth Thigh-Clearance Wave (normal ground walking only;
+		// suppressed in melee/flight/roll/slide/elytra/water)
+		boolean isSprintGait = "run".equals(walkClip) || smoothedGroundSpeed > 4.9D;
+		double legBumpDeg = 0.0D;
+		if (!suppressGaitWaves && onGround && moveOn > 0.01D) {
+			if (isSprintGait) {
+				legBumpDeg = moveOn * (10.5D * fwdNorm);
+			} else {
+				double nudgeWave = 0.5D + 0.5D * Math.sin(stridePhase);
+				legBumpDeg = moveOn * (14.5D * fwdNorm + 11.5D * backNorm + 2.0D * strafeOnly)
+						* nudgeWave;
+			}
+		}
+		double combinedPitch = Math.max(0.0D, pitchDeg + legBumpDeg);
+		double tautScale = Math.max(1.0D, smoothedPitchCeiling * 0.88D);
+		double tautPitch = smoothedPitchCeiling * Math.tanh(combinedPitch / tautScale);
 
-		// 2. Lateral roll spring (centrifugal turn swing + gentle stride sway)
+		// 2. Lateral roll spring (bodyYaw centrifugal + melee chest-twist centrifugal + strafe)
 		double centrifugal = MathHelper.clamp(-smoothedYawRate * 0.042D, -10.5D, 10.5D);
-		double strideRoll = 3.5D * speedNorm * Math.cos(stridePhase * 0.5D);
-		double rollTarget = centrifugal + strideRoll;
-		double rollForce = (rollTarget - rollDeg) * 30.0D - rollVel * 7.2D;
+		double meleeTwistRoll = inMeleeSwing
+				? MathHelper.clamp(smoothedChestYawRate * 0.028D, -10.0D, 10.0D)
+				: 0.0D;
+		double strafeInertia = -9.0D * strafeNorm
+				- MathHelper.clamp(smoothedRightAccel * 0.35D, -5.0D, 5.0D);
+		double strideRoll = !suppressGaitWaves && onGround
+				? 3.5D * speedNorm * Math.cos(stridePhase * 0.5D)
+				: 0.0D;
+		double rollTarget = centrifugal + meleeTwistRoll + strafeInertia + strideRoll;
+		double rollForce = (rollTarget - rollDeg) * (24.0D * springStiffScale)
+				- rollVel * (5.8D * springDampScale);
 		rollVel += rollForce * dt;
 		rollDeg += rollVel * dt;
 		double tautRoll = MAX_ROLL_DEG * Math.tanh(rollDeg / 11.0D);
 
-		// 3. Vertical chain-suspension sag spring (pixels)
-		double sagForce = (0.0D - sagPx) * 82.0D - sagVel * 11.2D;
+		// 3. Heavy vertical chain-suspension sag (jump/landing shock spring
+		//    + thruster upward G-load pull + moderated walk/run footstep drop)
+		double sagForce = (0.0D - sagPx) * (72.0D * springStiffScale)
+				- sagVel * (10.2D * springDampScale);
 		sagVel += sagForce * dt;
 		sagPx = MathHelper.clamp(sagPx + sagVel * dt, -1.25D, 0.35D);
+		double dynamicSagPx = 0.0D;
+		if (jbFlying || jbThruster) {
+			// Upward jet thrust pulls the heavy cannon down against the chains
+			dynamicSagPx = -MathHelper.clamp(
+					0.40D + Math.max(0.0D, rawVy) * 0.14D, 0.30D, 1.25D);
+		} else if (!suppressGaitWaves && onGround && moveOn > 0.01D) {
+			double sagWave = Math.pow(0.5D + 0.5D * Math.sin(stridePhase - 1.25D), 1.45D);
+			dynamicSagPx = moveOn * (-0.14D - 0.94D * speedNorm * sagWave);
+		}
+		double totalSagPx = MathHelper.clamp(sagPx + dynamicSagPx, -1.60D, 0.35D);
 
-		// 4. Secondary heavy-cannon lag springs (delayed rocking around hook axis
-		//    + subtle seesaw tilt during turns and stride impulses)
+		// 4. Secondary heavy-cannon lag springs:
+		//    - Sprint / Flight / Roll-Slide: zero cyclic nod (only macro shock impulses).
+		//    - Melee: subtle centrifugal drag from chest whip.
+		//    - Walk: half-frequency (1x full gait cycle = ~1.67 Hz) soft drive through spring.
+		double walkSlowNod = (!suppressGaitWaves && onGround && !isSprintGait && moveOn > 0.01D)
+				? moveOn * (-2.2D * Math.min(1.0D, speedNorm * 1.2D)
+						* Math.sin(stridePhase * 0.5D - 1.2D))
+				: 0.0D;
+		double meleeNodDrive = inMeleeSwing
+				? MathHelper.clamp(-Math.abs(smoothedChestYawRate) * 0.012D, -4.5D, 0.0D)
+				: 0.0D;
+		double shockPitchDrive = (isSprintGait || jbFlying || elytraFlying)
+				? 0.0D
+				: (-pitchVel * 0.025D);
 		double rockTarget = MathHelper.clamp(
-				-pitchVel * 0.045D + sagVel * 0.28D, -9.0D, 9.0D);
-		double rockForce = (rockTarget - gunRockDeg) * 46.0D - gunRockVel * 8.2D;
+				walkSlowNod + meleeNodDrive + shockPitchDrive + sagVel * 0.18D,
+				-6.5D, 6.5D);
+		double rockForce = (rockTarget - gunRockDeg) * (18.0D * springStiffScale)
+				- gunRockVel * (5.6D * springDampScale);
 		gunRockVel += rockForce * dt;
-		gunRockDeg = MathHelper.clamp(gunRockDeg + gunRockVel * dt, -10.0D, 10.0D);
+		gunRockDeg = MathHelper.clamp(gunRockDeg + gunRockVel * dt, -7.5D, 7.5D);
+		double totalGunRockDeg = gunRockDeg;
 
 		double seesawTarget = MathHelper.clamp(
-				-rollVel * 0.045D + 1.4D * speedNorm * Math.sin(stridePhase),
+				-rollVel * 0.045D
+						+ (!suppressGaitWaves && onGround
+								? 1.4D * speedNorm * Math.sin(stridePhase)
+								: 0.0D),
 				-4.5D, 4.5D);
-		double seesawForce = (seesawTarget - gunSeesawDeg) * 40.0D - gunSeesawVel * 7.8D;
+		double seesawForce = (seesawTarget - gunSeesawDeg) * (34.0D * springStiffScale)
+				- gunSeesawVel * (6.8D * springDampScale);
 		gunSeesawVel += seesawForce * dt;
 		gunSeesawDeg = MathHelper.clamp(gunSeesawDeg + gunSeesawVel * dt, -5.0D, 5.0D);
 
-		// 5. Chain whip / catenary ripple spring (excited by shocks & sudden stops)
-		double whipDrive = MathHelper.clamp(-accel * 0.45D, -5.0D, 6.0D);
-		double whipForce = (whipDrive - chainWhipDeg) * 58.0D - chainWhipVel * 8.6D;
+		// 5. Chain whip ripple spring (shock-excited, damped in water)
+		double shockAccel = !inWater && Math.abs(smoothedFwdAccel) > 6.0D
+				? Math.copySign(Math.abs(smoothedFwdAccel) - 6.0D, smoothedFwdAccel)
+				: 0.0D;
+		double whipDrive = MathHelper.clamp(-shockAccel * 0.35D, -4.0D, 5.5D);
+		double whipForce = (whipDrive - chainWhipDeg) * (58.0D * springStiffScale)
+				- chainWhipVel * (9.2D * springDampScale);
 		chainWhipVel += whipForce * dt;
-		chainWhipDeg = MathHelper.clamp(chainWhipDeg + chainWhipVel * dt, -12.0D, 18.0D);
+		chainWhipDeg = MathHelper.clamp(chainWhipDeg + chainWhipVel * dt, -10.0D, 14.0D);
 
 		outBackPitchDeg = tautPitch;
 		outRollDeg = tautRoll + clampedCompZ;
-		outSagPx = sagPx;
-		outGunRxDeg = gunRockDeg;
+		outSagPx = totalSagPx;
+		outGunRxDeg = totalGunRockDeg;
 		outGunRzDeg = gunSeesawDeg;
 
 		solveChains(profile);
@@ -414,7 +679,7 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 		double[] solvedR = solveChainToHook(
 				liveHR[0] - ANCHOR_RX, liveHR[1] - ANCHOR_RY, liveHR[2] - ANCHOR_RZ,
 				BIND_RZ_DEG, profile.restDistR, profile.restRxR, profile.restRzR,
-				profile.linksR, chainWhipDeg * 1.15D);
+				profile.linksR, chainWhipDeg * 0.85D);
 		outRc1RxDeg = solvedR[0];
 		outRc1RzDeg = solvedR[1];
 		outRcBendDeg = solvedR[2];
@@ -509,16 +774,22 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 		double animRz = MathHelper.wrapDegrees((float) rawRz);
 
 		double ratio = dist / restDist;
-		double scaleY = ratio > 1.0D ? MathHelper.clamp(ratio, 1.0D, 1.18D) : 1.0D;
+		// Keep chains pulled taut under heavy cannon load during normal locomotion
+		// (0.90..1.18): absorb minor geometric distance changes along the straight
+		// tension line instead of snapping into a limp sqrt-slack banana arch.
+		double scaleY = MathHelper.clamp(ratio, 0.90D, 1.18D);
 		double slackBendDeg = 0.0D;
-		if (ratio < 0.998D) {
-			double clamped = Math.max(0.76D, ratio);
-			slackBendDeg = Math.toDegrees(Math.sqrt(6.0D * (1.0D - clamped)));
+		if (ratio < 0.90D) {
+			slackBendDeg = (0.90D - Math.max(0.70D, ratio)) * 55.0D;
 		}
-		// Symmetric multi-link arch: link 1 tilts outward by +bend while links 2..N
-		// curve back by -2*bend/(N-1) so the chain bows in the middle yet lands
-		// right on the lower hook locator.
-		double totalBendDeg = MathHelper.clamp(slackBendDeg + whipDeg, -14.0D, 26.0D);
+		// Under load (ratio >= 0.96), tension strongly damps lateral chain bowing so
+		// the 6-link right chain swings as a taut, weighty steel sling and only ripples
+		// noticeably during genuine weightless/impact shocks.
+		double tensionDamp = ratio >= 0.96D ? 0.22D
+				: MathHelper.lerp((ratio - 0.85D) / 0.11D, 0.85D, 0.22D);
+		tensionDamp = MathHelper.clamp(tensionDamp, 0.22D, 0.85D);
+		double totalBendDeg = MathHelper.clamp(
+				slackBendDeg + whipDeg * tensionDamp, -8.0D, 14.0D);
 		int childLinks = Math.max(1, linkCount - 1);
 		double perChildBend = (-2.0D * totalBendDeg) / childLinks;
 		return new double[]{
@@ -540,9 +811,18 @@ public final class FortressBackAnimatable implements GeoAnimatable {
 	}
 
 	private void resetSprings() {
+		lastPlayerAge = Integer.MIN_VALUE;
 		smoothedGroundSpeed = 0.0D;
-		prevSmoothedSpeed = 0.0D;
+		smoothedFwdSpeed = 0.0D;
+		smoothedRightSpeed = 0.0D;
+		prevTickFwdSpeed = 0.0D;
+		prevTickRightSpeed = 0.0D;
+		smoothedFwdAccel = 0.0D;
+		smoothedRightAccel = 0.0D;
 		smoothedYawRate = 0.0D;
+		prevChestCompYDeg = 0.0D;
+		smoothedChestYawRate = 0.0D;
+		wasRollOrSlide = false;
 		peakAirFallSpeed = 0.0D;
 		pitchDeg = 0.0D;
 		pitchVel = 0.0D;
