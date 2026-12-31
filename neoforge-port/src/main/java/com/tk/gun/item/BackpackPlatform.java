@@ -290,10 +290,9 @@ public final class BackpackPlatform {
 	}
 
 	/**
-	 * Copies all backpack-owned component keys from the old virtual
-	 * Accessories item into the undersuit, then clears and removes the virtual
-	 * item. Ammunition is cleared only after it has been copied so the legacy
-	 * unequip callback cannot return the same payload a second time.
+	 * Marks legacy backpack migration complete on the equipped undersuit root.
+	 * Accessories integration has been removed; all backpack data now lives
+	 * directly on the equipped undersuit.
 	 */
 	public static boolean migrateLegacyVirtualBackpack(
 			ServerPlayerEntity player) {
@@ -307,35 +306,11 @@ public final class BackpackPlatform {
 		if (suitData.getBoolean(LEGACY_MIGRATED_DATA_KEY)) {
 			return false;
 		}
-		ItemStack legacy = CombatBackpackItem.equippedStack(player);
-		if (legacy.isEmpty()
-				|| !CombatBackpackItem.isVirtualWardenStack(legacy)) {
-			NbtComponent.set(DataComponentTypes.CUSTOM_DATA, suit,
-					data -> data.putBoolean(
-							LEGACY_MIGRATED_DATA_KEY, true));
-			markSuitChanged(player);
-			return false;
-		}
-		NbtCompound legacyData = legacy.getOrDefault(
-				DataComponentTypes.CUSTOM_DATA, NbtComponent.DEFAULT)
-				.copyNbt();
-		NbtComponent.set(DataComponentTypes.CUSTOM_DATA, suit, data -> {
-			for (String key : legacyData.getKeys()) {
-				if (key.startsWith("mechaniciancombat_backpack_")) {
-					data.put(key, legacyData.get(key).copy());
-				}
-			}
-			data.putBoolean(LEGACY_MIGRATED_DATA_KEY, true);
-		});
-		BackpackAmmoData.clearStored(legacy);
-		CombatBackpackItem.removeVirtualWardenStack(player);
-		BackpackUpgradeData.setCore(suit, true);
-		BackpackUpgradeData.setCoreSlot(suit, 0);
+		NbtComponent.set(DataComponentTypes.CUSTOM_DATA, suit,
+				data -> data.putBoolean(
+						LEGACY_MIGRATED_DATA_KEY, true));
 		markSuitChanged(player);
-		TkGun.LOGGER.info(
-				"[mechaniciancombat] migrated backpack data to undersuit player={}",
-				player.getName().getString());
-		return true;
+		return false;
 	}
 
 	/** Rebuilds the equipped-head component snapshot so all clients see changes. */

@@ -1279,7 +1279,6 @@ public class TkGunServer implements ModInitializer {
 				com.tk.gun.neoforge.RegistryBridge.register(Registries.ITEM, TkGun.id(id),
 						new com.tk.gun.item.CombatBackpackItem(
 								new Item.Settings().maxCount(1), textureName));
-		io.wispforest.accessories.api.AccessoriesAPI.registerAccessory(item, item);
 		COMBAT_BACKPACKS.add(item);
 		return item;
 	}
@@ -1366,7 +1365,6 @@ public class TkGunServer implements ModInitializer {
 	 */
 	private static void enforceArmorRequirement(MinecraftServer server) {
 		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-			migrateUndersuitAccessory(player);
 			boolean hasUndersuit = com.tk.gun.item.MechanicianUndersuitItem
 					.isEquipped(player);
 			boolean fullLegacySet = com.tk.gun.item.MechanicianUndersuitItem
@@ -1420,39 +1418,6 @@ public class TkGunServer implements ModInitializer {
 						true);
 			}
 		}
-	}
-
-	private static void migrateUndersuitAccessory(ServerPlayerEntity player) {
-		if (com.tk.gun.item.MechanicianUndersuitItem.isEquipped(player)) {
-			return;
-		}
-		io.wispforest.accessories.api.AccessoriesCapability
-				.getOptionally(player)
-				.flatMap(capability -> java.util.Optional.ofNullable(
-						capability.getFirstEquipped(
-								stack -> stack.getItem()
-										instanceof com.tk.gun.item
-												.MechanicianUndersuitItem)))
-				.ifPresent(entry -> {
-					ItemStack undersuit = entry.stack().copy();
-					if (!entry.reference().setStack(ItemStack.EMPTY)) {
-						return;
-					}
-					ItemStack previous = player.getEquippedStack(
-							net.minecraft.entity.EquipmentSlot.HEAD);
-					com.tk.gun.ArmorEquipmentTransaction.begin(player);
-					try {
-						player.equipStack(
-								net.minecraft.entity.EquipmentSlot.HEAD,
-								undersuit);
-					} finally {
-						com.tk.gun.ArmorEquipmentTransaction.end(player);
-					}
-					if (!previous.isEmpty()
-							&& !player.getInventory().insertStack(previous)) {
-						player.dropItem(previous, false);
-					}
-				});
 	}
 
 	@Override

@@ -1,6 +1,5 @@
 package com.tk.gun.neoforge;
 
-import io.wispforest.accessories.impl.ExpandedSimpleContainer;
 import net.fabricmc.fabric.api.screenhandler.v1.ExtendedScreenHandlerType;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.model.json.ModelTransformationMode;
@@ -63,14 +62,6 @@ public final class PlatformCompat {
 			ExtendedScreenHandlerType.ExtendedFactory<T, D> factory,
 			PacketCodec<? super RegistryByteBuf, D> codec) {
 		return new ExtendedScreenHandlerType<>(factory, codec);
-	}
-
-	public static ItemStack getAccessoryStack(ExpandedSimpleContainer inventory, int slot) {
-		return inventory.getStack(slot);
-	}
-
-	public static void setAccessoryStack(ExpandedSimpleContainer inventory, int slot, ItemStack stack) {
-		inventory.setStack(slot, stack);
 	}
 
 	public static void renderGeoItem(GeoItemRenderer<?> renderer, ItemStack stack,

@@ -44,7 +44,7 @@ import java.util.Set;
  * Unified {@link GeoObjectRenderer} for the combat backpack and war-banner
  * replacement model across all three render contexts:
  * <ul>
- *   <li>Vanilla player renderer ({@link CombatBackpackAccessoryRenderer})</li>
+ *   <li>Vanilla player renderer ({@link CombatBackpackFeatureRenderer})</li>
  *   <li>Custom player rig ({@link com.tk.gun.client.rig.CombatBackpackRigLayer})</li>
  *   <li>Modification table 3D preview ({@link com.tk.gun.client.screen.BackpackModificationTableScreen})</li>
  * </ul>

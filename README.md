@@ -66,13 +66,11 @@ cd MechanicianCombat
 ### NeoForge 1.21.1
 - **NeoForge** `>= 21.1.150`
 - **GeckoLib** `>= 4.8.0`（推荐 `4.9.3+`）
-- **Accessories** `>= 1.1.0-beta.54+1.21.1`（含 `oωo-lib`）
 - 可选增强：Better Combat、Combat Roll、Shoulder Surfing Reloaded、Cloth Config
 
 ### Fabric 1.21.1
 - **Fabric Loader** `>= 0.16.0` & **Fabric API**
 - **GeckoLib** `>= 4.8.0`（推荐 `4.9.3+`）
-- **Accessories** `>= 1.1.0-beta.54+1.21.1`（含 `oωo-lib`）
 - 可选增强：Combat Roll、Shoulder Surfing Reloaded
 
 ## License

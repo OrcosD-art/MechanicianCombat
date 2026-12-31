@@ -21,7 +21,6 @@ repositories {
     maven { name = 'FabricMC'; url = 'https://maven.fabricmc.net/' }
     maven { name = 'NeoForged'; url = 'https://maven.neoforged.net/releases/' }
     maven { name = 'GeckoLib'; url = 'https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/' }
-    maven { name = 'WispForest'; url = 'https://maven.wispforest.io/releases/' }
     maven { name = 'Modrinth'; url = 'https://api.modrinth.com/maven/' }
     maven { name = 'Mojang'; url = 'https://libraries.minecraft.net/' }
 }
@@ -76,8 +75,6 @@ dependencies {
     neoforgeCompileLibs 'org.ow2.asm:asm-commons:9.8'
 
     neoforgeModDeps "software.bernie.geckolib:geckolib-neoforge-${minecraft_version}:${geckolib_version}"
-    neoforgeModDeps "io.wispforest:accessories-neoforge:${accessories_version}"
-    neoforgeModDeps "io.wispforest:owo-lib-neoforge:${owo_neoforge_version}"
     neoforgeModDeps "maven.modrinth:combat-roll:${combat_roll_version}-neoforge"
     neoforgeModDeps "maven.modrinth:shoulder-surfing-reloaded:${shouldersurfing_version}+neoforge"
 
@@ -93,8 +90,6 @@ dependencies {
 
     fabricModDeps "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
     fabricModDeps "software.bernie.geckolib:geckolib-fabric-${minecraft_version}:${geckolib_version}"
-    fabricModDeps "io.wispforest:accessories-fabric:${accessories_version}"
-    fabricModDeps "io.wispforest:owo-lib:${owo_fabric_version}"
     fabricModDeps "maven.modrinth:combat-roll:${combat_roll_version}-fabric"
     fabricModDeps "maven.modrinth:shoulder-surfing-reloaded:${shouldersurfing_version}+fabric"
 }
@@ -160,6 +155,7 @@ def tinyRemap = { File inputJar, File outputJar, File mappingTiny, String fromNs
         return
     }
     outputJar.parentFile.mkdirs()
+    if (outputJar.exists()) outputJar.delete()
     def remapperJar = configurations.tooling.files.find { it.name.contains('tiny-remapper') }
     if (!remapperJar) throw new GradleException('tiny-remapper fat jar not found in tooling configuration')
     def cmd = [
