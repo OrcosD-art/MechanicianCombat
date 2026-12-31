@@ -46,7 +46,7 @@ public abstract class BackpackMissileRenderMixin {
 	private static final float MECHANICIANCOMBAT$PX = 1.0F / 16.0F;
 
 	@Inject(
-			method = "render(Lnet/minecraft/world/entity/projectile/FireworkRocketEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
+			method = "method_3968(Lnet/minecraft/class_1671;FFLnet/minecraft/class_4587;Lnet/minecraft/class_4597;I)V",
 			at = @At("HEAD"),
 			cancellable = true)
 	private void mechaniciancombat$renderMissileBoxRocket(

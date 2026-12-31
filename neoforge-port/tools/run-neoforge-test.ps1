@@ -3,7 +3,8 @@ param(
     [string]$GameDir = "",
     [string]$QuickPlayWorld = "",
     [string]$JavaHome = "C:\Program Files\Java\jdk-21",
-    [string]$FmlVersion = ""
+    [string]$FmlVersion = "",
+    [int]$DebugPort = 5005
 )
 
 $ErrorActionPreference = "Stop"
@@ -159,6 +160,9 @@ for ($i = 0; $i -lt $jvm.Count; $i++) {
     }
 }
 $javaArgs.Add("-Xmx3072m")
+if ($DebugPort -gt 0) {
+    $javaArgs.Add("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:$DebugPort")
+}
 $javaArgs.Add("-Dfml.ignoreInvalidMinecraftCertificates=True")
 $javaArgs.Add("-Dfml.ignorePatchDiscrepancies=True")
 $javaArgs.Add("-Dcustomskinloader.ignorePatchFailure=true")
@@ -203,7 +207,9 @@ $quoted = foreach ($argument in $javaArgs) {
     $builder.ToString()
 }
 $startInfo.Arguments = $quoted -join " "
-[IO.File]::WriteAllText("D:\codex\mod\neoforge-port\build\launcher-arguments.txt",
+$repoBuildDir = Join-Path (Split-Path $PSScriptRoot -Parent) "build"
+New-Item -ItemType Directory -Path $repoBuildDir -Force | Out-Null
+[IO.File]::WriteAllText((Join-Path $repoBuildDir "launcher-arguments.txt"),
         $startInfo.Arguments, (New-Object Text.UTF8Encoding($false)))
 $process = [Diagnostics.Process]::Start($startInfo)
 $process.WaitForExit()

@@ -20,7 +20,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(value = PlayerEntityModel.class, priority = 1500)
 public abstract class PlayerModelPoseMixin {
-	@Inject(method = "setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V",
+	@Inject(method = "method_17087(Lnet/minecraft/class_1309;FFFFF)V",
 			at = @At("HEAD"))
 	private void mechaniciancombat$resetPivotsBeforeSetup(
 			LivingEntity entity, float limbAngle, float limbDistance,
@@ -41,7 +41,7 @@ public abstract class PlayerModelPoseMixin {
 		model.rightLeg.resetTransform();
 	}
 
-	@Inject(method = "setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V",
+	@Inject(method = "method_17087(Lnet/minecraft/class_1309;FFFFF)V",
 			at = @At("TAIL"))
 	private void mechaniciancombat$applyGeckoPlayerPose(
 			LivingEntity entity, float limbAngle, float limbDistance,

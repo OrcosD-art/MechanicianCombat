@@ -29,6 +29,13 @@ public final class PlatformCompat {
 		// Handled by NeoForgeClientBootstrap.addLayers.
 	}
 
+	public static <T extends net.minecraft.entity.LivingEntity> void registerDefaultAttributes(
+			net.minecraft.entity.EntityType<T> type,
+			java.util.function.Supplier<net.minecraft.entity.attribute.DefaultAttributeContainer.Builder> builderSupplier) {
+		net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry.register(
+				type, () -> builderSupplier.get().build());
+	}
+
 	public static <T extends ScreenHandler, D> ScreenHandlerType<T> createExtendedScreenHandlerType(
 			ExtendedScreenHandlerType.ExtendedFactory<T, D> factory,
 			PacketCodec<? super RegistryByteBuf, D> codec) {

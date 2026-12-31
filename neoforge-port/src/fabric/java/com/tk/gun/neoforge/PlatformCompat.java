@@ -34,6 +34,13 @@ public final class PlatformCompat {
 		ClientHooks.registerFeatureRenderers();
 	}
 
+	public static <T extends net.minecraft.entity.LivingEntity> void registerDefaultAttributes(
+			net.minecraft.entity.EntityType<T> type,
+			java.util.function.Supplier<net.minecraft.entity.attribute.DefaultAttributeContainer.Builder> builderSupplier) {
+		net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry.register(
+				type, builderSupplier.get());
+	}
+
 	private static final class ClientHooks {
 		@SuppressWarnings({"rawtypes", "unchecked"})
 		static void registerFeatureRenderers() {

@@ -126,6 +126,12 @@ public final class BowgunPlayerAnimatorPose {
 		renderingPlayerId = -1;
 	}
 
+	public static void clearResourceCache() {
+		ANIMATION_CHANNELS.clear();
+		TRACED_PARTS.clear();
+		clear();
+	}
+
 	public static void clear(int playerId) {
 		POSES.remove(playerId);
 	}

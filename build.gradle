@@ -155,8 +155,8 @@ def runProcess = { List<String> cmd, String label ->
     return out.toString()
 }
 
-def tinyRemap = { File inputJar, File outputJar, File mappingTiny, String fromNs, String toNs, Collection<File> classpathJars ->
-    if (outputJar.exists() && outputJar.length() > 0 && outputJar.lastModified() >= inputJar.lastModified() && outputJar.lastModified() >= mappingTiny.lastModified()) {
+def tinyRemap = { File inputJar, File outputJar, File mappingTiny, String fromNs, String toNs, Collection<File> classpathJars, boolean force = false ->
+    if (!force && outputJar.exists() && outputJar.length() > 0 && outputJar.lastModified() >= inputJar.lastModified() && outputJar.lastModified() >= mappingTiny.lastModified()) {
         return
     }
     outputJar.parentFile.mkdirs()
@@ -169,7 +169,7 @@ def tinyRemap = { File inputJar, File outputJar, File mappingTiny, String fromNs
         '--ignoreConflicts'
     ]
     classpathJars.each { f ->
-        if (f != null && f.exists() && f.name.endsWith('.jar') && f.canonicalFile != inputJar.canonicalFile) {
+        if (f != null && f.exists() && (f.isDirectory() || f.name.endsWith('.jar')) && f.canonicalFile != inputJar.canonicalFile) {
             cmd.add(f.absolutePath)
         }
     }
@@ -237,7 +237,7 @@ def runJavac = { Collection<File> sourceFiles, Collection<File> classpathJars, F
     if (outDir.exists()) outDir.deleteDir()
     outDir.mkdirs()
     def argFile = new File(outDir.parentFile, "${label}-javac.args")
-    def cpStr = classpathJars.findAll { it.exists() && it.name.endsWith('.jar') }
+    def cpStr = classpathJars.findAll { it != null && it.exists() && (it.isDirectory() || it.name.endsWith('.jar')) }
         .collect { it.absolutePath.replace('\\', '/') }
         .unique()
         .join(File.pathSeparator)
@@ -288,6 +288,49 @@ def sha256Hex = { File f ->
     return md.digest().collect { String.format('%02x', it) }.join('')
 }
 
+def sha256Bytes = { byte[] data ->
+    MessageDigest md = MessageDigest.getInstance('SHA-256')
+    return md.digest(data).collect { String.format('%02x', it) }.join('')
+}
+
+def readTsvMap = { File file ->
+    def map = new TreeMap<String, String>()
+    if (file.exists()) {
+        file.eachLine('UTF-8') { line ->
+            int tab = line.indexOf('\t')
+            if (tab > 0) map.put(line.substring(0, tab), line.substring(tab + 1))
+        }
+    }
+    return map
+}
+
+def writeTsvMap = { Map<String, String> map, File file ->
+    file.parentFile.mkdirs()
+    def sb = new StringBuilder()
+    new TreeMap<String, String>(map).each { k, v -> sb.append(k).append('\t').append(v).append('\n') }
+    file.setText(sb.toString(), 'UTF-8')
+}
+
+def computeSourceHashes = { Collection<File> sources ->
+    def map = new TreeMap<String, String>()
+    sources.each { f -> map.put(f.canonicalPath.replace('\\', '/'), sha256Hex(f)) }
+    return map
+}
+
+def writeJarClassHashes = { File jarFile, File outFile ->
+    def map = new TreeMap<String, String>()
+    try (ZipFile zip = new ZipFile(jarFile)) {
+        def entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            ZipEntry e = entries.nextElement()
+            if (!e.directory && e.name.endsWith('.class')) {
+                zip.getInputStream(e).withCloseable { inp -> map.put(e.name, sha256Bytes(inp.readAllBytes())) }
+            }
+        }
+    }
+    writeTsvMap(map, outFile)
+}
+
 tasks.register('fetchMinecraft') {
     group = 'mechanician'
     description = "Downloads official Minecraft ${minecraft_version} client jar, Mojang mappings, and libraries."
@@ -324,11 +367,12 @@ tasks.register('fetchMinecraft') {
 
 tasks.register('compileBuildTools') {
     group = 'mechanician'
-    description = 'Compiles BuildMappingsTool and PostRemapFixer.'
+    description = 'Compiles BuildMappingsTool, PostRemapFixer, and JdwpHotSwapTool.'
     doLast {
         def toolSources = [
             new File(srcRoot, 'src/tools/BuildMappingsTool.java'),
-            new File(srcRoot, 'src/tools/PostRemapFixer.java')
+            new File(srcRoot, 'src/tools/PostRemapFixer.java'),
+            new File(srcRoot, 'src/tools/JdwpHotSwapTool.java')
         ]
         runJavac(toolSources, configurations.tooling.files, toolsClassesDir, 'build-tools')
     }
@@ -344,7 +388,11 @@ tasks.register('generateMappings') {
             'yarn-intermediary.tiny', 'yarn-mojang.tiny', 'mojang-yarn.tiny',
             'runtime-annotations.tsv', 'post-remap-members.tsv'
         ]
-        if (expected.every { new File(mappingsDir, it).exists() && new File(mappingsDir, it).length() > 0 }) {
+        def toolSrc = new File(srcRoot, 'src/tools/BuildMappingsTool.java')
+        if (expected.every {
+            def f = new File(mappingsDir, it)
+            f.exists() && f.length() > 0 && f.lastModified() >= toolSrc.lastModified()
+        }) {
             logger.lifecycle('Generated mappings already up to date.')
             return
         }
@@ -448,6 +496,10 @@ tasks.register('buildNeoForge') {
         mf.mainAttributes.putValue('MixinConfigs', 'mechaniciancombat.mixins.json,mechaniciancombat.camera.mixins.json')
         packDirToJar(stageDir, outJar, mf)
 
+        writeTsvMap(computeSourceHashes(sources), new File(workDir, 'hotswap-sources.tsv'))
+        writeJarClassHashes(classesFixedJar, new File(workDir, 'hotswap-pushed.tsv'))
+        new File(workDir, 'delta-neoforge.jar').delete()
+
         logger.lifecycle("Built NeoForge JAR: ${outJar.absolutePath} (${outJar.length()} bytes, sha256=${sha256Hex(outJar)})")
     }
 }
@@ -519,7 +571,223 @@ tasks.register('buildFabric') {
         mf.mainAttributes.putValue('Implementation-Vendor', 'OrcosD-art')
         packDirToJar(stageDir, outJar, mf)
 
+        writeTsvMap(computeSourceHashes(sources), new File(workDir, 'hotswap-sources.tsv'))
+        writeJarClassHashes(classesIntermJar, new File(workDir, 'hotswap-pushed.tsv'))
+        new File(workDir, 'delta-intermediary.jar').delete()
+
         logger.lifecycle("Built Fabric JAR: ${outJar.absolutePath} (${outJar.length()} bytes, sha256=${sha256Hex(outJar)})")
+    }
+}
+
+tasks.register('hotswapNeoForge') {
+    group = 'mechanician'
+    description = 'Incrementally compiles, remaps, and pushes modified NeoForge classes into a running Minecraft JVM via JDWP.'
+    dependsOn 'prepareNeoForgeDeps', 'compileBuildTools'
+    doLast {
+        def host = findProperty('hotswapHost')?.toString() ?: '127.0.0.1'
+        def port = findProperty('hotswapPort')?.toString() ?: '5005'
+        def fullMode = (findProperty('fullHotswap')?.toString() ?: 'false').toBoolean()
+        def forceAll = (findProperty('forceAll')?.toString() ?: 'false').toBoolean()
+
+        def workDir = layout.buildDirectory.dir('neoforge').get().asFile
+        def classesDir = new File(workDir, 'classes')
+        def classesYarnJar = new File(workDir, 'classes-yarn.jar')
+        def classesMojmapJar = new File(workDir, 'classes-mojmap.jar')
+        def classesFixedJar = new File(workDir, 'classes-neoforge.jar')
+        def deltaClassesDir = new File(workDir, 'delta-classes')
+        def deltaYarnJar = new File(workDir, 'delta-yarn.jar')
+        def deltaMojmapJar = new File(workDir, 'delta-mojmap.jar')
+        def deltaFixedJar = new File(workDir, 'delta-neoforge.jar')
+        def srcHashesFile = new File(workDir, 'hotswap-sources.tsv')
+        def pushedHashesFile = new File(workDir, 'hotswap-pushed.tsv')
+        def outJar = new File(outLibsDir, "MechanicianCombat-${minecraft_version}-neoforge-${version}.jar")
+
+        def mcLibs = mcLibsDir.listFiles()?.findAll { it.name.endsWith('.jar') } ?: []
+        def baseCp = ([mcYarnJar, nfRemappedDepsJar] + mcLibs + configurations.neoforgeCompileLibs.files.toList())
+        def fixerCp = ([toolsClassesDir] + configurations.tooling.files.toList())
+            .collect { it.absolutePath }.join(File.pathSeparator)
+
+        def sources = []
+        fileTree(new File(srcRoot, 'src/main/java')).matching { include '**/*.java' }.each { sources.add(it) }
+        fileTree(new File(srcRoot, 'src/bridge/java')).matching { include '**/*.java' }.each { sources.add(it) }
+        def currentHashes = computeSourceHashes(sources)
+        def prevHashes = readTsvMap(srcHashesFile)
+
+        boolean canIncremental = !fullMode && classesDir.isDirectory() && classesYarnJar.exists() &&
+            classesMojmapJar.exists() && classesFixedJar.exists() && !prevHashes.isEmpty()
+        def changedSources = []
+        int removedCount = 0
+        if (canIncremental) {
+            sources.each { f ->
+                def key = f.canonicalPath.replace('\\', '/')
+                if (currentHashes.get(key) != prevHashes.get(key)) changedSources.add(f)
+            }
+            prevHashes.keySet().each { k -> if (!currentHashes.containsKey(k)) removedCount++ }
+        }
+
+        File jarToPush
+        if (canIncremental && removedCount == 0 && !changedSources.isEmpty() && changedSources.size() <= 30) {
+            logger.lifecycle("Incremental NeoForge HotSwap: compiling ${changedSources.size()} changed source(s)...")
+            runJavac(changedSources, [classesDir] + baseCp, deltaClassesDir, 'neoforge-hotswap-delta')
+            copy {
+                from deltaClassesDir
+                into classesDir
+            }
+            packDirToJar(deltaClassesDir, deltaYarnJar)
+            tinyRemap(deltaYarnJar, deltaMojmapJar, new File(mappingsDir, 'yarn-mojang.tiny'), 'named', 'official', [classesYarnJar] + baseCp, true)
+            runProcess([
+                javaBin('java'), '-Xmx2G', '-cp', fixerCp, 'PostRemapFixer',
+                deltaMojmapJar.absolutePath, deltaFixedJar.absolutePath,
+                new File(mappingsDir, 'runtime-annotations.tsv').absolutePath,
+                new File(mappingsDir, 'post-remap-members.tsv').absolutePath,
+                mcMojmapJar.absolutePath,
+                configurations.neoforgeUniversal.singleFile.absolutePath,
+                classesMojmapJar.absolutePath
+            ], 'PostRemapFixer (delta)')
+            jarToPush = deltaFixedJar
+        } else if (canIncremental && removedCount == 0 && changedSources.isEmpty()) {
+            jarToPush = deltaFixedJar.exists() ? deltaFixedJar : classesFixedJar
+        } else {
+            logger.lifecycle("Full NeoForge HotSwap compile (${sources.size()} sources)...")
+            runJavac(sources, baseCp, classesDir, 'neoforge-compile')
+            packDirToJar(classesDir, classesYarnJar)
+            tinyRemap(classesYarnJar, classesMojmapJar, new File(mappingsDir, 'yarn-mojang.tiny'), 'named', 'official', baseCp, true)
+            runProcess([
+                javaBin('java'), '-Xmx2G', '-cp', fixerCp, 'PostRemapFixer',
+                classesMojmapJar.absolutePath, classesFixedJar.absolutePath,
+                new File(mappingsDir, 'runtime-annotations.tsv').absolutePath,
+                new File(mappingsDir, 'post-remap-members.tsv').absolutePath,
+                mcMojmapJar.absolutePath,
+                configurations.neoforgeUniversal.singleFile.absolutePath
+            ], 'PostRemapFixer')
+            deltaFixedJar.delete()
+            jarToPush = classesFixedJar
+        }
+
+        def hsCmd = [
+            javaBin('java'), '-cp', toolsClassesDir.absolutePath, 'JdwpHotSwapTool',
+            host, port, jarToPush.absolutePath, pushedHashesFile.absolutePath,
+            outJar.exists() ? outJar.absolutePath : ''
+        ]
+        if (forceAll) hsCmd.add('--force-all')
+        def hsOut = runProcess(hsCmd, 'JdwpHotSwapTool (NeoForge)')
+        logger.lifecycle(hsOut.trim())
+        writeTsvMap(currentHashes, srcHashesFile)
+    }
+}
+
+tasks.register('hotswapFabric') {
+    group = 'mechanician'
+    description = 'Incrementally compiles, remaps, and pushes modified Fabric classes into a running Minecraft JVM via JDWP.'
+    dependsOn 'prepareFabricDeps', 'compileBuildTools'
+    doLast {
+        def host = findProperty('hotswapHost')?.toString() ?: '127.0.0.1'
+        def port = findProperty('hotswapPort')?.toString() ?: '5005'
+        def fullMode = (findProperty('fullHotswap')?.toString() ?: 'false').toBoolean()
+        def forceAll = (findProperty('forceAll')?.toString() ?: 'false').toBoolean()
+
+        def workDir = layout.buildDirectory.dir('fabric').get().asFile
+        def classesDir = new File(workDir, 'classes')
+        def classesYarnJar = new File(workDir, 'classes-yarn.jar')
+        def classesIntermJar = new File(workDir, 'classes-intermediary.jar')
+        def deltaClassesDir = new File(workDir, 'delta-classes')
+        def deltaYarnJar = new File(workDir, 'delta-yarn.jar')
+        def deltaIntermJar = new File(workDir, 'delta-intermediary.jar')
+        def srcHashesFile = new File(workDir, 'hotswap-sources.tsv')
+        def pushedHashesFile = new File(workDir, 'hotswap-pushed.tsv')
+        def outJar = new File(outLibsDir, "MechanicianCombat-${minecraft_version}-fabric-${version}.jar")
+
+        def mcLibs = mcLibsDir.listFiles()?.findAll { it.name.endsWith('.jar') } ?: []
+        def baseCp = ([mcYarnJar, fabRemappedDepsJar] + mcLibs + configurations.fabricCompileLibs.files.toList())
+
+        def sources = []
+        fileTree(new File(srcRoot, 'src/main/java')).matching {
+            include '**/*.java'
+            exclude 'com/tk/gun/neoforge/**'
+            exclude 'com/tk/gun/client/NeoMechanicianArmorRenderLayer.java'
+        }.each { sources.add(it) }
+        fileTree(new File(srcRoot, 'src/fabric/java')).matching { include '**/*.java' }.each { sources.add(it) }
+        def currentHashes = computeSourceHashes(sources)
+        def prevHashes = readTsvMap(srcHashesFile)
+
+        boolean canIncremental = !fullMode && classesDir.isDirectory() && classesYarnJar.exists() &&
+            classesIntermJar.exists() && !prevHashes.isEmpty()
+        def changedSources = []
+        int removedCount = 0
+        if (canIncremental) {
+            sources.each { f ->
+                def key = f.canonicalPath.replace('\\', '/')
+                if (currentHashes.get(key) != prevHashes.get(key)) changedSources.add(f)
+            }
+            prevHashes.keySet().each { k -> if (!currentHashes.containsKey(k)) removedCount++ }
+        }
+
+        File jarToPush
+        if (canIncremental && removedCount == 0 && !changedSources.isEmpty() && changedSources.size() <= 30) {
+            logger.lifecycle("Incremental Fabric HotSwap: compiling ${changedSources.size()} changed source(s)...")
+            runJavac(changedSources, [classesDir] + baseCp, deltaClassesDir, 'fabric-hotswap-delta')
+            copy {
+                from deltaClassesDir
+                into classesDir
+            }
+            packDirToJar(deltaClassesDir, deltaYarnJar)
+            tinyRemap(deltaYarnJar, deltaIntermJar, new File(mappingsDir, 'yarn-intermediary.tiny'), 'named', 'intermediary', [classesYarnJar] + baseCp, true)
+            jarToPush = deltaIntermJar
+        } else if (canIncremental && removedCount == 0 && changedSources.isEmpty()) {
+            jarToPush = deltaIntermJar.exists() ? deltaIntermJar : classesIntermJar
+        } else {
+            logger.lifecycle("Full Fabric HotSwap compile (${sources.size()} sources)...")
+            runJavac(sources, baseCp, classesDir, 'fabric-compile')
+            packDirToJar(classesDir, classesYarnJar)
+            tinyRemap(classesYarnJar, classesIntermJar, new File(mappingsDir, 'yarn-intermediary.tiny'), 'named', 'intermediary', baseCp, true)
+            deltaIntermJar.delete()
+            jarToPush = classesIntermJar
+        }
+
+        def hsCmd = [
+            javaBin('java'), '-cp', toolsClassesDir.absolutePath, 'JdwpHotSwapTool',
+            host, port, jarToPush.absolutePath, pushedHashesFile.absolutePath,
+            outJar.exists() ? outJar.absolutePath : ''
+        ]
+        if (forceAll) hsCmd.add('--force-all')
+        def hsOut = runProcess(hsCmd, 'JdwpHotSwapTool (Fabric)')
+        logger.lifecycle(hsOut.trim())
+        writeTsvMap(currentHashes, srcHashesFile)
+    }
+}
+
+tasks.register('setupDevResourcePack') {
+    group = 'mechanician'
+    description = 'Installs a linked dev resource pack (F3+T asset hot-reload) into -PgameDir=<minecraft instance dir>.'
+    doLast {
+        def gameDirProp = findProperty('gameDir')?.toString()
+        if (!gameDirProp) {
+            throw new GradleException('Provide -PgameDir="<path to Minecraft instance dir>"')
+        }
+        def packDir = new File(new File(gameDirProp), 'resourcepacks/MechanicianCombat-DevHotReload')
+        packDir.mkdirs()
+        new File(packDir, 'pack.mcmeta').setText('''{
+  "pack": {
+    "pack_format": 34,
+    "description": "MechanicianCombat Dev Hot-Reload (F3+T)"
+  }
+}
+''', 'UTF-8')
+        def assetsTarget = new File(srcRoot, 'src/main/resources/assets').canonicalFile
+        def assetsLink = new File(packDir, 'assets')
+        if (assetsLink.exists()) {
+            if (System.getProperty('os.name').toLowerCase().contains('win')) {
+                runProcess(['cmd', '/c', 'rmdir', assetsLink.absolutePath], 'remove existing assets link')
+            } else {
+                assetsLink.delete()
+            }
+        }
+        if (System.getProperty('os.name').toLowerCase().contains('win')) {
+            runProcess(['cmd', '/c', 'mklink', '/J', assetsLink.absolutePath, assetsTarget.absolutePath], 'mklink /J assets')
+        } else {
+            java.nio.file.Files.createSymbolicLink(assetsLink.toPath(), assetsTarget.toPath())
+        }
+        logger.lifecycle("Installed dev hot-reload resource pack at ${packDir.absolutePath} -> ${assetsTarget.absolutePath}")
     }
 }
 

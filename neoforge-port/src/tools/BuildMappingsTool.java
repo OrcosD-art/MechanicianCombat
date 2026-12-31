@@ -213,18 +213,13 @@ public final class BuildMappingsTool {
 				for (MappingTree.FieldMapping field : cls.getFields()) {
 					String mojName = field.getSrcName();
 					String mojDesc = field.getSrcDesc();
-					if (mojName == null || mojDesc == null) {
+					if (mojName == null || mojDesc == null || isUnmappedIntermediary(mojName)) {
 						continue;
 					}
 					String intermName = field.getDstName(intermIdx);
 					String yarnName = field.getDstName(yarnIdx);
 					if (intermName != null && annLines.add("F\t" + mojCls + "\t" + intermName + "\t" + mojName)) {
 						annOut.write("F\t" + mojCls + "\t" + intermName + "\t" + mojName);
-						annOut.newLine();
-					}
-					if (yarnName != null && !yarnName.equals(intermName)
-							&& annLines.add("F\t" + mojCls + "\t" + yarnName + "\t" + mojName)) {
-						annOut.write("F\t" + mojCls + "\t" + yarnName + "\t" + mojName);
 						annOut.newLine();
 					}
 					if (yarnName != null && memberLines.add("F\t" + mojCls + "\t" + yarnName + "\t" + mojDesc + "\t" + mojName)) {
@@ -241,7 +236,7 @@ public final class BuildMappingsTool {
 				for (MappingTree.MethodMapping method : cls.getMethods()) {
 					String mojName = method.getSrcName();
 					String mojDesc = method.getSrcDesc();
-					if (mojName == null || mojDesc == null) {
+					if (mojName == null || mojDesc == null || isUnmappedIntermediary(mojName)) {
 						continue;
 					}
 					String intermName = method.getDstName(intermIdx);
@@ -250,13 +245,6 @@ public final class BuildMappingsTool {
 					String yarnDesc = method.getDstDesc(yarnIdx);
 					if (intermName != null && intermDesc != null) {
 						String line = "M\t" + mojCls + "\t" + intermName + intermDesc + "\t" + mojName + mojDesc;
-						if (annLines.add(line)) {
-							annOut.write(line);
-							annOut.newLine();
-						}
-					}
-					if (yarnName != null && yarnDesc != null && !yarnName.equals(intermName)) {
-						String line = "M\t" + mojCls + "\t" + yarnName + yarnDesc + "\t" + mojName + mojDesc;
 						if (annLines.add(line)) {
 							annOut.write(line);
 							annOut.newLine();
@@ -279,5 +267,9 @@ public final class BuildMappingsTool {
 				}
 			}
 		}
+	}
+
+	private static boolean isUnmappedIntermediary(String name) {
+		return name.startsWith("method_") || name.startsWith("field_") || name.startsWith("comp_");
 	}
 }

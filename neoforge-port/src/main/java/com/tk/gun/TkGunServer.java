@@ -1690,11 +1690,11 @@ public class TkGunServer implements ModInitializer {
 								com.tk.gun.entity.FortressDropPodEntity::new, SpawnGroup.MISC)
 						.dimensions(1.8F, 2.2F)
 						.build("fortress_drop_pod"));
-		net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry
-				.register(MOLTEN_GOLEM,
-						net.minecraft.entity.passive.IronGolemEntity
-								.createIronGolemAttributes()
-								.add(EntityAttributes.GENERIC_MAX_HEALTH, 400.0D));
+		com.tk.gun.neoforge.PlatformCompat.registerDefaultAttributes(
+				MOLTEN_GOLEM,
+				() -> net.minecraft.entity.passive.IronGolemEntity
+						.createIronGolemAttributes()
+						.add(EntityAttributes.GENERIC_MAX_HEALTH, 400.0D));
 		ENTITY_REMOVAL_TOOL =
 				com.tk.gun.neoforge.RegistryBridge.register(
 						Registries.ITEM,

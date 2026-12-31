@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /** Prevents mouse look events from bypassing the shared melee yaw budget. */
 @Mixin(Entity.class)
 public abstract class EntityMeleeTurnLimitMixin {
-	@Inject(method = "turn", at = @At("TAIL"), remap = false)
+	@Inject(method = "method_5872(DD)V", at = @At("TAIL"))
 	private void mechaniciancombat$limitMeleeLookChange(
 			double cursorDeltaX, double cursorDeltaY, CallbackInfo ci) {
 		if ((Object) this instanceof ClientPlayerEntity player) {

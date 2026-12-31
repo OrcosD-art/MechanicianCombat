@@ -34,6 +34,10 @@ final class ArmorStationHelmetPose {
 			"mask_3", "mask_2");
 	private static Map<String, Map<String, BoneClip>> clips;
 
+	static void clearCache() {
+		clips = null;
+	}
+
 	static void apply(ArmorDressingStationBlockEntity station, GeoBone bone,
 			float partialTick) {
 		String sourceBone = BONE_MAP.get(bone.getName());

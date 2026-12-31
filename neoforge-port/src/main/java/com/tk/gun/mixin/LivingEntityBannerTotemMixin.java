@@ -14,8 +14,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(ServerPlayerEntity.class)
 public abstract class LivingEntityBannerTotemMixin {
-	@Inject(method = "die", at = @At("HEAD"),
-			cancellable = true, remap = false)
+	@Inject(method = "method_6078(Lnet/minecraft/class_1282;)V", at = @At("HEAD"),
+			cancellable = true)
 	private void mechaniciancombat$tryBannerTotem(DamageSource source,
 			CallbackInfo ci) {
 		if ((Object) this instanceof ServerPlayerEntity player

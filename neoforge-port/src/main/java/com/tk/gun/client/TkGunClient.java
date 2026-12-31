@@ -111,6 +111,7 @@ public class TkGunClient implements ClientModInitializer {
 	private static int pendingFocusRollTicks = 0;
 	private static GunRollPayload pendingFocusRollPayload = null;
 	private static net.minecraft.resource.ResourceManager lastResourceManager;
+	private static boolean resourceReloaderRegistered = false;
 	private static net.minecraft.client.world.ClientWorld lastClientWorld;
 
 	static boolean usesSprintDodge(MinecraftClient client) {
@@ -1596,6 +1597,7 @@ public class TkGunClient implements ClientModInitializer {
 					MeleeImpactClientState.tick();
 					ThunderHammerParticleEvents.tick();
 				});
+		ensureResourceReloader(MinecraftClient.getInstance());
 		TkGun.LOGGER.info("[mechaniciancombat] 客户端就绪: GeckoLib 玩家动画 rig");
 	}
 
@@ -1691,23 +1693,12 @@ public class TkGunClient implements ClientModInitializer {
 			lastClientWorld = client.world;
 			clearSessionState(client);
 		}
+		ensureResourceReloader(client);
 		net.minecraft.resource.ResourceManager resourceManager =
 				client.getResourceManager();
 		if (resourceManager != lastResourceManager) {
 			lastResourceManager = resourceManager;
-			CombatBackpackPoseAnimation.clearCache();
-			WarBannerHeldPose.clearCache();
-			HunterSpearHeldPose.clearCache();
-			CombatPropHeldPose.clearCache();
-			com.tk.gun.client.rig.KineticSwordRotateEffect.clearCache();
-			com.tk.gun.client.rig.ThunderHammerEffect.clearCache();
-			PlayerLocomotionAnimation.clearAll();
-			com.tk.gun.client.rig.PlayerLocomotionRigClient.clear();
-			com.tk.gun.client.rig.PlayerLocomotionPoseBridge.clear();
-			CombatBackpackGeoRenderer.clearPoseDiagnostics();
-			MechanicianArmorGeometry.clearCache();
-			HeraldWheelHud.clearMetricsCache();
-			AmmoWheelHud.clearMetricsCache();
+			clearClientResourceCaches();
 		}
 		SlashHitStencilBuffer.prewarmMainFramebuffer(client);
 		GunClientState.tickAll();
@@ -2808,6 +2799,44 @@ public class TkGunClient implements ClientModInitializer {
 		} catch (Throwable t) {
 			return false;
 		}
+	}
+
+	private static void ensureResourceReloader(MinecraftClient client) {
+		if (resourceReloaderRegistered || client == null) {
+			return;
+		}
+		if (client.getResourceManager()
+				instanceof net.minecraft.resource.ReloadableResourceManagerImpl reloadable) {
+			reloadable.registerReloader(
+					(net.minecraft.resource.SynchronousResourceReloader) manager ->
+							clearClientResourceCaches());
+			resourceReloaderRegistered = true;
+		}
+	}
+
+	private static void clearClientResourceCaches() {
+		CombatBackpackPoseAnimation.clearCache();
+		WarBannerHeldPose.clearCache();
+		HunterSpearHeldPose.clearCache();
+		CombatPropHeldPose.clearCache();
+		ArmorStationHelmetPose.clearCache();
+		com.tk.gun.client.rig.KineticSwordRotateEffect.clearCache();
+		com.tk.gun.client.rig.ThunderHammerEffect.clearCache();
+		com.tk.gun.client.rig.BowgunPlayerAnimatorPose.clearResourceCache();
+		com.tk.gun.client.rig.BowgunRigClient.clear();
+		com.tk.gun.client.rig.BowgunRigRenderer.clearSessionCaches();
+		PlayerLocomotionAnimation.clearAll();
+		com.tk.gun.client.rig.PlayerLocomotionRigClient.clear();
+		com.tk.gun.client.rig.PlayerLocomotionPoseBridge.clear();
+		CombatBackpackGeoRenderer.clearSessionCaches();
+		CombatBackpackGeoRenderer.clearPoseDiagnostics();
+		WarBannerHeldRenderer.clearSession();
+		HunterSpearHeldRenderer.clearSession();
+		FortressBackAnimatable.clearSession();
+		MechanicianArmorGeometry.clearCache();
+		HeraldWheelHud.clearMetricsCache();
+		AmmoWheelHud.clearMetricsCache();
+		TkGun.LOGGER.info("[mechaniciancombat] 资源重载完成，已刷新客户端模型/动画缓存");
 	}
 
 	private static boolean isNeoForgeRuntime() {
