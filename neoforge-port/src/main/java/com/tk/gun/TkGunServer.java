@@ -792,6 +792,8 @@ public class TkGunServer implements ModInitializer {
 		public double veritasSpRecoilDirZ;
 		/** Active 1-block forward lunge from hit frame to tail on standard Veritas melee steps. */
 		public boolean veritasMeleeLungeActive;
+		/** True once the current melee swing has landed damage on at least one target. */
+		public boolean meleeLungeHitLanded;
 		public long veritasMeleeLungeStartedAt;
 		public int veritasMeleeLungeTicks;
 		public double veritasMeleeLungeFromX;
@@ -8320,6 +8322,7 @@ public class TkGunServer implements ModInitializer {
 		st.thunderHammerExSweepHits.clear();
 		clearThunderHammerLaunches(st);
 		st.thunderHammerHitIndex = 0;
+		st.meleeLungeHitLanded = false;
 		st.meleeHitstopTicks = 0;
 		st.meleeHitstopClaimedMask = 0;
 		double yaw = Math.toRadians(player.getYaw());
@@ -8330,6 +8333,11 @@ public class TkGunServer implements ModInitializer {
 		st.thunderHammerMoveLastX = player.getX();
 		st.thunderHammerMoveLastZ = player.getZ();
 		st.thunderHammerMoveTraveled = 0.0D;
+		double initialGap = nearestMeleeForwardSurfaceGap(
+				player, st.thunderHammerMoveDirX, st.thunderHammerMoveDirZ);
+		clampThunderHammerCarryForward(
+				st, st.thunderHammerMoveDirX, st.thunderHammerMoveDirZ,
+				initialGap);
 		st.meleePlayedSoundCues.clear();
 		st.lastMeleeAt = now;
 		st.deployed = false;
@@ -8444,6 +8452,7 @@ public class TkGunServer implements ModInitializer {
 		st.meleeInputHeld = false;
 		st.meleeInputPressedAt = 0L;
 		st.thunderHammerHitIndex = 0;
+		st.meleeLungeHitLanded = false;
 		st.meleeHitstopTicks = 0;
 		st.meleeHitstopClaimedMask = 0;
 		st.thunderHammerExSweepHits.clear();
@@ -8483,6 +8492,7 @@ public class TkGunServer implements ModInitializer {
 		st.thunderHammerExSweepHits.clear();
 		clearThunderHammerLaunches(st);
 		st.thunderHammerHitIndex = 0;
+		st.meleeLungeHitLanded = false;
 		st.meleeHitstopTicks = 0;
 		st.meleeHitstopClaimedMask = 0;
 		st.thunderHammerMoveDistance = 0.0D;
@@ -8929,7 +8939,7 @@ public class TkGunServer implements ModInitializer {
 				sendHitConfirmation(player, false, TkGun.SND_HAMMER_HIT, 1.0F, 1.0F);
 				MeleeImpactService.broadcastAttackerHitstop(player, exHitstop);
 				MeleeImpactService.sendThunderHammerHitstop(
-						player, 3, 0.75F, false, exHitstop);
+						player, 3, 0.34F, false, exHitstop);
 				st.thunderHammerExPendingSlamFeedback = true;
 				st.thunderHammerExPendingSlamScale = slamScale;
 			} else {
@@ -8944,7 +8954,7 @@ public class TkGunServer implements ModInitializer {
 			sendHitConfirmation(player, false, TkGun.SND_HAMMER_HIT, 1.0F, 1.0F);
 			MeleeImpactService.broadcastAttackerHitstop(player, exHitstop);
 			MeleeImpactService.sendThunderHammerHitstop(
-					player, 4, 0.90F, false, exHitstop);
+					player, 3, 0.40F, false, exHitstop);
 		}
 		TkGun.LOGGER.info(
 				"[mechaniciancombat] thunder hammer GH-EX stage {} launched {} entities player={}",
@@ -9235,6 +9245,130 @@ public class TkGunServer implements ModInitializer {
 		}
 	}
 
+	/**
+	 * Scans a tight forward corridor along {@code (dirX, dirZ)} for the nearest
+	 * alive, hittable, non-friendly living target and returns the horizontal
+	 * hitbox surface gap in blocks ({@code forwardCenterDist - (w_p + w_e) / 2}).
+	 */
+	private static double nearestMeleeForwardSurfaceGap(
+			ServerPlayerEntity player, double dirX, double dirZ) {
+		double dirLen = Math.hypot(dirX, dirZ);
+		if (dirLen <= 1.0E-6D) {
+			return Double.POSITIVE_INFINITY;
+		}
+		double nx = dirX / dirLen;
+		double nz = dirZ / dirLen;
+		net.minecraft.util.math.Box playerBox = player.getBoundingBox();
+		double endX = player.getX() + nx * TkGun.MELEE_LUNGE_PROBE_RANGE;
+		double endZ = player.getZ() + nz * TkGun.MELEE_LUNGE_PROBE_RANGE;
+		double pad = 1.6D;
+		net.minecraft.util.math.Box search = new net.minecraft.util.math.Box(
+				Math.min(player.getX(), endX) - pad,
+				playerBox.minY - 0.5D,
+				Math.min(player.getZ(), endZ) - pad,
+				Math.max(player.getX(), endX) + pad,
+				playerBox.maxY + 0.5D,
+				Math.max(player.getZ(), endZ) + pad);
+		double minGap = Double.POSITIVE_INFINITY;
+		double playerHalfWidth = player.getWidth() * 0.5D;
+		for (Entity entity : player.getServerWorld().getOtherEntities(player, search,
+				candidate -> candidate instanceof LivingEntity
+						&& candidate.isAlive()
+						&& candidate.canHit()
+						&& !candidate.isSpectator()
+						&& CombatTargeting.isTargetable(candidate)
+						&& !CombatTargeting.isFriendlyTo(candidate, player))) {
+			net.minecraft.util.math.Box targetBox = entity.getBoundingBox();
+			if (targetBox.maxY <= playerBox.minY + 0.05D
+					|| targetBox.minY >= playerBox.maxY - 0.05D) {
+				continue;
+			}
+			double dx = entity.getX() - player.getX();
+			double dz = entity.getZ() - player.getZ();
+			double combinedHalfWidth = playerHalfWidth + entity.getWidth() * 0.5D;
+			double forwardDist = dx * nx + dz * nz;
+			if (forwardDist <= -0.15D * combinedHalfWidth) {
+				continue;
+			}
+			double surfaceGap = forwardDist - combinedHalfWidth;
+			if (surfaceGap > TkGun.MELEE_LUNGE_PROBE_RANGE) {
+				continue;
+			}
+			double lateralDist = Math.abs(dx * (-nz) + dz * nx);
+			if (lateralDist > combinedHalfWidth + TkGun.MELEE_LUNGE_CORRIDOR_PADDING) {
+				continue;
+			}
+			if (surfaceGap < minGap) {
+				minGap = surfaceGap;
+			}
+		}
+		return minGap;
+	}
+
+	/**
+	 * Closed-loop melee lunge speed clamp combining:
+	 * (A) 3-zone surface-gap brake & single-tick overshoot cap, and
+	 * (C) post-hit remaining lunge attenuation while a target remains close.
+	 */
+	private static double clampMeleeLungeSpeed(double desiredSpeed,
+			double surfaceGap, double friction, boolean hitLanded) {
+		if (desiredSpeed <= 0.0D) {
+			return 0.0D;
+		}
+		if (surfaceGap <= TkGun.MELEE_LUNGE_STOP_GAP) {
+			return 0.0D;
+		}
+		double speed = desiredSpeed;
+		if (hitLanded && surfaceGap < TkGun.MELEE_LUNGE_HIT_CAP_MAX_GAP) {
+			speed *= TkGun.MELEE_LUNGE_HIT_REMAINING_SCALE;
+		}
+		if (Double.isFinite(surfaceGap)) {
+			if (surfaceGap < TkGun.MELEE_LUNGE_BRAKE_GAP) {
+				double t = (surfaceGap - TkGun.MELEE_LUNGE_STOP_GAP)
+						/ (TkGun.MELEE_LUNGE_BRAKE_GAP - TkGun.MELEE_LUNGE_STOP_GAP);
+				speed *= MathHelper.clamp(t, 0.0D, 1.0D);
+			}
+			double safeStep = Math.max(0.0D, surfaceGap - TkGun.MELEE_LUNGE_STOP_GAP);
+			double maxSpeed = friction > 1.0E-4D ? (safeStep / friction) : safeStep;
+			if (speed > maxSpeed) {
+				speed = maxSpeed;
+			}
+		}
+		return Math.max(0.0D, speed);
+	}
+
+	/**
+	 * Strips or smoothly dampens only the forward approach component of Thunder Hammer
+	 * sprint-carry velocity when closing inside the stop/brake gap (Option B).
+	 */
+	private static void clampThunderHammerCarryForward(PState st,
+			double dirX, double dirZ, double surfaceGap) {
+		if (!Double.isFinite(surfaceGap)
+				|| surfaceGap >= TkGun.MELEE_LUNGE_BRAKE_GAP) {
+			return;
+		}
+		double dirLen = Math.hypot(dirX, dirZ);
+		if (dirLen <= 1.0E-6D) {
+			return;
+		}
+		double nx = dirX / dirLen;
+		double nz = dirZ / dirLen;
+		double forwardCarry = st.thunderHammerCarryVx * nx
+				+ st.thunderHammerCarryVz * nz;
+		if (forwardCarry <= 0.0D) {
+			return;
+		}
+		double keepScale = surfaceGap <= TkGun.MELEE_LUNGE_STOP_GAP
+				? 0.0D
+				: MathHelper.clamp(
+						(surfaceGap - TkGun.MELEE_LUNGE_STOP_GAP)
+								/ (TkGun.MELEE_LUNGE_BRAKE_GAP - TkGun.MELEE_LUNGE_STOP_GAP),
+						0.0D, 1.0D);
+		double remove = forwardCarry * (1.0D - keepScale);
+		st.thunderHammerCarryVx -= nx * remove;
+		st.thunderHammerCarryVz -= nz * remove;
+	}
+
 	private static void tickThunderHammerMotion(
 			ServerPlayerEntity player, PState st, long elapsed,
 			int attackTicks) {
@@ -9256,6 +9390,11 @@ public class TkGunServer implements ModInitializer {
 			player.velocityModified = true;
 			return;
 		}
+		double surfaceGap = nearestMeleeForwardSurfaceGap(
+				player, st.thunderHammerMoveDirX, st.thunderHammerMoveDirZ);
+		clampThunderHammerCarryForward(
+				st, st.thunderHammerMoveDirX, st.thunderHammerMoveDirZ,
+				surfaceGap);
 		if (st.thunderHammerMoveDistance <= 0.0D
 				|| elapsed >= attackTicks) {
 			player.setVelocity(st.thunderHammerCarryVx, velocity.y,
@@ -9275,10 +9414,23 @@ public class TkGunServer implements ModInitializer {
 		double step = Math.max(0.0D, targetNext - targetNow);
 		double speed = step
 				/ TkGun.THUNDER_HAMMER_CONTROLLED_FRICTION;
-		player.setVelocity(
-				st.thunderHammerMoveDirX * speed + st.thunderHammerCarryVx,
-				velocity.y,
-				st.thunderHammerMoveDirZ * speed + st.thunderHammerCarryVz);
+		speed = clampMeleeLungeSpeed(speed, surfaceGap,
+				TkGun.THUNDER_HAMMER_CONTROLLED_FRICTION,
+				st.meleeLungeHitLanded);
+		double totalVx = st.thunderHammerMoveDirX * speed + st.thunderHammerCarryVx;
+		double totalVz = st.thunderHammerMoveDirZ * speed + st.thunderHammerCarryVz;
+		if (Double.isFinite(surfaceGap)) {
+			double forwardTotal = totalVx * st.thunderHammerMoveDirX
+					+ totalVz * st.thunderHammerMoveDirZ;
+			double safeMax = Math.max(0.0D, surfaceGap - TkGun.MELEE_LUNGE_STOP_GAP)
+					/ TkGun.THUNDER_HAMMER_CONTROLLED_FRICTION;
+			if (forwardTotal > safeMax) {
+				double excess = forwardTotal - safeMax;
+				totalVx -= st.thunderHammerMoveDirX * excess;
+				totalVz -= st.thunderHammerMoveDirZ * excess;
+			}
+		}
+		player.setVelocity(totalVx, velocity.y, totalVz);
 		player.velocityModified = true;
 	}
 
@@ -9495,6 +9647,7 @@ public class TkGunServer implements ModInitializer {
 		st.shotIndex = combo;
 		st.shotSeq++;
 		st.meleeHitDone = false;
+		st.meleeLungeHitLanded = false;
 		st.meleeQueued = false;
 		st.meleeAtk3MainEnded = false;
 		st.meleeAtk3Lunge = false;
@@ -9509,6 +9662,17 @@ public class TkGunServer implements ModInitializer {
 		st.kineticSwordAccelerationAttack = false;
 		if (!carryRunAttackInertia) {
 			clearKineticSwordRunAttackInertia(st);
+		} else {
+			double initialGap = nearestMeleeForwardSurfaceGap(
+					player, carriedDirX, carriedDirZ);
+			if (initialGap <= TkGun.MELEE_LUNGE_STOP_GAP) {
+				carryRunAttackInertia = false;
+				clearKineticSwordRunAttackInertia(st);
+			} else {
+				carriedSpeed = clampMeleeLungeSpeed(
+						carriedSpeed, initialGap,
+						holdOverMovementFriction(player), false);
+			}
 		}
 		st.kineticSwordSpecial = 0;
 		st.kineticSwordSpecialQueued = 0;
@@ -9589,6 +9753,7 @@ public class TkGunServer implements ModInitializer {
 		st.shotIndex = anyEx ? 6 : startStep;
 		st.shotSeq++;
 		st.meleeHitDone = false;
+		st.meleeLungeHitLanded = false;
 		st.meleeQueued = false;
 		st.meleeAtk3MainEnded = false;
 		st.meleeAtk3Lunge = false;
@@ -9603,6 +9768,17 @@ public class TkGunServer implements ModInitializer {
 		st.kineticSwordAccelerationAttack = false;
 		if (!carryRunAttackInertia) {
 			clearKineticSwordRunAttackInertia(st);
+		} else {
+			double initialGap = nearestMeleeForwardSurfaceGap(
+					player, carriedDirX, carriedDirZ);
+			if (initialGap <= TkGun.MELEE_LUNGE_STOP_GAP) {
+				carryRunAttackInertia = false;
+				clearKineticSwordRunAttackInertia(st);
+			} else {
+				carriedSpeed = clampMeleeLungeSpeed(
+						carriedSpeed, initialGap,
+						holdOverMovementFriction(player), false);
+			}
 		}
 		st.kineticSwordQueued = false;
 		st.kineticSwordSpecial = startStep;
@@ -10284,7 +10460,7 @@ public class TkGunServer implements ModInitializer {
 					false, hitstop);
 			if (hitstop > 0) {
 				MeleeImpactService.sendCameraShake(player,
-						finalHit ? 3 : 2, finalHit, finalHit ? 0.62F : 0.36F);
+						2, finalHit, finalHit ? 0.28F : 0.16F);
 			}
 		}
 		TkGun.LOGGER.info(
@@ -10319,6 +10495,28 @@ public class TkGunServer implements ModInitializer {
 		Vec3d velocity = player.getVelocity();
 		double baseX = additive ? velocity.x : 0.0D;
 		double baseZ = additive ? velocity.z : 0.0D;
+		if (additive) {
+			double surfaceGap = nearestMeleeForwardSurfaceGap(
+					player, st.kineticSwordMoveDirX, st.kineticSwordMoveDirZ);
+			if (surfaceGap <= TkGun.MELEE_LUNGE_STOP_GAP) {
+				clearKineticSwordRunAttackInertia(st);
+				return;
+			}
+			double friction = holdOverMovementFriction(player);
+			nextSpeed = clampMeleeLungeSpeed(nextSpeed, surfaceGap,
+					friction, st.meleeLungeHitLanded);
+			if (Double.isFinite(surfaceGap)) {
+				double baseForward = baseX * st.kineticSwordMoveDirX
+						+ baseZ * st.kineticSwordMoveDirZ;
+				double safeMax = Math.max(0.0D, surfaceGap - TkGun.MELEE_LUNGE_STOP_GAP)
+						/ Math.max(1.0E-4D, friction);
+				nextSpeed = Math.max(0.0D,
+						Math.min(nextSpeed, safeMax - Math.max(0.0D, baseForward)));
+			}
+			if (nextSpeed <= 1.0E-5D) {
+				return;
+			}
+		}
 		player.setVelocity(
 				baseX + st.kineticSwordMoveDirX * nextSpeed,
 				velocity.y,
@@ -10392,7 +10590,15 @@ public class TkGunServer implements ModInitializer {
 		double d0 = st.kineticSwordMoveDistance * (1.0D - (1.0D - p0) * (1.0D - p0));
 		double d1 = st.kineticSwordMoveDistance * (1.0D - (1.0D - p1) * (1.0D - p1));
 		double step = Math.min(remaining, Math.max(0.0D, d1 - d0));
-		double speed = step / holdOverMovementFriction(player);
+		double friction = holdOverMovementFriction(player);
+		double speed = step / friction;
+		double surfaceGap = nearestMeleeForwardSurfaceGap(
+				player, st.kineticSwordMoveDirX, st.kineticSwordMoveDirZ);
+		if (surfaceGap <= TkGun.MELEE_LUNGE_STOP_GAP) {
+			clearKineticSwordRunAttackInertia(st);
+		}
+		speed = clampMeleeLungeSpeed(
+				speed, surfaceGap, friction, st.meleeLungeHitLanded);
 		Vec3d velocity = player.getVelocity();
 		player.setVelocity(st.kineticSwordMoveDirX * speed, velocity.y,
 				st.kineticSwordMoveDirZ * speed);
@@ -10473,6 +10679,7 @@ public class TkGunServer implements ModInitializer {
 			}
 		}
 		if (!hitTargets.isEmpty()) {
+			st.meleeLungeHitLanded = true;
 			if (thunderHammer) {
 				if (st.meleeCombo == 2) {
 					for (Entity target : hitTargets) {
@@ -10488,13 +10695,13 @@ public class TkGunServer implements ModInitializer {
 				if (hitstop > 0) {
 					boolean heavyStep = st.meleeCombo == 2 || st.meleeCombo == 4;
 					float shakeScale = switch (st.meleeCombo) {
-						case 1 -> 0.55F;
-						case 2 -> 0.85F;
-						case 3 -> 0.65F;
-						default -> 0.95F;
+						case 1 -> 0.25F;
+						case 2 -> 0.38F;
+						case 3 -> 0.30F;
+						default -> 0.42F;
 					};
 					MeleeImpactService.sendThunderHammerHitstop(
-							player, heavyStep ? 4 : 3, shakeScale,
+							player, heavyStep ? 3 : 2, shakeScale,
 							st.meleeCombo == 2, hitstop);
 				}
 			} else {
@@ -10524,9 +10731,9 @@ public class TkGunServer implements ModInitializer {
 					boolean heavy = hitstop >= TkGun.KINETIC_SWORD_SPECIAL_HITSTOP_TICKS;
 					boolean light = hitstop <= TkGun.KINETIC_SWORD_MULTI_LIGHT_HITSTOP_TICKS;
 					MeleeImpactService.sendCameraShake(player,
-							heavy ? 4 : (light ? 2 : 3),
+							heavy ? 3 : 2,
 							heavy,
-							heavy ? 0.72F : (light ? 0.36F : 0.55F));
+							heavy ? 0.32F : (light ? 0.16F : 0.24F));
 				}
 			}
 			TkGun.LOGGER.info(
@@ -10691,7 +10898,7 @@ public class TkGunServer implements ModInitializer {
 					MeleeImpactService.ATK_2_TICKS, false, false,
 					false, hitstop);
 			if (hitstop > 0) {
-				MeleeImpactService.sendCameraShake(player, 4, true, 0.72F);
+				MeleeImpactService.sendCameraShake(player, 3, true, 0.34F);
 			}
 		}
 		startKineticSwordExPull(player, st);
@@ -10956,6 +11163,7 @@ public class TkGunServer implements ModInitializer {
 		st.shotIndex = st.meleeCombo;
 		st.shotSeq++;
 		st.meleeHitDone = false;
+		st.meleeLungeHitLanded = false;
 		st.meleeQueued = false;
 		st.meleeAtk3MainEnded = false;
 		st.meleeAtk3Lunge = false;
@@ -11849,6 +12057,10 @@ public class TkGunServer implements ModInitializer {
 		st.veritasMeleeLungeDirZ = forward.z;
 		double initialSpeed = TkGun.VERITAS_MELEE_LUNGE_DISTANCE
 				* lungeTicks / (lungeTicks * (lungeTicks + 1) * 0.5D);
+		double surfaceGap = nearestMeleeForwardSurfaceGap(
+				player, forward.x, forward.z);
+		initialSpeed = clampMeleeLungeSpeed(
+				initialSpeed, surfaceGap, 1.0D, st.meleeLungeHitLanded);
 		Vec3d velocity = player.getVelocity();
 		player.setSprinting(false);
 		player.forwardSpeed = 0.0F;
@@ -11879,6 +12091,11 @@ public class TkGunServer implements ModInitializer {
 				double planned = TkGun.VERITAS_MELEE_LUNGE_DISTANCE
 						* (ticks - elapsed) / (ticks * (ticks + 1) * 0.5D);
 				double speed = Math.min(left, planned);
+				double surfaceGap = nearestMeleeForwardSurfaceGap(
+						player, st.veritasMeleeLungeDirX,
+						st.veritasMeleeLungeDirZ);
+				speed = clampMeleeLungeSpeed(
+						speed, surfaceGap, 1.0D, st.meleeLungeHitLanded);
 				Vec3d velocity = player.getVelocity();
 				player.setVelocity(st.veritasMeleeLungeDirX * speed, velocity.y,
 						st.veritasMeleeLungeDirZ * speed);
@@ -12494,6 +12711,7 @@ public class TkGunServer implements ModInitializer {
 			}
 		}
 		if (!hitTargets.isEmpty()) {
+			st.meleeLungeHitLanded = true;
 			boolean critical = st.meleeHoldOver || st.meleeAtk4Empowered;
 			int hitSlot = (step == 3 && st.meleeAtk3Lunge) ? 1 : 0;
 			int hitstop = claimMeleeHitstop(st,
@@ -12505,8 +12723,8 @@ public class TkGunServer implements ModInitializer {
 					true, hitstop);
 			if (hitstop > 0 && !st.meleeHoldOver) {
 				boolean heavy = hitstop >= TkGun.VERITAS_HEAVY_HITSTOP_TICKS;
-				MeleeImpactService.sendCameraShake(player, heavy ? 4 : 3,
-						critical || heavy, heavy ? 0.78F : 0.55F);
+				MeleeImpactService.sendCameraShake(player, heavy ? 3 : 2,
+						critical || heavy, heavy ? 0.35F : 0.24F);
 			}
 		}
 	}
@@ -12566,7 +12784,7 @@ public class TkGunServer implements ModInitializer {
 					knockbackForward, MeleeImpactService.DASH_TICKS,
 					false, false, true, hitstop);
 			if (hitstop > 0) {
-				MeleeImpactService.sendCameraShake(player, 3, false, 0.48F);
+				MeleeImpactService.sendCameraShake(player, 2, false, 0.22F);
 			}
 		}
 		st.meleeDashStunFromX = toX;

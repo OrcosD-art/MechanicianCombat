@@ -246,8 +246,9 @@ public final class MeleeImpactClientState {
 				matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(shakeZ));
 			} else {
 				float shakeX = (float) (Math.sin(elapsed * 7.0F)
-						* magnitude * 0.5F);
-				float shakeZ = (float) (Math.sin(elapsed * 9.0F) * magnitude);
+						* magnitude * 0.45F);
+				float shakeZ = (float) (Math.sin(elapsed * 9.0F)
+						* magnitude * 0.65F);
 				matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(shakeX));
 				matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(shakeZ));
 			}

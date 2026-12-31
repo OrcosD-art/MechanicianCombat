@@ -22,7 +22,7 @@ public final class TkGun {
 	 * <p>为什么要它：进服日志里打出来，"是不是还在跑旧 jar / 客户端服务端是不是同一份"一眼就知道
 	 * （2026-10-17 排查时吃过一次亏：所有版本的启动日志长得一模一样）。
 	 */
-	public static final String BUILD = "r1733-2026-12-30";
+	public static final String BUILD = "r1735-2026-12-31";
 	/** Shared gain for backpack animation and target-mark feedback sounds. */
 	public static final float BACKPACK_SOUND_VOLUME = 0.5F;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -836,6 +836,14 @@ public final class TkGun {
 	public static final int VERITAS_SP_RECOIL_TICKS = 4;
 	/** Forward lunge per standard Veritas melee attack from hit frame to clip tail (1.0 block). */
 	public static final double VERITAS_MELEE_LUNGE_DISTANCE = 1.0D;
+	/** Closed-loop melee lunge anti-crowding parameters (blocks). */
+	public static final double MELEE_LUNGE_PROBE_RANGE = 3.2D;
+	public static final double MELEE_LUNGE_CORRIDOR_PADDING = 0.25D;
+	public static final double MELEE_LUNGE_STOP_GAP = 1.0D;
+	public static final double MELEE_LUNGE_BRAKE_GAP = 1.65D;
+	/** Post-hit remaining lunge attenuation while target remains within close range. */
+	public static final double MELEE_LUNGE_HIT_CAP_MAX_GAP = 2.10D;
+	public static final double MELEE_LUNGE_HIT_REMAINING_SCALE = 0.25D;
 	/** Veritas SP projectile-mode ammo overrides. */
 	public static final float VERITAS_SP_PLASMA_DAMAGE_MULTIPLIER = 4.0F;
 	public static final int VERITAS_SP_BOLT_SCATTER_COUNT = 4;
